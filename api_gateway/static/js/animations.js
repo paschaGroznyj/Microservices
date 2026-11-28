@@ -223,189 +223,207 @@
       }
     },
 
+    /* Фон стартового экрана — «Поле точек» в палитре графа «Размышлений» (.rg-t0…t4).
+       Сетка мелких точек (20 px, на узких экранах 18) с медленной волной яркости.
+       Линза у курсора и блуждающая «призрачная» линза: точки в ней растут, расходятся,
+       красятся по колонкам и связываются рёбрами вниз/по диагонали, часть узлов — полые.
+       Курсор — только (hover:hover) and (pointer:fine). Тач/перо: тап по фону ставит линзу
+       в точку тапа на 2.4 с (карточка и кнопки не перехватываются). reduced-motion → один кадр. */
     initStartGraph(container) {
       this.stopStartGraph();
 
       const screen = container?.querySelector('.chat-start-screen');
       const cv = container?.querySelector('#start-graph');
-      const body = container?.querySelector('.start-body');
-      if (!screen || !cv || !body) return;
+      if (!screen || !cv) return;
 
       requestAnimationFrame(() => screen.classList.add('bg-ready'));
 
       const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const interactive = window.matchMedia('(hover: hover) and (pointer: fine)').matches && !reduce;
+      const fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-      const CONFIG = {
-        nodes: 64,
-        linkDist: 132,
-        cursorRadius: 150,
-        cursorForce: 0.9,
-        glowRadius: 180,
-        cursorMode: 'repel',
-        cursorLerp: 0.12,
-        graphParallax: 14,
-        tilt: 2.5,
+      const TAU = Math.PI * 2;
+      const NONE = 9;          // у узла нет ребра
+      const BUCK = 8;          // фоновые точки рисуются 8 пачками по яркости
+      const HOLD = 2.4;        // сколько держится линза после тапа, с
+      const COLORED = [1, 2, 4, 3];
+      const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+      const rgb = (v) => {
+        v = (v || '').trim();
+        if (v[0] === '#') {
+          if (v.length === 4) v = '#' + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
+          return [parseInt(v.slice(1, 3), 16), parseInt(v.slice(3, 5), 16), parseInt(v.slice(5, 7), 16)];
+        }
+        const mm = v.match(/[\d.]+/g);
+        return mm && mm.length >= 3 ? [+mm[0], +mm[1], +mm[2]] : null;
+      };
+      const rgba = (c, a) => 'rgba(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ',' + clamp(a, 0, 1).toFixed(3) + ')';
+      // Цвета дорожек как в reasoning-rounds.css (.rg-t0…t4), t3 = акцент
+      const palette = () => {
+        const root = document.documentElement;
+        const cs = getComputedStyle(root);
+        const dark = root.getAttribute('data-theme') === 'dark';
+        const raw = dark
+          ? ['#8e9bb3', '#c9962e', '#a68bd0', null, '#45a596']
+          : ['#7d8aa0', '#b08d57', '#8a6fb0', null, '#328579'];
+        const acc = rgb(cs.getPropertyValue('--accent')) || [204, 120, 92];
+        return {
+          dark,
+          T: raw.map((c, i) => (i === 3 ? acc : rgb(c))),
+          bg: rgb(cs.getPropertyValue('--bg')) || (dark ? [13, 13, 13] : [250, 249, 247]),
+          fg: rgb(cs.getPropertyValue('--text-primary')) || (dark ? [236, 232, 227] : [31, 29, 27]),
+        };
       };
 
       const g = cv.getContext('2d');
-      let W = 0, H = 0, dpr = 1, nodes = [];
-      const m = { x: 0, y: 0, sx: 0, sy: 0, active: false, seeded: false };
+      let P = palette();
+      let W = 0, H = 0, dpr = 1;
+      let step = 20, cols = 0, rows = 0, ox = 0, oy = 0, F, PX, PY, TO;
+      const m = { x: -1e4, y: -1e4, sx: -1e4, sy: -1e4, inf: 0, on: false, hold: 0 };
 
-      let COLS = this.parseAccent();
+      const hash = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); };
+      const field = (x, y, t) => 0.5 + 0.5 * (0.55 * Math.sin(x * 0.009 + t * 0.5 + Math.sin(y * 0.006 - t * 0.3) * 1.8) * Math.cos(y * 0.011 - t * 0.35) + 0.45 * Math.sin((x * 0.6 - y) * 0.008 + t * 0.7));
+      const colOf = (i) => P.T[COLORED[(hash(i, 3) * 4) | 0]];
+      // ребро узла: 0 — вниз, ±1 — по диагонали на соседнюю колонку (через строку), NONE — нет
+      const def = (i, j) => { const h = hash(i, j); return h > 0.3 ? 0 : h < 0.1 ? 1 : h < 0.2 ? -1 : NONE; };
+      const end = (i, j, d) => {
+        if (d === NONE) return -1;
+        const ii = i + d, jj = j + (d ? 2 : 1);
+        return ii >= 0 && ii < cols && jj < rows ? jj * cols + ii : -1;
+      };
 
-      function resize() {
+      const resize = () => {
         const r = screen.getBoundingClientRect();
-        if (r.width < 10 || r.height < 10) return;
-        const prevW = W;
-        const prevH = H;
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
-        W = Math.round(r.width);
-        H = Math.round(r.height);
-        cv.width = W * dpr;
-        cv.height = H * dpr;
-        cv.style.width = W + 'px';
-        cv.style.height = H + 'px';
+        if (r.width < 10 || r.height < 10) return false;
+        if (Math.abs(r.width - W) < 1 && Math.abs(r.height - H) < 1) return true;
+        W = r.width; H = r.height; dpr = Math.min(window.devicePixelRatio || 1, 2);
+        cv.width = Math.round(W * dpr);
+        cv.height = Math.round(H * dpr);
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        const target = Math.max(24, Math.min(90, Math.round((W * H) / (1440 * 900) * CONFIG.nodes)));
-        if (!nodes.length) {
-          nodes = Array.from({ length: target }, (_, i) => ({
-            x: Math.random() * W,
-            y: Math.random() * H,
-            vx: (Math.random() - 0.5) * 0.35,
-            vy: (Math.random() - 0.5) * 0.35,
-            r: 1.4 + Math.random() * 1.4,
-            c: COLS[i % 3],
-          }));
-        } else if (prevW > 10 && prevH > 10 && (prevW !== W || prevH !== H)) {
-          const sx = W / prevW;
-          const sy = H / prevH;
-          for (const n of nodes) {
-            n.x *= sx;
-            n.y *= sy;
+        step = W < 700 ? 18 : 20;
+        cols = Math.ceil(W / step) + 1; rows = Math.ceil(H / step) + 1;
+        ox = (W - (cols - 1) * step) / 2; oy = (H - (rows - 1) * step) / 2;
+        const n = cols * rows;
+        F = new Float32Array(n); PX = new Float32Array(n); PY = new Float32Array(n); TO = new Int8Array(n);
+        for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) TO[j * cols + i] = def(i, j);
+        // Без перекрёстков: встречные диагонали в одном промежутке колонок со сдвигом строк ≤1
+        // пересекаются (X) — одну из пары делаем вертикальной.
+        for (let j = 0; j < rows; j++) for (let i = 0; i + 1 < cols; i++) {
+          const a = j * cols + i;
+          if (TO[a] !== 1) continue;
+          for (let jj = Math.max(0, j - 1); jj <= Math.min(rows - 1, j + 1); jj++) {
+            const b = jj * cols + i + 1;
+            if (TO[b] !== -1) continue;
+            if (hash(i, j + jj) < 0.5) { TO[a] = 0; break; }
+            TO[b] = 0;
           }
         }
-      }
-      resize();
+        return true;
+      };
 
-      const ro = new ResizeObserver(resize);
+      const node = (x, y, r, c, a) => { // полый узел, как .rg-q
+        g.beginPath(); g.arc(x, y, r, 0, TAU);
+        g.fillStyle = rgba(P.bg, 1); g.fill();
+        g.lineWidth = 1.5; g.strokeStyle = rgba(c, a); g.stroke();
+      };
+      const draw = (t) => {
+        g.clearRect(0, 0, W, H);
+        const gx = W * (0.5 + 0.38 * Math.sin(t * 0.13)), gy = H * (0.5 + 0.34 * Math.sin(t * 0.21 + 1));
+        const ga = 0.6 * (1 - m.inf);
+        const R1 = 2 * 125 * 125, R2 = 2 * 170 * 170;
+        const paths = Array.from({ length: BUCK }, () => new Path2D());
+        const big = [];
+        for (let j = 0; j < rows; j++) {
+          for (let i = 0; i < cols; i++) {
+            const k = j * cols + i;
+            let x = ox + i * step, y = oy + j * step;
+            const d1x = x - m.sx, d1y = y - m.sy, d2x = x - gx, d2y = y - gy;
+            const f1 = m.inf * Math.exp(-(d1x * d1x + d1y * d1y) / R1);
+            const f2 = ga * Math.exp(-(d2x * d2x + d2y * d2y) / R2);
+            const f = Math.max(f1, f2);
+            if (f > 0.06) {
+              const dx = f1 >= f2 ? d1x : d2x, dy = f1 >= f2 ? d1y : d2y, dl = Math.hypot(dx, dy) || 1;
+              x += dx / dl * f * 6; y += dy / dl * f * 6;
+              big.push(k);
+            } else {
+              const n = field(x, y, t);
+              const a = (P.dark ? 0.07 : 0.1) + 0.24 * n * n;
+              paths[Math.min(BUCK - 1, (a / 0.34 * BUCK) | 0)].rect(x - 0.75, y - 0.75, 1.5, 1.5);
+            }
+            F[k] = f; PX[k] = x; PY[k] = y;
+          }
+        }
+        for (let b = 0; b < BUCK; b++) { g.fillStyle = rgba(P.fg, (b + 0.5) / BUCK * 0.34); g.fill(paths[b]); }
+        g.lineWidth = 1.5; g.lineCap = 'round';
+        for (const k of big) {
+          const f = F[k];
+          if (f < 0.22) continue;
+          const e = end(k % cols, (k / cols) | 0, TO[k]);
+          if (e < 0) continue;
+          const x0 = PX[k], y0 = PY[k], x1 = PX[e], y1 = PY[e], my = (y0 + y1) / 2;
+          g.strokeStyle = rgba(colOf(k % cols), Math.min(f, Math.max(F[e], 0.22)) * 0.8);
+          g.beginPath(); g.moveTo(x0, y0); g.bezierCurveTo(x0, my, x1, my, x1, y1); g.stroke();
+        }
+        for (const k of big) {
+          const i = k % cols, j = (k / cols) | 0, f = F[k];
+          const c = colOf(i), r = 1 + f * 2.4;
+          if (f > 0.3 && hash(j, i) < 0.3) node(PX[k], PY[k], r + 0.6, c, f);
+          else { g.beginPath(); g.arc(PX[k], PY[k], r, 0, TAU); g.fillStyle = rgba(c, 0.2 + 0.75 * f); g.fill(); }
+        }
+      };
+
+      const ro = new ResizeObserver(() => { if (resize() && reduce) draw(8); });
       ro.observe(screen);
+      const mo = new MutationObserver(() => { P = palette(); if (reduce && resize()) draw(8); });
+      mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
 
+      const local = (e) => { const r = screen.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, r]; };
       const onMove = (e) => {
-        m.x = e.clientX;
-        m.y = e.clientY;
-        if (!m.seeded) { m.sx = m.x; m.sy = m.y; m.seeded = true; }
-        m.active = true;
+        if (e.pointerType === 'touch') return;
+        const [x, y, r] = local(e);
+        const inside = x >= 0 && y >= 0 && x <= r.width && y <= r.height;
+        m.x = x; m.y = y;
+        if (inside && !m.on && m.inf < 0.05) { m.sx = x; m.sy = y; }
+        m.on = inside; m.hold = 0;
       };
-      const onLeave = () => {
-        m.active = false;
-        body.style.setProperty('--rx', '0deg');
-        body.style.setProperty('--ry', '0deg');
+      const onLeave = () => { if (!m.hold) m.on = false; };
+      const SKIP = '.start-body, button, a, input, textarea, select, [contenteditable], .tools-panel, .mp-panel';
+      const onDown = (e) => {
+        if (e.pointerType === 'mouse' || !e.isPrimary) return;
+        if (e.target && e.target.closest && e.target.closest(SKIP)) return;
+        const [x, y] = local(e);
+        if (m.inf < 0.05) { m.sx = x; m.sy = y; }
+        m.x = x; m.y = y; m.on = true; m.hold = HOLD;
       };
-      document.addEventListener('pointermove', onMove, { passive: true });
-      document.addEventListener('pointerleave', onLeave);
+      const live = !reduce;
+      if (live && fine) {
+        window.addEventListener('pointermove', onMove, { passive: true });
+        document.documentElement.addEventListener('pointerleave', onLeave);
+      }
+      if (live) screen.addEventListener('pointerdown', onDown, { passive: true });
 
       this._startGraphCleanup = () => {
-        ro.disconnect();
-        document.removeEventListener('pointermove', onMove);
-        document.removeEventListener('pointerleave', onLeave);
+        ro.disconnect(); mo.disconnect();
+        window.removeEventListener('pointermove', onMove);
+        document.documentElement.removeEventListener('pointerleave', onLeave);
+        screen.removeEventListener('pointerdown', onDown);
       };
 
-      const drawGraph = () => {
-        g.clearRect(0, 0, W, H);
-        const L = CONFIG.linkDist, RR = CONFIG.cursorRadius, GR = CONFIG.glowRadius;
-        const rect = screen.getBoundingClientRect();
-        const cx = m.sx - rect.left, cy = m.sy - rect.top;
-        const live = m.active;
-
-        for (const n of nodes) {
-          if (!reduce) {
-            n.x += n.vx;
-            n.y += n.vy;
-            if (n.x < -20) n.x = W + 20;
-            if (n.x > W + 20) n.x = -20;
-            if (n.y < -20) n.y = H + 20;
-            if (n.y > H + 20) n.y = -20;
-            if (live) {
-              const dx = n.x - cx, dy = n.y - cy, dist = Math.hypot(dx, dy);
-              if (dist < RR && dist > 0.1) {
-                const f = (1 - dist / RR) * CONFIG.cursorForce;
-                n.x += (dx / dist) * f;
-                n.y += (dy / dist) * f;
-              }
-            }
-          }
-        }
-
-        for (let i = 0; i < nodes.length; i++) {
-          const a = nodes[i];
-          for (let j = i + 1; j < nodes.length; j++) {
-            const b = nodes[j];
-            const d = Math.hypot(a.x - b.x, a.y - b.y);
-            if (d < L) {
-              const near = live ? Math.max(0, 1 - Math.hypot((a.x + b.x) / 2 - cx, (a.y + b.y) / 2 - cy) / GR) : 0;
-              const alpha = (1 - d / L) * (0.26 + near * 0.5);
-              g.strokeStyle = `rgba(${a.c}, ${alpha})`;
-              g.lineWidth = 1 + near * 0.8;
-              g.beginPath();
-              g.moveTo(a.x, a.y);
-              g.lineTo(b.x, b.y);
-              g.stroke();
-            }
-          }
-        }
-        for (const n of nodes) {
-          const near = live ? Math.max(0, 1 - Math.hypot(n.x - cx, n.y - cy) / GR) : 0;
-          g.fillStyle = `rgba(${n.c}, ${0.55 + near * 0.45})`;
-          g.beginPath();
-          g.arc(n.x, n.y, n.r + near * 1.5, 0, Math.PI * 2);
-          g.fill();
-        }
-      };
-
-      let frames = 0;
-      const frame = () => {
-        if (!screen.isConnected) {
-          this.stopStartGraph();
-          return;
-        }
-        if (screen.offsetParent === null) {
-          this._startGraphRAF = requestAnimationFrame(frame);
-          return;
-        }
-        if (W < 10 || H < 10) {
-          resize();
-          if (W < 10 || H < 10) {
-            this._startGraphRAF = requestAnimationFrame(frame);
-            return;
-          }
-        }
-        if (m.seeded) {
-          m.sx += (m.x - m.sx) * CONFIG.cursorLerp;
-          m.sy += (m.y - m.sy) * CONFIG.cursorLerp;
-        }
-
-        if (interactive && m.active) {
-          const nx = (m.sx / window.innerWidth - 0.5) * 2;
-          const ny = (m.sy / window.innerHeight - 0.5) * 2;
-          const gp = CONFIG.graphParallax;
-          cv.style.transform = `translate3d(${(-nx * gp).toFixed(1)}px, ${(-ny * gp).toFixed(1)}px, 0)`;
-
-          const rect = body.getBoundingClientRect();
-          const bx = (m.sx - (rect.left + rect.width / 2)) / (rect.width / 2);
-          const by = (m.sy - (rect.top + rect.height / 2)) / (rect.height / 2);
-          body.style.setProperty('--ry', (Math.max(-1, Math.min(1, bx)) * CONFIG.tilt).toFixed(2) + 'deg');
-          body.style.setProperty('--rx', (-Math.max(-1, Math.min(1, by)) * CONFIG.tilt).toFixed(2) + 'deg');
-          body.style.setProperty('--mx', ((m.sx - rect.left) / rect.width * 100).toFixed(1) + '%');
-          body.style.setProperty('--my', ((m.sy - rect.top) / rect.height * 100).toFixed(1) + '%');
-        }
-
-        if ((frames++ & 63) === 0) {
-          COLS = this.parseAccent();
-          for (let i = 0; i < nodes.length; i++) nodes[i].c = COLS[i % 3];
-        }
-        drawGraph();
+      if (reduce) {
+        this._startGraphRAF = requestAnimationFrame(() => { this._startGraphRAF = null; if (resize()) draw(8); });
+        return;
+      }
+      let t = 0, last = performance.now();
+      const frame = (now) => {
+        if (!screen.isConnected) { this.stopStartGraph(); return; }
         this._startGraphRAF = requestAnimationFrame(frame);
+        const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
+        if (screen.offsetParent === null || !resize()) return;
+        t += dt;
+        const k = Math.min(1, dt * 9);
+        m.sx += (m.x - m.sx) * k; m.sy += (m.y - m.sy) * k;
+        if (m.hold > 0 && (m.hold -= dt) <= 0) { m.hold = 0; m.on = false; }
+        m.inf += ((m.on ? 1 : 0) - m.inf) * Math.min(1, dt * 4);
+        draw(t);
       };
       this._startGraphRAF = requestAnimationFrame(frame);
     },

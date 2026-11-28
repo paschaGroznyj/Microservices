@@ -37,6 +37,7 @@ import reactions_bus
 import reads_bus
 import editor_gw
 import push_gw
+import onboarding_gw
 import os
 import max_chats_gw
 import messenger_limits
@@ -109,6 +110,13 @@ async def lifespan(app: FastAPI):
         gw="main",
     )
 
+    # Интерактивный тур: /api/onboarding/tour.{js,css} только при demo=true
+    onboarding_gw.bind(
+        http_client=app.state.http_client,
+        auth_url=SERVICES['auth']['url'],
+        get_current_user=get_current_user,
+    )
+
     yield
 
     # Shutdown
@@ -125,6 +133,7 @@ app.include_router(editor_gw.router)
 app.include_router(max_chats_gw.router)
 app.include_router(messenger_limits.router)
 app.include_router(push_gw.router)
+app.include_router(onboarding_gw.router)
 # app = FastAPI(title="API Gateway", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 

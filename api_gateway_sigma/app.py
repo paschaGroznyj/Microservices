@@ -31,6 +31,7 @@ from config import (
 from sigma_status_store import status_store
 import presence
 import editor_gw
+import onboarding_gw
 import run_status
 import json_pack
 import cache_bust
@@ -104,6 +105,13 @@ async def lifespan(app: FastAPI):
     reads_bus.bind(app.state.http_client, SERVICES['chats']['url'])
     reads_bus.start()
 
+    # Интерактивный тур: общий роутер main gateway (/api/onboarding/tour.{js,css})
+    onboarding_gw.bind(
+        http_client=app.state.http_client,
+        auth_url=SERVICES['auth']['url'],
+        get_current_user=get_current_user,
+    )
+
     yield
 
     # Shutdown
@@ -115,6 +123,7 @@ async def lifespan(app: FastAPI):
     await app.state.http_client.aclose()
 app = FastAPI(title="API Gateway SIGMA", lifespan=lifespan)
 app.include_router(editor_gw.router)
+app.include_router(onboarding_gw.router)
 # app = FastAPI(title="API Gateway", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 

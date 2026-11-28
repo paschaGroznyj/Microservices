@@ -5,9 +5,13 @@
  * (гейтвей отдаёт /api/onboarding/tour.js при demo=true, см. onboarding_gw.py).
  *
  * Сценарий: поле ввода → «Привет» → новый чат в сайдбаре → действия под ответом
- * → строка памяти (.mm-sline) → все разделы навигации → профиль → тело профиля.
+ * → медиа чата → строка памяти (.mm-sline) → футер поля (модель, инструменты, режим)
+ * → все разделы навигации (открытый раздел без затемнения) → профиль → тело профиля.
  * Шаги ждут реальных действий пользователя: тур смотрит на DOM, а не на
  * внутренности app.js, поэтому работает в app и sigma одинаково.
+ *
+ * Перед первым шагом — экран приветствия: «Показать» запускает тур,
+ * «Разберусь сам» завершает его как skip (отметка demo/seen ставится так же).
  *
  * API: window.OnboardingTour.start() → Promise<"done" | "skip">.
  */
@@ -52,7 +56,7 @@
     {
       id: 'input',
       title: 'Начнём с вопроса',
-      text: 'Напишите агенту «Привет» и отправьте. Каждый разговор живёт в отдельном чате.',
+      text: 'Напишите агенту «Привет» и отправьте запрос. Каждый разговор живёт в отдельном чате.',
       hint: 'Отправьте сообщение',
       chip: 'Вставить «Привет»',
       mode: 'click',
@@ -82,25 +86,49 @@
       id: 'chat',
       title: 'Чат появился в списке',
       text: () => sidebarOpen()
-        ? 'Новый разговор сохранился в сайдбаре. Откройте его: так возвращаются к любому чату.'
+        ? 'Новый разговор сохранился в сайдбаре. Откройте его: так возвращаются к любому чату. Через меню\u00a0⋮ у\u00a0чата его можно переименовать, добавить в избранное или удалить.'
         : 'Новый разговор сохранился в списке чатов. Откройте меню, чтобы его увидеть.',
       hint: () => (sidebarOpen() ? 'Нажмите на чат' : 'Откройте меню'),
       mode: 'click',
       target: viaSidebar(() => (ctx.chatId && $(`#chat-list .chat-item[data-chat-id="${CSS.escape(ctx.chatId)}"]`))
         || $('#chat-list .chat-item.active') || $('#chat-list .chat-item')),
-      clickDone: (el) => el.closest('.chat-item'),
+      clickDone: (el) => el.closest('.chat-item') && !el.closest('.chat-item-menu-btn'),
+      pops: ['.chat-item-dropdown'],
     },
     {
       id: 'actions',
       title: () => (actionsReady() ? 'Ответ готов' : 'Агент отвечает'),
       text: () => (actionsReady()
-        ? 'Под каждым ответом есть кнопки: скопировать текст или оценить ответ. Оценки помогают нам улучшать агента.'
+        ? 'Под каждым ответом есть кнопки: скопировать текст, оценить ответ и создать ветку. Ветка — новый чат от этого ответа с тем же контекстом: на одной базе можно решать несколько задач параллельно. У ответов с инструментами здесь же расход токенов за ход.'
         : 'Ход рассуждений и шаги агента видны прямо в ответе. Подождите пару секунд.'),
       hint: () => (actionsReady() ? '' : 'Ждём ответ'),
       mode: () => (actionsReady() ? 'next' : 'wait'),
       soft: true,
-      target: () => lastActions() || lastBot() || $('.chat-messages'),
+      // быстрый ответ: не дёргаем окно chat-messages → message-actions сразу,
+      // ответ должен «устояться» и фаза ожидания показаться не меньше WAIT_MIN
+      enter() { ctx.ready = rawReady(); ctx.rawAt = 0; ctx.waitAt = ctx.ready ? 0 : performance.now(); },
+      tick() {
+        if (ctx.ready) return false;
+        const now = performance.now();
+        if (!rawReady()) { ctx.rawAt = 0; return false; }
+        if (!ctx.rawAt) ctx.rawAt = now;
+        if (now - ctx.rawAt < READY_HOLD || now - ctx.waitAt < WAIT_MIN) return false;
+        ctx.ready = true;
+        S.root.classList.add('is-moving');
+        clearTimeout(S.mt); S.mt = setTimeout(() => S && S.root.classList.remove('is-moving'), 360);
+        return true;
+      },
+      target: () => (actionsReady() ? lastActions() : null) || lastBot() || $('.chat-messages'),
       rect: (el) => (el.classList.contains('message-actions') ? unionRect(el) : el.getBoundingClientRect()),
+    },
+    {
+      id: 'media',
+      title: 'Медиа и файлы',
+      text: 'Здесь хранятся все файлы чата: то, что прикрепили вы, и то, что собрал агент. Картинки, документы и ссылки на одной панели.',
+      mode: 'next',
+      skipIf: () => !visible($('#att-open-btn')),
+      target: () => $('#att-open-btn'),
+      pops: ['.att-panel'],
     },
     {
       id: 'sline',
@@ -108,7 +136,15 @@
       text: 'Журнал, Саммари, Контекст и Шаги показывают, что агент помнит в этом чате и сколько контекста занято. Нажмите на пункт, чтобы раскрыть подробности.',
       mode: 'next',
       target: () => $('.mm-sline'),
-      skipIf: () => false,
+      pops: ['.mm-card5'],
+    },
+    {
+      id: 'footer',
+      title: 'Модель и инструменты',
+      text: 'Внизу поля выбирают модель и инструменты агента. Переключатель «Агент / Модель»: для простых вопросов хватит модели, она отвечает быстрее и без инструментов.',
+      mode: 'next',
+      target: () => $('#chat-input-box') || $('.chat-input-footer:not(.ed-ai-footer)'),
+      pops: ['.tools-panel', '.mp-panel'],
     },
     {
       id: 'modes',
@@ -119,8 +155,9 @@
         if (!n) return '';
         return sidebarOpen() ? `Откройте «${tabName(n)}»` : 'Откройте меню';
       },
-      mode: 'click',
+      mode: () => (nextTab() ? 'click' : 'next'),
       soft: true,
+      peek: () => !!ctx.lastTab,
       enter() {
         ctx.tabs = $$('.sb-nav .nav-item[data-tab]').map(n => n.dataset.tab).filter(t => t !== 'agent' && t !== 'graph');
         ctx.seen = new Set(); ctx.lastTab = null;
@@ -131,8 +168,6 @@
         return false;
       },
       target: viaSidebar(() => { const n = nextTab(); return n ? $(`.sb-nav .nav-item[data-tab="${n}"]`) : $('.sb-nav'); }),
-      until: () => ctx.tabs.length > 0 && ctx.tabs.every(t => ctx.seen.has(t)),
-      leaveDelay: 900,
     },
     {
       id: 'profile',
@@ -146,9 +181,13 @@
     {
       id: 'body',
       title: 'Всё под рукой',
-      text: 'Здесь ваш уровень, лимиты и настройки. Отсюда же открываются «Что нового» и руководство.',
+      text: 'Здесь ваш уровень, лимиты и настройки. В «Telegram-чаты» и «MAX-чаты» подключаются ваши чаты в мессенджерах, и агент отвечает там. Сколько чатов можно привязать, зависит от вашего уровня.',
       mode: 'next',
       last: true,
+      enter() {
+        // блок мессенджеров ниже уровня: подкручиваем, чтобы он попал в кадр
+        setTimeout(() => $('#max-chats-section')?.scrollIntoView({ block: 'nearest', behavior: reduce() ? 'auto' : 'smooth' }), 350);
+      },
       target: () => $('#profile-overlay.active .profile-body'),
     },
   ];
@@ -161,11 +200,33 @@
     const a = $$('.chat-messages .message-actions').filter(visible);
     return a[a.length - 1] || null;
   }
-  function actionsReady() {
+  const READY_HOLD = 450, WAIT_MIN = 1200;   // мс: ответ стабилен / минимум фазы «Агент отвечает»
+  function rawReady() {
     const a = app();
     return !!lastActions() && (!a || a._runState === undefined || a._runState === 'idle');
   }
+  function actionsReady() { return !!ctx.ready && !!lastActions(); }
   function nextTab() { return ctx.tabs.find(t => !ctx.seen.has(t)) || null; }
+  // открытые по шагу меню/панели: окно расширяется на них, чтобы раскрытое не уходило под затемнение
+  function openPops(st) {
+    return (st.pops || []).flatMap(sel => $$(sel)).filter(p => visible(p) && !S.ui.root.contains(p));
+  }
+  function closePops(st) {
+    if (!st || !openPops(st).length) return;
+    S.closing = true;
+    try {
+      const att = $('#att-open-btn.is-on');
+      if (att && $('.att-panel')) att.click();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    } catch (_) {}
+    S.closing = false;
+  }
+  function joinRects(rs) {
+    const l = Math.min(...rs.map(r => r.left)), t = Math.min(...rs.map(r => r.top));
+    const r = Math.max(...rs.map(r => r.right)), b = Math.max(...rs.map(r => r.bottom));
+    return { left: l, top: t, right: r, bottom: b, width: r - l, height: b - t };
+  }
   function unionRect(el) {
     const rs = [...el.children].filter(visible).map(c => c.getBoundingClientRect());
     if (!rs.length) return el.getBoundingClientRect();
@@ -177,7 +238,7 @@
     if (ctx.lastTab) {
       const [n, d] = TAB_INFO[ctx.lastTab] || [tabName(ctx.lastTab), ''];
       const rest = ctx.tabs.filter(t => !ctx.seen.has(t));
-      return `${n}: ${d}` + (rest.length ? '' : ' Все разделы пройдены.');
+      return `${n}: ${d}` + (rest.length ? ` Дальше: «${tabName(rest[0])}».` : ' Все разделы пройдены, нажмите «Далее».');
     }
     return `Пройдите по разделам слева: ${ctx.tabs.map(t => tabName(t)).join(', ')}. Начните с «${tabName(ctx.tabs[0])}».`;
   }
@@ -248,6 +309,7 @@
     ui.skip.hidden = !!st.last;
     S.root.classList.toggle('is-click', mode === 'click');
     S.root.classList.toggle('is-soft', !!st.soft);
+    S.root.classList.toggle('is-peek', !!val(st.peek));
   }
 
   function place(rect) {
@@ -275,7 +337,12 @@
       const below = !rect || (rect.top + rect.bottom) / 2 < vh / 2;
       let top = below ? vh - ph - M : M;
       // не закрывать цель: если пересеклись, ставим с другой стороны
-      if (rect && top < h.y + h.h && top + ph > h.y) top = below ? M : vh - ph - M;
+      const ov = (t) => Math.max(0, Math.min(t + ph, h.y + h.h) - Math.max(t, h.y));
+      if (rect && ov(top) > 0) {
+        const alt = below ? M : vh - ph - M;
+        if (ov(alt) < ov(top)) top = alt;
+      }
+      S.root.classList.toggle('pop-over', !!rect && ov(top) > 0);
       pop.style.left = M + 'px'; pop.style.top = top + 'px';
       return;
     }
@@ -325,7 +392,10 @@
       S.el = el; el?.classList.add('obt-lit');
       if (el) el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }
-    const r = el && visible(el) ? (st.rect ? st.rect(el) : el.getBoundingClientRect()) : null;
+    let r = el && visible(el) ? (st.rect ? st.rect(el) : el.getBoundingClientRect()) : null;
+    const pops = r ? openPops(st) : [];
+    if (pops.length) r = joinRects([r, ...pops.map(p => p.getBoundingClientRect())]);
+    S.root.classList.toggle('has-pop', pops.length > 0);
     const key = r ? `${r.left|0},${r.top|0},${r.width|0},${r.height|0}` : '-';
     const k2 = key + '|' + innerWidth + 'x' + innerHeight + '|' + S.ui.pop.offsetHeight;
     if (k2 !== S.key) {
@@ -338,9 +408,12 @@
   function go(i) {
     if (!S || i == null) return;
     if (i >= STEPS.length) return finish('done');
+    closePops(STEPS[S.i]);
     S.i = i; S.leaving = false; S.el?.classList.remove('obt-lit'); S.el = null; S.key = '';
     const st = STEPS[i];
+    try { if (st.skipIf?.()) return go(i + 1); } catch (_) {}
     try { st.enter?.(); } catch (e) { console.warn('[tour] enter', st.id, e); }
+    S.root.dataset.step = st.id;
     drawTrack(i);
     S.root.classList.add('is-moving');
     clearTimeout(S.mt); S.mt = setTimeout(() => S && S.root.classList.remove('is-moving'), 360);
@@ -358,10 +431,12 @@
   }
   function onBlocked(e) {
     e.preventDefault(); e.stopPropagation();
+    // открыто меню/панель шага: клик мимо закрывает раскрытое, а не трясёт карточку
+    if (S.root.classList.contains('has-pop')) { if (e.type === 'click') closePops(STEPS[S.i]); return; }
     const p = S.ui.pop; p.classList.remove('is-nudge'); void p.offsetWidth; p.classList.add('is-nudge');
   }
   function onKey(e) {
-    if (e.key === 'Escape' && S && !STEPS[S.i].last && !$('#profile-overlay.active')) { e.preventDefault(); finish('skip'); }
+    if (e.key === 'Escape' && S && !S.closing && !STEPS[S.i].last && !$('#profile-overlay.active')) { e.preventDefault(); finish('skip'); }
   }
 
   function finish(res) {
@@ -392,6 +467,40 @@
     }
   }
 
+  // Экран приветствия перед туром: пользователь сам решает, проходить ли его.
+  function welcome(onGo) {
+    const name = ($('.profile-name')?.textContent || '').trim().split(/\s+/)[0];
+    const dark = document.documentElement.dataset.theme === 'dark';
+    const w = document.createElement('div');
+    w.className = 'obt-welcome';
+    w.innerHTML = `
+      <section class="obt-wcard" role="dialog" aria-modal="true" aria-labelledby="obt-wtitle">
+        <img class="obt-wicon" src="/static/img/${dark ? 'sage_white' : 'sage_black'}.png" alt="">
+        <h3 class="obt-wtitle" id="obt-wtitle"></h3>
+        <p class="obt-wtext">AuGent — рабочее пространство с ИИ-агентом: он ищет, анализирует, пишет код и собирает файлы по вашим задачам.</p>
+        <p class="obt-wtext obt-wsub">Покажу, как всё устроено. Это займёт около минуты.</p>
+        <div class="obt-wfoot">
+          <button type="button" class="obt-wskip">Разберусь сам</button>
+          <button type="button" class="obt-next obt-wgo">Показать</button>
+        </div>
+      </section>`;
+    w.querySelector('.obt-wtitle').textContent = name ? `Привет, ${name}` : 'Добро пожаловать';
+    S.root.append(w);
+    S.root.classList.add('is-welcome');
+    S.welcome = w;
+    requestAnimationFrame(() => w.classList.add('is-on'));
+    const close = (cb) => {
+      if (!S || S.welcome !== w) return;
+      S.welcome = null; S.root.classList.remove('is-welcome');
+      w.classList.remove('is-on');
+      setTimeout(() => w.remove(), reduce() ? 0 : 200);
+      cb();
+    };
+    w.querySelector('.obt-wgo').addEventListener('click', () => close(onGo));
+    w.querySelector('.obt-wskip').addEventListener('click', () => close(() => finish('skip')));
+    setTimeout(() => w.querySelector('.obt-wgo')?.focus({ preventScroll: true, focusVisible: false }), 60);
+  }
+
   async function start() {
     if (S) return S.promise;
     await whenReady();
@@ -407,8 +516,10 @@
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKey, true);
     addEventListener('resize', S.onResize);
-    go(0);
-    requestAnimationFrame(() => { if (!S) return; S.root.classList.add('is-on'); S.root.classList.add('is-ready'); frame(); });
+    welcome(() => {
+      go(0);
+      requestAnimationFrame(() => { if (!S) return; S.root.classList.add('is-on'); S.root.classList.add('is-ready'); frame(); });
+    });
     return promise;
   }
 

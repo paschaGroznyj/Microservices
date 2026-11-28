@@ -720,6 +720,8 @@ class ChatApp {
         }
 
         list.innerHTML = buildList(regular);
+        // «Недавние» на стартовом экране берутся из этих строк
+        window.StartThread?.refresh();
 
         // Счётчики в заголовках секций. Обычных: total с сервера минус избранные,
         // пока не всё догружено; когда курсор кончился — точное число в списке.
@@ -3912,12 +3914,15 @@ class ChatApp {
                 this._clearInputDraft(null);
             }
             const newChatId = this.generateChatId();
+            // узел «вы здесь» у поля улетит в аватар нового чата в сайдбаре
+            const dropNode = window.StartThread?.prepareDrop?.();
             this._sendingInFlightChat = String(newChatId);
             this.chats.push({ id: newChatId, last_message: chatPreviewText, timestamp: new Date().toISOString() });
             this.renderChats(this.chats);
             // файлы стартового экрана уходят с первым сообщением нового чата
             window.FileAttach?.moveTo?.('a:' + this._inputDraftKey(newChatId));
             await this.openChat(newChatId, { isNewChat: true });
+            dropNode?.(newChatId);
         } else {
             const existing = this.chats.find(c => c.id === this.currentChat);
             if (existing) {
@@ -6276,7 +6281,7 @@ class ChatApp {
 
     <div class="start-body">
         <div class="start-header">
-            <p class="start-greeting">Привет, <span class="username">${this.escapeHtml(username)}</span> 👋</p>
+            <p class="start-greeting">Привет, <span class="username">${this.escapeHtml(username)}</span></p>
             <h1 class="start-title">Чем могу помочь?</h1>
         </div>
 
@@ -6318,6 +6323,7 @@ class ChatApp {
 </div>`;
         } else {
             // ── АКТИВНЫЙ ЧАТ ─────────────────────────
+            window.StartThread?.unmount();
             container.classList.remove('start-screen-host');
             document.querySelector('.chat-main')?.classList.remove('start-screen-mode');
             container.innerHTML = `
@@ -6552,6 +6558,7 @@ class ChatApp {
 
     _initStartGraph(container) {
         window.ChatAnimations?.initStartGraph?.(container);
+        window.StartThread?.mount(container.querySelector('.chat-start-screen .start-body'));
     }
 
     /* ══════════════════════════════════════════

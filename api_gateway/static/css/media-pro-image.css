@@ -221,3 +221,10 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border:0;border-radiu
 
 /* скачать фото с правками (кнопка в шапке «Правки») */
 #saveBtn:not(:disabled){color:var(--fg)}
+
+/* скроллбар как во всём приложении (theme.css не проникает в shadow root) */
+:host ::-webkit-scrollbar{width:5px;height:5px}
+:host ::-webkit-scrollbar-track,:host ::-webkit-scrollbar-corner{background:transparent}
+:host ::-webkit-scrollbar-thumb{background:var(--border,var(--line2));border-radius:99px}
+:host ::-webkit-scrollbar-thumb:hover{background:var(--text-muted,var(--mut))}
+@supports not selector(::-webkit-scrollbar){:host *{scrollbar-width:thin;scrollbar-color:var(--border,var(--line2)) transparent}}

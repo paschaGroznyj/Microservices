@@ -811,8 +811,6 @@
   margin-top: 6px;
   padding: 2px 0;
   max-height: min(52vh, 460px);
-  scrollbar-width: thin;
-  scrollbar-color: var(--cds-alpha-2) transparent;
 }
 
 .cse-hint {

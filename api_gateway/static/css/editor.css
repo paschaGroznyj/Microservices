@@ -156,8 +156,6 @@ body.is-resizing .ed-editor {
   min-height: 0;
   padding: 8px 6px;
   font-size: .82rem;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
 }
 
 .ed-node {
@@ -421,8 +419,6 @@ body.is-resizing .ed-ai.chat-main-inner {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
 }
 
 .ed-ai-msg {
@@ -590,8 +586,6 @@ body.is-resizing .ed-ai.chat-main-inner {
   line-height: 1.55;
   color: var(--text-primary);
   word-break: break-word;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
 }
 .ed-ai-input .chat-input-field::placeholder { color: var(--text-muted); }
 
@@ -1326,8 +1320,6 @@ body.is-resizing .ed-ai.chat-main-inner {
   overflow: auto;
   border-left: 1px solid var(--border);
   background: var(--surface);
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
 }
 .ed-preview[hidden] { display: none !important; }
 .ed-workarea.preview-only .ed-editor { display: none; }

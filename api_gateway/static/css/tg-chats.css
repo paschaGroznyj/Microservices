@@ -190,8 +190,6 @@
   overflow-anchor:none;
   margin-top:6px;
   padding:2px 4px 6px;
-  scrollbar-width:thin;
-  scrollbar-color:var(--cds-alpha-2) transparent;
 }
 
 /* ── Форма внутри модалки (ed-poll style) ── */

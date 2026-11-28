@@ -135,6 +135,3 @@
 .sidebar .chat-search-btn:hover { background: var(--sb-hover); color: var(--text-primary); }
 
 /* Скроллбар списка тоньше */
-.sidebar .sidebar-section { scrollbar-width: thin; scrollbar-color: var(--sb-line) transparent; }
-.sidebar .sidebar-section::-webkit-scrollbar { width: 6px; }
-.sidebar .sidebar-section::-webkit-scrollbar-thumb { background: var(--sb-line); border-radius: 3px; }

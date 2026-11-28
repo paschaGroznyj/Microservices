@@ -132,7 +132,7 @@ body:has(#text-preview-panel.open) .scroll-to-bottom { display: none !important;
 [data-theme="dark"] { --cv-ig: rgba(255,255,255,.08); --cv-cur: rgba(255,255,255,.04); }
 .cv-root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .cv { position: relative; flex: 1; min-height: 0; display: flex; background: var(--wsd-code-bg); }
-.cv-sc { position: relative; flex: 1; min-width: 0; overflow: auto; outline: none; scrollbar-width: thin; scrollbar-color: var(--wsd-ring) transparent; padding: 6px 0 18px; }
+.cv-sc { position: relative; flex: 1; min-width: 0; overflow: auto; outline: none;padding: 6px 0 18px; }
 .cv-t { border-collapse: collapse; font-family: var(--wsd-mono); font-size: 12.5px; line-height: 20px; tab-size: 4; min-width: 100%; }
 .cv-t td { padding: 0; border: 0; vertical-align: top; }
 .cv-t td.ln { position: sticky; left: 0; z-index: 1; width: 1%; min-width: 30px; padding: 0 16px 0 14px; text-align: right; white-space: nowrap; color: var(--wsd-ln); background: var(--wsd-code-bg); user-select: none; font-variant-numeric: tabular-nums; }
@@ -166,7 +166,7 @@ body:has(#text-preview-panel.open) .scroll-to-bottom { display: none !important;
 
 /* ── PDF ─────────────────────────────────────────────────────── */
 .tpv-pdf { flex: 1; min-height: 0; display: flex; }
-.tpv-rail { display: none; flex: 0 0 140px; overflow: auto; padding: 16px 0; flex-direction: column; align-items: center; gap: 10px; border-right: 1px solid color-mix(in srgb, var(--border) 70%, transparent); background: var(--bg); scrollbar-width: thin; }
+.tpv-rail { display: none; flex: 0 0 140px; overflow: auto; padding: 16px 0; flex-direction: column; align-items: center; gap: 10px; border-right: 1px solid color-mix(in srgb, var(--border) 70%, transparent); background: var(--bg);}
 .text-preview-panel.is-wide:not(.no-rail) .tpv-rail { display: flex; }
 .tpv-th { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 10px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: .72rem; color: var(--text-secondary); cursor: pointer; }
 .tpv-th:hover { background: var(--cds-fill-ghost-hover); }
@@ -175,7 +175,7 @@ body:has(#text-preview-panel.open) .scroll-to-bottom { display: none !important;
 .tpv-th.is-on .tpv-thc { outline: 2px solid var(--accent); outline-offset: -1px; }
 .tpv-th.is-on { color: var(--text-primary); font-weight: 600; }
 .tpv-stage { position: relative; flex: 1; min-width: 0; display: flex; }
-.tpv-sc { position: relative; z-index: 1; flex: 1; min-width: 0; overflow: auto; outline: none; scrollbar-width: thin; }
+.tpv-sc { position: relative; z-index: 1; flex: 1; min-width: 0; overflow: auto; outline: none;}
 /* размытая копия видимых страниц за ними; сдвигается вместе с прокруткой */
 .tpv-stage { overflow: hidden; }
 .tpv-amb { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none;
@@ -260,12 +260,9 @@ body:has(#text-preview-panel.open) .scroll-to-bottom { display: none !important;
     flex-direction: row; flex-wrap: nowrap; align-items: stretch; gap: 8px;
     overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
     scroll-snap-type: none; height: auto !important; padding-bottom: 6px;
-    scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-primary) 22%, transparent) transparent;
+    scrollbar-width: auto;        /* file-attach.css прячет полосу у пейджера; вид общий из theme.css */
   }
-  .fa-bot-files .fa-chip-row::-webkit-scrollbar,
-  .fa-bot-files .fa-pager:has(.fa-chip--card) .fa-pager__track::-webkit-scrollbar { display: block; height: 6px; }
-  .fa-bot-files .fa-chip-row::-webkit-scrollbar-thumb,
-  .fa-bot-files .fa-pager:has(.fa-chip--card) .fa-pager__track::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text-primary) 22%, transparent); border-radius: 3px; }
+  .fa-bot-files .fa-pager:has(.fa-chip--card) .fa-pager__track::-webkit-scrollbar { display: block; height: 5px; }
   .fa-bot-files .fa-pager:has(.fa-chip--card) .fa-pager__page { display: contents; }
   .fa-bot-files .fa-chip-row,
   .fa-bot-files .fa-pager:has(.fa-chip--card) .fa-pager__track {

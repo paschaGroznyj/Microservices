@@ -37,7 +37,7 @@
 [data-theme="dark"] .att-tab:not(.is-on){color:#8f8f8f}
 
 /* тело */
-.att-b{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:12px;scrollbar-width:thin}
+.att-b{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:12px;}
 .att-viewsw{display:flex;align-items:center;gap:8px;padding:10px 16px 4px}
 .att-viewsw[hidden]{display:none}
 .att-viewsw .att-meta{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

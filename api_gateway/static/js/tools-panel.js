@@ -115,6 +115,9 @@ const TOOL_CATEGORIES = [
   }
 ];
 
+const TP_MAX_PANEL_H = 340;
+const TP_TOP_GAP     = 16;
+
 const CONTEXT_SIZES = [
   { id: "small",  label: "S", title: "Маленький",     hint: "~5 последних сообщений"  },
   { id: "medium", label: "M", title: "Большой",       hint: "~15 последних сообщений" },
@@ -502,16 +505,7 @@ class ToolsPanel {
   /* Естественная высота панели инструментов (без ограничения экраном).
      ModelPicker ограничивает свой .mp-panel этой высотой. */
   naturalHeight() {
-    try {
-      const panel = this._openPanel(null, { measure: true });
-      panel.style.cssText = "visibility:hidden;position:fixed;top:0;left:-9999px;max-height:none;animation:none;";
-      document.body.appendChild(panel);
-      const h = panel.scrollHeight;
-      panel.remove();
-      return h || 0;
-    } catch (_) {
-      return 0;
-    }
+    return TP_MAX_PANEL_H;
   }
 
   _positionPanel(panel, triggerBtn) {
@@ -521,37 +515,29 @@ class ToolsPanel {
 
     // Измеряем размеры панели без ограничений по высоте
     panel.style.cssText = "visibility:hidden;position:fixed;top:0;left:0;max-height:none;";
-    const naturalH = panel.scrollHeight;   // полная высота без обрезки
+    const rawH     = panel.offsetHeight;
+    const naturalH = Math.min(rawH, TP_MAX_PANEL_H);
     const pw       = panel.offsetWidth;
     panel.style.cssText = "";
 
-    const spaceAbove = rect.top - MARGIN;
-    const spaceBelow = vh - rect.bottom - MARGIN;
+    // Отступ от верхнего/нижнего края экрана (минимум TP_TOP_GAP px)
+    const spaceAbove = rect.top - MARGIN - TP_TOP_GAP;
+    const spaceBelow = vh - rect.bottom - MARGIN - TP_TOP_GAP;
 
     // Предпочитаем открыться СВЕРХУ, fallback — снизу
     let openAbove = spaceAbove >= spaceBelow;
-    // Если сверху совсем мало (< 120px) и снизу больше — снизу
     if (openAbove && spaceAbove < 120 && spaceBelow > spaceAbove) openAbove = false;
 
     let maxH, top;
     if (openAbove) {
-      maxH = Math.min(naturalH, spaceAbove);
+      maxH = Math.min(naturalH, Math.max(spaceAbove, 0));
       top  = rect.top - maxH - MARGIN + window.scrollY;
+      if (top - window.scrollY < TP_TOP_GAP) top = TP_TOP_GAP + window.scrollY;
     } else {
-      maxH = Math.min(naturalH, spaceBelow);
+      maxH = Math.min(naturalH, Math.max(spaceBelow, 0));
       top  = rect.bottom + MARGIN + window.scrollY;
-    }
-
-    // На стартовом экране мобилки поле ввода по центру → панель, открытая
-    // вверх, может упереться в верх экрана. Гарантируем минимум 10px сверху
-    // и позволяем секциям скроллиться (maxH ограничен доступным местом).
-    if (panel.classList.contains("tp-on-start") && window.innerWidth <= 768) {
-      const TOP_MIN = 10;
-      if (openAbove) {
-        const avail = rect.top - MARGIN - TOP_MIN;
-        maxH = Math.min(naturalH, Math.max(avail, 0));
-        top  = rect.top - maxH - MARGIN + window.scrollY;
-        if (top - window.scrollY < TOP_MIN) top = TOP_MIN + window.scrollY;
+      if (top - window.scrollY + maxH > vh - TP_TOP_GAP) {
+        maxH = Math.max(vh - TP_TOP_GAP - (top - window.scrollY), 0);
       }
     }
 
@@ -1223,22 +1209,23 @@ class ModelPickerClass {
     const fullH    = panel.scrollHeight;
     const pw       = panel.offsetWidth;
     panel.style.cssText = '';
-    // Не выше панели инструментов: список моделей скроллится внутри,
-    // как .tp-scroll-body у ToolsPanel.
-    const refH     = window.ToolsPanel?.naturalHeight?.() || 0;
-    const naturalH = refH > 0 ? Math.min(fullH, refH) : fullH;
+    const naturalH = Math.min(fullH, TP_MAX_PANEL_H);
 
-    const spaceAbove = rect.top - MARGIN;
-    const spaceBelow = vh - rect.bottom - MARGIN;
+    const spaceAbove = rect.top - MARGIN - TP_TOP_GAP;
+    const spaceBelow = vh - rect.bottom - MARGIN - TP_TOP_GAP;
     const openAbove  = spaceAbove >= spaceBelow || spaceAbove >= naturalH;
 
     let top, maxH;
     if (openAbove) {
-      maxH = Math.min(naturalH, spaceAbove);
+      maxH = Math.min(naturalH, Math.max(spaceAbove, 0));
       top  = rect.top - maxH - MARGIN + window.scrollY;
+      if (top - window.scrollY < TP_TOP_GAP) top = TP_TOP_GAP + window.scrollY;
     } else {
-      maxH = Math.min(naturalH, spaceBelow);
+      maxH = Math.min(naturalH, Math.max(spaceBelow, 0));
       top  = rect.bottom + MARGIN + window.scrollY;
+      if (top - window.scrollY + maxH > vh - TP_TOP_GAP) {
+        maxH = Math.max(vh - TP_TOP_GAP - (top - window.scrollY), 0);
+      }
     }
 
     let left = rect.right - pw + window.scrollX;

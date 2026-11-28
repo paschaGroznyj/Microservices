@@ -42,6 +42,17 @@
 
 .brand-link:hover { text-decoration: none; opacity: .85; }
 
+/* Лейбл AuGent: один SVG (~3.4 КБ) маской, цвет = currentColor → светлая/тёмная тема без второго файла */
+.brand-logo {
+  display: block;
+  flex: 0 0 auto;
+  width: 109px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: url("/static/img/augent-logo.svg") no-repeat left center / contain;
+          mask: url("/static/img/augent-logo.svg") no-repeat left center / contain;
+}
+
 /* Кнопка сворачивания сайдбара — Claude ghost icon-button.
    h-control/w-control aspect-square, rounded, hover: fill-ghost-hover. */
 .sidebar-collapse-btn {
@@ -172,8 +183,6 @@
   overflow-x: hidden;
   min-height: 0;
   padding: 8px 8px 4px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
   /* Туман по правому краю — постоянный (виден и в начальном положении).
      Верхний fade добавляется через [data-scrolled] ниже. */
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), #0000 100%);
@@ -193,18 +202,8 @@
           mask-composite: intersect;
 }
 
-.sidebar-section::-webkit-scrollbar {
-  width: 4px;
-}
 
-.sidebar-section::-webkit-scrollbar-track {
-  background: transparent;
-}
 
-.sidebar-section::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 4px;
-}
 
 .section-label {
   display: flex;

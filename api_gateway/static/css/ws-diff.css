@@ -75,7 +75,7 @@
 .wsd-open:hover{background:var(--wsd-ring);color:var(--wsd-text)}
 .wsd-open svg{width:13px;height:13px}
 .wsd-code{display:none;overflow-x:auto;background:var(--wsd-code-bg);border-top:1px solid var(--wsd-ring);
-  scrollbar-width:thin;scrollbar-color:var(--wsd-ring) transparent}
+}
 .wsd-file.is-open .wsd-code{display:block}
 .wsd table.wsd-t{display:table;width:auto;max-width:none;margin:0;overflow:visible;border-collapse:collapse;font-family:var(--wsd-mono);font-size:12px;line-height:20px;min-width:100%;tab-size:4}
 /* сброс табличных стилей .agent-message (рамки, паддинги, зебра, min-width) */
@@ -135,10 +135,6 @@
 .wsd-file:not(.is-open) .wsd-edge{display:none}
 .wsd-code{--wsd-maxh:420px;max-height:var(--wsd-maxh);overflow:auto;scrollbar-gutter:auto}
 .wsd-code.is-full{max-height:none}
-.wsd-code::-webkit-scrollbar{width:8px;height:8px}
-.wsd-code::-webkit-scrollbar-thumb{background:var(--wsd-ring);border-radius:4px}
-.wsd-code::-webkit-scrollbar-thumb:hover{background:var(--wsd-muted)}
-.wsd-code::-webkit-scrollbar-corner{background:transparent}
 .wsd-fade{position:absolute;left:0;right:0;height:40px;pointer-events:none;opacity:0;transition:opacity .15s;z-index:3;
   background:linear-gradient(transparent,var(--wsd-code-bg))}
 .wsd-fade.on{opacity:1}

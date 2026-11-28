@@ -94,9 +94,9 @@
 }
 
 .main-title {
-  font-family: var(--font-serif);
+  font-family: var(--font-ui);
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text-primary);
   flex: 1;
   white-space: nowrap;
@@ -314,8 +314,6 @@
   white-space: pre-wrap;
   word-break: break-word;
   tab-size: 4;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
   transition: box-shadow .18s ease, background .18s ease;
 }
 
@@ -439,8 +437,6 @@
 .help-scroll {
   flex: 1;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
 }
 
 /* ── HEADER ────────────────────────────────── */
@@ -897,7 +893,6 @@
   width: max-content;
   max-width: 100%;
   overflow-x: auto;
-  scrollbar-width: thin;
 }
 .text-preview-render--md th,
 .text-preview-render--md td {

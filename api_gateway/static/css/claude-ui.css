@@ -347,7 +347,6 @@
   overflow-y: auto;
   margin: -6px;
   padding: 6px;
-  scrollbar-width: thin;
 }
 
 .chat-messages .ed-poll-list {

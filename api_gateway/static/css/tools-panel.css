@@ -77,8 +77,21 @@
   border-radius: 14px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.1);
   overflow: hidden;
+  /* Компактная фиксированная max-height: не касается верхнего края экрана,
+     секции аккуратно скроллятся внутри .tp-scroll-body */
+  max-height: min(70vh, 340px);
+  display: flex;
+  flex-direction: column;
   animation: tp-appear 0.17s cubic-bezier(0.22, 0.61, 0.36, 1) both;
   transform-origin: bottom right;
+}
+
+.tools-panel .tp-scroll-body {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .tools-panel.tp-hiding {
@@ -262,19 +275,6 @@
      местом. Секции сворачиваем в скролл, чтобы влезли в эту высоту. */
   .tools-panel.tp-on-start {
     margin-top: 10px;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .tools-panel.tp-on-start .tp-scroll-body {
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior: contain;
-    min-height: 0;
-  }
-
-  .tools-panel.tp-on-start .tp-section {
-    overflow-y: visible;
   }
 }
 
@@ -312,7 +312,7 @@
   border: 1px solid var(--border);
   border-radius: 14px;
   box-shadow: 0 8px 32px rgba(0,0,0,.18), 0 2px 8px rgba(0,0,0,.1);
-  max-height: min(70vh, 480px);
+  max-height: min(70vh, 340px);
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;

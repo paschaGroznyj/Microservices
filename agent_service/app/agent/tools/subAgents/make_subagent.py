@@ -336,6 +336,13 @@ def make_subagent_tool(agent_instance, parent_tools=None):
                     "[SubAgent] '%s' → [tool] %s(%s)",
                     agent_name, t_name, str(t_args)[:120],
                 )
+                # та же проверка владельца воркспейса, что в _invoke_tool главного агента
+                from ...event_loop import _ws_ids_from_args, ADMINS_BY_USER_ID
+                from ...common.workspace_access import denied_workspaces, denied_message
+                _denied = await denied_workspaces(getattr(agent, "db", None), agent._request_ctx.get() or {},
+                                                  _ws_ids_from_args(t_args), ADMINS_BY_USER_ID)
+                if _denied:
+                    return tc, denied_message(_denied)
                 try:
                     result = await filtered_map[t_name].ainvoke(t_args)
                     return tc, result

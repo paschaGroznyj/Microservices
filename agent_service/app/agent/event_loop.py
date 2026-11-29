@@ -140,6 +140,7 @@ from .judge import judge_final_answer
 from .supervisor import run_supervisor
 from .context_compactor import compact_messages, TOKEN_SOFT_LIMIT
 from .common.sandbox_auth import sandbox_headers
+from .common.workspace_access import denied_workspaces, denied_message
 from .common.tool_output import clip_text, coerce_tool_result, tool_content
 from .common.tool_call_meta import tool_call_record, tool_failed
 from .core.token_usage import (
@@ -2947,6 +2948,11 @@ class HarnessAgent:
         gap_ms = int((t0 - last) * 1000) if last is not None else None
         flow_tool = tool_flow_fields(name, args)  # имя тула на фронт не отдаём
         await self._send_flow(request_id, "tool_start", call_id=call_id, gap_ms=gap_ms, **flow_tool)
+        _denied = await denied_workspaces(self.db, self._request_ctx.get() or {},
+                                          _ws_ids_from_args(args), ADMINS_BY_USER_ID)
+        if _denied:
+            log_event("tool.result", name=name, ok=False, reason="workspace_forbidden")
+            return denied_message(_denied)
         ws_ids = _ws_ids_from_args(args) if request_id else []
         if ws_ids:  # baseline/prev до тула: первое упоминание области в запросе = base
             await asyncio.gather(*(self._ws_snap(w, request_id, call_id=call_id, phase="pre") for w in ws_ids))

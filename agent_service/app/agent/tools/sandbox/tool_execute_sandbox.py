@@ -152,9 +152,11 @@ async def _call_sandbox(
     workspace_id: str | None = None,
     persist_script: bool = True,
     changed_files: str | list[str] = "",
+    trusted: bool = False,
 ) -> dict:
     try:
         payload = {
+            "trusted": bool(trusted),
             "code": code,
             "commands": commands,
             "is_shell": is_shell,
@@ -376,6 +378,16 @@ async def _fetch_generated_image(agent, image_key: str):
     return content, upload_name, None
 
 
+def _trusted_run(agent) -> bool:
+    """Админский запуск получает почту и git-токены в env (решает agent_service, не аргумент тула)."""
+    from app.agent.common.workspace_access import ctx_is_admin
+    from app.agent.core.config import ADMINS_BY_USER_ID
+    try:
+        return ctx_is_admin(agent._request_ctx.get() or {}, ADMINS_BY_USER_ID)
+    except Exception:
+        return False
+
+
 def make_sandbox_execute_tool(agent):
 
     @tool
@@ -507,6 +519,7 @@ So you can then spy on it/reuse it within the session.
 
         start = time.monotonic()
         result = await _call_sandbox(
+            trusted=_trusted_run(agent),
             code=code, 
             timeout=timeout, 
             workspace_id=workspace_id, 
@@ -566,6 +579,7 @@ So you can then spy on it/reuse it within the session.
         
         start = time.monotonic()
         result = await _call_sandbox(
+            trusted=_trusted_run(agent),
             commands=commands, 
             timeout=timeout, 
             workspace_id=workspace_id, 

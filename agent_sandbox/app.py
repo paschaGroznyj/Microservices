@@ -33,6 +33,7 @@ agent_sandbox/app.py  —  v3: Async Submit + Kafka + Persistent Workspace
 """
 
 import asyncio
+import contextvars
 import base64
 import fcntl
 import hashlib
@@ -72,6 +73,32 @@ app = FastAPI(title="Agent Code Sandbox v3")
 # Код пользователей его не получает: env подпроцессов собирается явным списком.
 SANDBOX_API_TOKEN = os.environ.get("SANDBOX_API_TOKEN", "")
 SANDBOX_OPEN_PATHS = {"/health"}
+
+# Почта и git-токены попадают в env подпроцесса только для доверенных запусков
+# (agent_service ставит trusted=true для админов). Фоновые задачи их не получают.
+_SECRET_ENV_KEYS = ("MAIL_HOST", "MAIL_PORT", "MAIL_LOGIN", "MAIL_PASSWORD", "MAIL_SMTP_PORT",
+                    "GITVERSE_TOKEN", "GITHUB_TOKEN")
+_TRUSTED_RUN = contextvars.ContextVar("sandbox_trusted_run", default=False)
+
+
+def _make_non_dumpable() -> bool:
+    """PR_SET_DUMPABLE=0: /proc/<pid>/environ сервера становится root-owned,
+    подпроцессы с тем же uid не прочитают из него токены. После execve дети
+    снова dumpable, на их работу это не влияет."""
+    try:
+        import ctypes
+        return ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) == 0  # PR_SET_DUMPABLE
+    except Exception:
+        return False
+
+
+_NON_DUMPABLE = _make_non_dumpable()
+
+
+def _secret_env() -> dict:
+    if not _TRUSTED_RUN.get():
+        return {}
+    return {k: os.getenv(k, "") for k in _SECRET_ENV_KEYS}
 
 
 @app.middleware("http")
@@ -144,6 +171,7 @@ class ExecuteRequest(BaseModel):
     stdin: str = ""
     workspace_id: str | None = None
     persist_script: bool = Field(True, description="Сохранять ли исполнённый Python-скрипт в workspace (output/.scripts/<run_id>.py) для переиспользования. Работает только при заданном workspace_id")
+    trusted: bool = Field(False, description="Доверенный (админский) запуск: в env подпроцесса добавляются почта и git-токены")
     changed_files: str | list[str] = Field("", description="Что поменялось в workspace для live-редактора: '' — ничего (без уведомления), '*' — неизвестно что (полный ресинк), иначе пути через запятую или списком. Уведомление уходит только после завершения запуска")
 
 
@@ -465,13 +493,7 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
                 "OPENBLAS_NUM_THREADS": os.getenv("OPENBLAS_NUM_THREADS"),
                 "OMP_NUM_THREADS": os.getenv("OMP_NUM_THREADS"),
                 "HOME": "/tmp",
-                "MAIL_HOST": os.getenv("MAIL_HOST", ""),
-                "MAIL_PORT": os.getenv("MAIL_PORT", ""),
-                "MAIL_LOGIN": os.getenv("MAIL_LOGIN", ""),
-                "MAIL_PASSWORD": os.getenv("MAIL_PASSWORD", ""),
-                "MAIL_SMTP_PORT": os.getenv("MAIL_SMTP_PORT", ""),
-                "GITVERSE_TOKEN": os.getenv("GITVERSE_TOKEN", ""),
-                "GITHUB_TOKEN": os.getenv("GITHUB_TOKEN", ""),
+                **_secret_env(),
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
                 "GATEWAY_IP": os.getenv("GATEWAY_IP", ""),
                 "CAPTION_API_PORT": os.getenv("CAPTION_API_PORT", ""),
@@ -588,13 +610,7 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
                 "OPENBLAS_NUM_THREADS": os.getenv("OPENBLAS_NUM_THREADS"),
                 "OMP_NUM_THREADS": os.getenv("OMP_NUM_THREADS"),
                 "HOME": "/tmp",
-                "MAIL_HOST": os.getenv("MAIL_HOST", ""),
-                "MAIL_PORT": os.getenv("MAIL_PORT", ""),
-                "MAIL_LOGIN": os.getenv("MAIL_LOGIN", ""),
-                "MAIL_PASSWORD": os.getenv("MAIL_PASSWORD", ""),
-                "MAIL_SMTP_PORT": os.getenv("MAIL_SMTP_PORT", ""),
-                "GITVERSE_TOKEN": os.getenv("GITVERSE_TOKEN", ""),
-                "GITHUB_TOKEN": os.getenv("GITHUB_TOKEN", ""),
+                **_secret_env(),
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
                 "KAFKA_BROKER_DIND": os.getenv("KAFKA_BROKER_DIND", ""),
                 "GATEWAY_IP": os.getenv("GATEWAY_IP", ""),
@@ -824,6 +840,7 @@ async def execute(req: ExecuteRequest):
         if ws_path is None:
             raise HTTPException(status_code=404, detail=f"Workspace {req.workspace_id} не найден")
 
+    _TRUSTED_RUN.set(bool(req.trusted))  # to_thread копирует контекст
     if req.is_shell:
         result = await asyncio.to_thread(
             _run_commands_sync, req.commands, req.timeout, run_dir, req.stdin, None, ws_path

@@ -29,6 +29,8 @@ from typing import List, Optional
 
 from langchain.tools import tool
 
+from agent.media import attachments
+
 logger = logging.getLogger(__name__)
 
 # Разрешённые корни для вложений — те же, что у send_file_to_user
@@ -63,7 +65,8 @@ def _attach_error(raw) -> str:
                 f"сначала скачай через download_workspace_file и передай "
                 f"его path. Ничего не отправлено.")
     return (f"Ошибка: вложение '{raw}' не найдено. Возьми path из "
-            f"saved_files или download_workspace_file. Ничего не отправлено.")
+            f"saved_files или download_workspace_file; для вложения пользователя — "
+            f"path или media_id из маркера. Ничего не отправлено.")
 
 
 def make_send_email_tool(agent=None):
@@ -88,9 +91,9 @@ def make_send_email_tool(agent=None):
             subject: subject of the email.
             body: email text (plain text, you write it yourself).
             attachment_paths: a list of paths to the attachment files. The files should
-                lie strictly inside /app/generated_files (results
-                execute_python_code / downloaded from workspace)
-                (drafts). They are attached as is. Limitation: each file
+                lie inside /app/generated_files (results of
+                execute_python_code / downloaded from workspace) or be user attachments of this chat (path / media_id from the attachment marker).
+                They are attached as is. Limitation: each file
                 no more than 20 MB And the total size of all attachments is no more
                 20 MB. If None— it is an email without attachments.
 
@@ -115,8 +118,21 @@ def make_send_email_tool(agent=None):
         # ── Валидация вложений ─────────────────────────────────────────────
         resolved: List[Path] = []
         total = 0
+        chat_id = (agent._ctx_get("chat_id", getattr(agent, "current_chat_id", None))
+                   if agent is not None and hasattr(agent, "_ctx_get") else None)
         for raw in (attachment_paths or []):
-            ap = _valid_attach_path(raw)
+            ref = str(raw or "").strip()
+            if attachments.is_attachment_path(ref) or ("/" not in ref and ref):
+                # Вложение пользователя этого чата: путь из маркера, media_id или имя.
+                att, err = await attachments.resolve(chat_id, ref)
+                if att is not None:
+                    ap = await attachments.materialize(chat_id, att)
+                elif "/" in ref:
+                    return f"Ошибка: {err} Ничего не отправлено."
+                else:
+                    ap = _valid_attach_path(ref)
+            else:
+                ap = _valid_attach_path(ref)
             if ap is None:
                 return _attach_error(raw)
             size = os.path.getsize(ap)

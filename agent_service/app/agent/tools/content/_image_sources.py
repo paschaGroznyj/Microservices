@@ -74,16 +74,18 @@ async def resolve_media_id_to_data_uri(agent, chat_id, media_id: str) -> str | N
         log.warning("_image_sources: chat_id unknown, media_id=%s skipped", media_id)
         return None
     try:
-        from ...media import media_store as _ms
+        from ...media import attachments as _att
     except Exception:
-        log.warning("_image_sources: media_store import failed")
+        log.warning("_image_sources: attachments import failed")
         return None
     try:
-        raw, meta = await _ms.get_media(chat_id, media_id)
-        if not raw:
-            log.warning("_image_sources: media_id=%s not found", media_id)
+        # Redis → диск вложений → OBS
+        att, err = await _att.resolve_media_id(chat_id, media_id)
+        if att is None:
+            log.warning("_image_sources: media_id=%s not found: %s", media_id, err)
             return None
-        mime = (meta or {}).get("mime") or "image/png"
+        raw = att.read()
+        mime = att.mime or "image/png"
         return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
     except Exception as e:
         log.warning("_image_sources: media_id=%s read error: %s", media_id, e)

@@ -19,6 +19,7 @@ def client(monkeypatch, tmp_path):
 
     monkeypatch.setattr(web_ui.media_store, "put_media", fake_put)
     monkeypatch.setattr(web_ui.obs_file_storage, "upload_user_file", fake_obs)
+    monkeypatch.setattr(web_ui.attachments, "ATTACHMENTS_ROOT", str(tmp_path / "att"))
     web_ui.pending_files.clear()
     app = FastAPI()
     app.include_router(web_ui.web_router)
@@ -94,7 +95,18 @@ def test_big_media_without_media_id_gets_local_path(client, monkeypatch):
 
     monkeypatch.setattr(web_ui.media_store, "put_media", no_put)
     text = _post(c, [("long.mp3", b"x" * 10)], ["file"])
-    assert "transcribe_media с local_path=/app/generated_files/m1/long.mp3" in text
+    path = f"{web_ui.attachments.ATTACHMENTS_ROOT}/c1/m1/long.mp3"
+    assert f"transcribe_media с local_path={path}" in text
+    assert open(path, "rb").read() == b"x" * 10
+
+
+def test_markers_carry_explicit_path_and_media_id(client):
+    c, _ = client
+    text = _post(c, [("IMG_1.jpg", b"\xff\xd8jpeg"), ("report.pdf", b"%PDF")], ["file", "file"])
+    root = web_ui.attachments.ATTACHMENTS_ROOT
+    assert f"media_id=mid1, path={root}/c1/m1/IMG_1.jpg" in text
+    assert f"media_id=mid2, path={root}/c1/m1/report.pdf" in text
+    assert web_ui.attachments._load_index("c1") == {"mid1": "m1/IMG_1.jpg", "mid2": "m1/report.pdf"}
 
 
 def test_persist_0_keeps_file_off_disk_and_obs(client, monkeypatch):

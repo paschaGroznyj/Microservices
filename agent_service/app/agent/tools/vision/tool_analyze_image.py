@@ -28,6 +28,8 @@ import mimetypes
 from langchain.tools import tool
 from langchain.schema import HumanMessage
 
+from agent.media import attachments
+
 log = logging.getLogger(__name__)
 
 # Whitelist-корни для чтения картинок с диска (те же, что у /web/file в
@@ -174,6 +176,12 @@ def _resolve_local_image(path_or_name: str) -> str | None:
             if _is_within_allowed_roots(real) and os.path.isfile(real):
                 return real
     return None
+
+
+def _raw_as_data_uri(raw: bytes, fallback: str = "image/jpeg") -> str:
+    mime = _sniff_media_type(raw, fallback=fallback)
+    raw, mime = _maybe_compress(raw, mime)
+    return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
 
 
 def _local_image_as_data_uri(path_or_name: str) -> tuple[str | None, str | None]:
@@ -462,15 +470,17 @@ def make_analyze_image_tool(agent, images: list[dict] | None = None,
                 from agent.media import media_store as _ms
             except Exception:
                 _ms = None
-            if _ms is None or chat_id is None:
+            if chat_id is None:
                 return ("Медиа-хранилище недоступно в этом контексте.")
             results: list[str] = []
             for _mid in _mids:
-                raw, meta = await _ms.get_media(chat_id, _mid)
-                if not raw:
-                    results.append(f"[media_id={_mid}] не найдено в хранилище (истёк TTL 24ч или неверный id).")
+                # Redis → диск вложений → OBS
+                att, err = await attachments.resolve_media_id(chat_id, _mid)
+                if err:
+                    results.append(f"[media_id={_mid}] {err}")
                     continue
-                _mime = (meta or {}).get("mime") or "image/png"
+                raw = att.read()
+                _mime = _sniff_media_type(raw, fallback=att.mime or "image/png")
                 if len(raw) > _COMPRESS_THRESHOLD:
                     raw, _mime = _maybe_compress(raw, _mime)
                 _b64 = base64.b64encode(raw).decode("ascii")
@@ -479,7 +489,8 @@ def make_analyze_image_tool(agent, images: list[dict] | None = None,
                 results.append(f"[media_id={_mid}]\n{out}")
                 # Дописываем описание в реестр (коротко).
                 try:
-                    await _ms.attach_description(chat_id, _mid, out)
+                    if _ms is not None:
+                        await _ms.attach_description(chat_id, _mid, out)
                 except Exception:
                     pass
             return "\n\n".join(results)
@@ -501,6 +512,17 @@ def make_analyze_image_tool(agent, images: list[dict] | None = None,
             _lp = str(local_path).strip()
             if _lp.startswith("/tmp/exec/workspaces/"):
                 data_uri, err = await _workspace_image_as_data_uri(_lp)
+            elif attachments.is_attachment_path(_lp) or "/" not in _lp:
+                # Вложение пользователя (путь из маркера или имя) — общий резолвер;
+                # голое имя, которого нет среди вложений, ищем по-старому в generated_files.
+                att, err = await attachments.resolve(chat_id, _lp)
+                if att is not None:
+                    data_uri, err = _raw_as_data_uri(att.read(), att.mime), None
+                elif "/" not in _lp:
+                    data_uri, err2 = _local_image_as_data_uri(_lp)
+                    err = None if data_uri else f"{err2} {err}"
+                else:
+                    data_uri = None
             else:
                 data_uri, err = _local_image_as_data_uri(_lp)
             if err:

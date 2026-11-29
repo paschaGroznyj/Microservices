@@ -15,6 +15,8 @@ import httpx
 
 from langchain.tools import tool
 
+from agent.media import attachments
+
 log = logging.getLogger(__name__)
 
 # Файлы для отправки лежат в /app/generated_files. /sandbox не разрешён:
@@ -127,14 +129,18 @@ async def _materialize_media_id(chat_id, media_id: str) -> tuple[dict | None, st
     mid = str(media_id).strip()
     if chat_id is None:
         return None, "Медиа-хранилище недоступно: chat_id неизвестен."
-    try:
-        from agent.media import media_store
-        raw, meta = await media_store.get_media(chat_id, mid)
-    except Exception as e:
-        log.error("send_file_to_user: media_store недоступен (mid=%s): %s", mid, e)
-        return None, f"Медиа-хранилище недоступно: {e}"
-    if not raw:
-        return None, f"media_id '{mid}' не найден в хранилище чата (TTL 24 ч или неверный id)."
+    # Redis → диск вложений → OBS (agent.media.attachments)
+    att, err = await attachments.resolve_media_id(chat_id, mid)
+    if err:
+        return None, err
+    return _materialize_attachment(att, mid)
+
+
+def _materialize_attachment(att, tag: str) -> tuple[dict | None, str | None]:
+    """Копия вложения в generated_files/media_<tag>/ — дальше как обычный файл отправки."""
+    mid = str(tag or "x")
+    raw = att.read()
+    meta = {"name": att.name, "mime": att.mime}
     if len(raw) > MAX_SEND_FILE_SIZE:
         return None, f"media_id '{mid}': {len(raw)} байт, лимит {MAX_SEND_FILE_SIZE}."
     meta = meta or {}
@@ -313,7 +319,15 @@ def make_send_file_tool(agent, chat_id=None):
                 saved_files.append(file_entry)
 
         for raw_p in all_paths:
-            file_entry, err = await _resolve_single_path(raw_p)
+            if attachments.is_attachment_path(raw_p):
+                # Вложение пользователя: только своего чата.
+                att, err = await attachments.resolve(chat_id, raw_p)
+                file_entry = None
+                if att is not None:
+                    file_entry, err = _materialize_attachment(
+                        att, os.path.basename(os.path.dirname(att.path or "")) or "att")
+            else:
+                file_entry, err = await _resolve_single_path(raw_p)
             if err:
                 errors.append(err)
             elif file_entry:

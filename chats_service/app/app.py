@@ -1591,7 +1591,7 @@ async def resolve_file(chat_id: str, message_id: str, file_name: str):
     # Файл ищется по цепочке форков: в ветке вложения унаследованных сообщений
     # лежат под chat_id родителя. Сообщение должно быть видно в ветке (id <= upto).
     row = await db.pool.fetchrow("""
-        SELECT f.file_path, f.source
+        SELECT f.file_path, f.source, f.chat_id
         FROM chat_chain($1) c
         JOIN chat_files f ON f.chat_id = c.chat_id
         WHERE f.message_id = $2 AND f.file_name = $3
@@ -1609,7 +1609,11 @@ async def resolve_file(chat_id: str, message_id: str, file_name: str):
     if row["source"] == "user":
         safe_name = os.path.basename(file_name or "") or "file"
         safe_mid = os.path.basename(str(message_id or "")) or "msg"
-        return {"path": f"/app/generated_files/{safe_mid}/{safe_name}"}
+        # Вложения пользователя agent_service хранит в ATTACHMENTS_ROOT/{chat}/{msg}/
+        # (agent/media/attachments.py). chat_id — чат, где лежит файл (для форка — предок).
+        owner = os.path.basename(str(row["chat_id"] or chat_id)) or "nochat"
+        root = os.getenv("ATTACHMENTS_ROOT", "/app/attachments").rstrip("/")
+        return {"path": f"{root}/{owner}/{safe_mid}/{safe_name}"}
     raise HTTPException(status_code=404, detail="File not found")
 
 

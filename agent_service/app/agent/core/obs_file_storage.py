@@ -31,6 +31,8 @@ from typing import Optional
 from aiobotocore.session import AioSession
 from botocore.client import Config
 
+from agent.media.attachments import ATTACHMENTS_ROOT
+
 log = logging.getLogger(__name__)
 
 # botocore >= 1.36 по умолчанию (при TLS) шлёт PutObject как
@@ -144,11 +146,17 @@ def _run_id_and_name(local_path: str) -> tuple[str, str]:
     """
     Из локального пути вытаскиваем (run_id, basename).
     Для /app/generated_files/{run_id}/file  → (run_id, file)
+    Для ATTACHMENTS_ROOT/{chat}/{msg}/file  → (msg, file)
     Для /sandbox/...                        → ("sandbox", basename)
     Ключ детерминирован, поэтому /web/file повторит его однозначно.
     """
     real = os.path.realpath(local_path)
     name = os.path.basename(real)
+    # Вложения: ATTACHMENTS_ROOT/{chat_id}/{message_id}/file → (message_id, file).
+    # Ключ тот же, что был у /app/generated_files/{message_id}/file.
+    if real.startswith(ATTACHMENTS_ROOT + os.sep):
+        parts = os.path.relpath(real, ATTACHMENTS_ROOT).split(os.sep)
+        return (parts[1] if len(parts) >= 3 else "root"), name
     gen_root = os.path.realpath(GENERATED_FILES_ROOT)
     if real.startswith(gen_root + os.sep):
         rel = os.path.relpath(real, gen_root)

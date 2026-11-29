@@ -1224,6 +1224,8 @@
 .sb-thread > :not(.sbt-svg) { position: relative; z-index: 1; }
 .sbt-line { fill: none; stroke: var(--sbt-c); stroke-width: 1.5; stroke-linecap: round; opacity: .6; }
 .sbt-line--past { stroke-width: 1.25; opacity: .62; }
+[data-theme="dark"] .sbt-line { opacity: .9; }
+[data-theme="dark"] .sbt-line--past { opacity: .88; stroke-width: 1.5; }
 .sbt-stub { opacity: .6; }
 .sbt-node { transform-box: fill-box; transform-origin: center; }
 .sbt-node--start { fill: var(--bg); stroke: var(--sbt-c); stroke-width: 1.5; }

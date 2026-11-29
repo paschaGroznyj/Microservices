@@ -279,6 +279,29 @@
       let W = 0, H = 0, dpr = 1;
       let step = 20, cols = 0, rows = 0, ox = 0, oy = 0, F, PX, PY, TO;
       const m = { x: -1e4, y: -1e4, sx: -1e4, sy: -1e4, inf: 0, on: false, hold: 0 };
+      // Чистая зона вокруг сквозной линии и «Недавних» (start-thread.js): там линза не
+      // красит точки и не тянет рёбра, сетка тусклее — фон не ложится в одну линию со стволом.
+      const ZPAD = 64;   // ширина мягкого спада; по колонкам разброс ±35%, край рваный
+      let Z = [], zAt = -1, Q;
+      const zones = () => {
+        const r = screen.getBoundingClientRect(), out = [];
+        const add = (q, px, py) => {
+          if (q && q.width + q.height > 0) out.push([q.left - r.left - px, q.top - r.top - py, q.right - r.left + px, q.bottom - r.top + py]);
+        };
+        screen.querySelectorAll('.sbt-svg .sbt-line').forEach((n) => add(n.getBoundingClientRect(), 12, 12));
+        const rc = screen.querySelector('.sbt-recent');
+        if (rc && rc.offsetParent !== null) { const q = rc.getBoundingClientRect(); out.push([q.left - r.left - 8, q.top - r.top - 6, q.right - r.left + 8, q.bottom - r.top + 24]); }
+        Z = out;
+      };
+      const clear = (x, y, i) => {
+        const pad = ZPAD * (0.55 + 0.5 * hash(i, 7) + 0.4 * hash(((y / step) | 0), 11));
+        let q = 1;
+        for (const z of Z) {
+          const dx = Math.max(z[0] - x, 0, x - z[2]), dy = Math.max(z[1] - y, 0, y - z[3]);
+          if (dx < pad && dy < pad) { q = Math.min(q, Math.hypot(dx, dy) / pad); if (!q) return 0; }
+        }
+        return q >= 1 ? 1 : q * q * (3 - 2 * q);
+      };
 
       const hash = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); };
       const field = (x, y, t) => 0.5 + 0.5 * (0.55 * Math.sin(x * 0.009 + t * 0.5 + Math.sin(y * 0.006 - t * 0.3) * 1.8) * Math.cos(y * 0.011 - t * 0.35) + 0.45 * Math.sin((x * 0.6 - y) * 0.008 + t * 0.7));
@@ -303,7 +326,7 @@
         cols = Math.ceil(W / step) + 1; rows = Math.ceil(H / step) + 1;
         ox = (W - (cols - 1) * step) / 2; oy = (H - (rows - 1) * step) / 2;
         const n = cols * rows;
-        F = new Float32Array(n); PX = new Float32Array(n); PY = new Float32Array(n); TO = new Int8Array(n);
+        F = new Float32Array(n); Q = new Float32Array(n); PX = new Float32Array(n); PY = new Float32Array(n); TO = new Int8Array(n);
         for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) TO[j * cols + i] = def(i, j);
         // Без перекрёстков: встречные диагонали в одном промежутке колонок со сдвигом строк ≤1
         // пересекаются (X) — одну из пары делаем вертикальной.
@@ -327,6 +350,7 @@
       };
       const draw = (t) => {
         g.clearRect(0, 0, W, H);
+        if (t - zAt > 0.5 || t < zAt) { zAt = t; zones(); }
         const gx = W * (0.5 + 0.38 * Math.sin(t * 0.13)), gy = H * (0.5 + 0.34 * Math.sin(t * 0.21 + 1));
         const ga = 0.6 * (1 - m.inf);
         const R1 = 2 * 125 * 125, R2 = 2 * 170 * 170;
@@ -336,9 +360,11 @@
           for (let i = 0; i < cols; i++) {
             const k = j * cols + i;
             let x = ox + i * step, y = oy + j * step;
+            const q = Z.length ? clear(x, y, i) : 1;
+            Q[k] = q;
             const d1x = x - m.sx, d1y = y - m.sy, d2x = x - gx, d2y = y - gy;
-            const f1 = m.inf * Math.exp(-(d1x * d1x + d1y * d1y) / R1);
-            const f2 = ga * Math.exp(-(d2x * d2x + d2y * d2y) / R2);
+            const f1 = q * m.inf * Math.exp(-(d1x * d1x + d1y * d1y) / R1);
+            const f2 = q * ga * Math.exp(-(d2x * d2x + d2y * d2y) / R2);
             const f = Math.max(f1, f2);
             if (f > 0.06) {
               const dx = f1 >= f2 ? d1x : d2x, dy = f1 >= f2 ? d1y : d2y, dl = Math.hypot(dx, dy) || 1;
@@ -346,7 +372,7 @@
               big.push(k);
             } else {
               const n = field(x, y, t);
-              const a = (P.dark ? 0.07 : 0.1) + 0.24 * n * n;
+              const a = ((P.dark ? 0.07 : 0.1) + 0.24 * n * n) * (0.35 + 0.65 * q);
               paths[Math.min(BUCK - 1, (a / 0.34 * BUCK) | 0)].rect(x - 0.75, y - 0.75, 1.5, 1.5);
             }
             F[k] = f; PX[k] = x; PY[k] = y;
@@ -359,14 +385,16 @@
           if (f < 0.22) continue;
           const e = end(k % cols, (k / cols) | 0, TO[k]);
           if (e < 0) continue;
+          const qe = Math.min(Q[k], Q[e]);   // у края чистой зоны ребро гаснет, а не обрывается
+          if (qe < 0.12) continue;
           const x0 = PX[k], y0 = PY[k], x1 = PX[e], y1 = PY[e], my = (y0 + y1) / 2;
-          g.strokeStyle = rgba(colOf(k % cols), Math.min(f, Math.max(F[e], 0.22)) * 0.8);
+          g.strokeStyle = rgba(colOf(k % cols), Math.min(f, Math.max(F[e], 0.22)) * 0.8 * qe);
           g.beginPath(); g.moveTo(x0, y0); g.bezierCurveTo(x0, my, x1, my, x1, y1); g.stroke();
         }
         for (const k of big) {
           const i = k % cols, j = (k / cols) | 0, f = F[k];
           const c = colOf(i), r = 1 + f * 2.4;
-          if (f > 0.3 && hash(j, i) < 0.3) node(PX[k], PY[k], r + 0.6, c, f);
+          if (f > 0.3 && Q[k] > 0.85 && hash(j, i) < 0.3) node(PX[k], PY[k], r + 0.6, c, f);
           else { g.beginPath(); g.arc(PX[k], PY[k], r, 0, TAU); g.fillStyle = rgba(c, 0.2 + 0.75 * f); g.fill(); }
         }
       };

@@ -6,6 +6,7 @@ import httpx
 from urllib.parse import quote
 from agent.core.db import AgentDB
 from agent.media import media_store
+from agent.media import attachments
 from agent.core import obs_file_storage
 from fastapi.responses import StreamingResponse
 
@@ -39,6 +40,7 @@ web_router = APIRouter()
 
 ALLOWED_FILES_ROOTS = [
     os.path.realpath("/app/generated_files"),
+    attachments.ATTACHMENTS_ROOT,
     os.path.realpath("/sandbox"),
 ]
 pending_files: dict[str, dict] = {}
@@ -71,6 +73,10 @@ def _human_size(n: int) -> str:
     if n < 1024 * 1024:
         return f"{n / 1024:.1f} КБ"
     return f"{n / (1024 * 1024):.1f} МБ"
+
+
+def _path_hint(path) -> str:
+    return f", path={path}" if path else ""
 
 
 @web_router.post("/web/upload_files")
@@ -118,15 +124,11 @@ async def upload_web_files(
 
         # Сохраняем на диск/OBS все файлы, включая картинки: по этому пути
         # /api/chats/{chat}/files/{msg}/{name} отдаёт превью в истории.
-        safe_fname = os.path.basename(f.filename or "file") or "file"
-        safe_mid = os.path.basename(str(message_id or "msg")) or "msg"
+        # Папка вложений своя (ATTACHMENTS_ROOT/{chat}/{msg}/), не generated_files:
+        # путь пишется в маркер, тулы находят файл через agent.media.attachments.
         if keep_on_disk:
             try:
-                user_dir = os.path.join("/app/generated_files", safe_mid)
-                os.makedirs(user_dir, exist_ok=True)
-                user_fpath = os.path.join(user_dir, safe_fname)
-                with open(user_fpath, "wb") as _uf:
-                    _uf.write(raw)
+                user_fpath = attachments.save(chat_id, message_id, f.filename, raw)
                 await obs_file_storage.upload_user_file(user_fpath, chat_id)
             except Exception as _uerr:
                 logging.warning(f"[upload_files] не удалось сохранить файл на диск/OBS: {_uerr}")
@@ -153,7 +155,8 @@ async def upload_web_files(
             if media_id:
                 image_media_ids.append(media_id)
                 images[idx]["media_id"] = media_id  # чтобы analyze_image мог дописать desc
-            mid_hint = (f", media_id={media_id}" if media_id else "")
+                attachments.link_media_id(chat_id, media_id, user_fpath)
+            mid_hint = (f", media_id={media_id}" if media_id else "") + _path_hint(user_fpath)
             # В текст сообщения — только лёгкий маркер с индексом.
             parts.append(
                 f"\n\n🖼️[IMAGE #{idx}: {f.filename}] "
@@ -183,7 +186,10 @@ async def upload_web_files(
             )
         except Exception as _e:
             logging.warning(f"[media_store] put_media(file) пропущен: {_e}")
-        _fmid_hint = (f" [media_id={_fmid}]" if _fmid else "")
+        if _fmid:
+            attachments.link_media_id(chat_id, _fmid, user_fpath)
+        _fmid_hint = (f" [media_id={_fmid}]" if _fmid else "") + (
+            f" [path={user_fpath}]" if user_fpath else "")
         if ext in VIDEO_MIME or ext in AUDIO_EXT:
             # Видео и аудио не парсим: расшифровка — тулом transcribe_media.
             # Файлы > 5 МБ в media_store не попадают, тогда даём путь на диске.
@@ -208,13 +214,14 @@ async def upload_web_files(
             continue
         # Документ не кладём в контекст: только маркер, анализ — внутри
         # workspace (upload_to_workspace по media_id или путь на диске).
-        where = (f"media_id={_fmid}" if _fmid else
-                 (f"path={user_fpath}" if user_fpath else "не сохранён"))
+        where = ", ".join(x for x in (
+            f"media_id={_fmid}" if _fmid else "",
+            f"path={user_fpath}" if user_fpath else "") if x) or "не сохранён"
         parts.append(
             f"\n\n📄[DOCUMENT] [Прикрепленный файл: {f.filename}, {_human_size(len(raw))}] "
             f"({where}). Содержимое НЕ включено в контекст. Чтобы прочитать или "
             f"проанализировать файл, залей его в workspace через "
-            f"upload_to_workspace(media_ids=[...]) или local_path и разбери кодом."
+            f"upload_to_workspace(media_ids=[...]) или local_path (путь выше) и разбери кодом."
         )
 
     combined_text = "".join(parts)

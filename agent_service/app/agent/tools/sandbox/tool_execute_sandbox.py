@@ -25,6 +25,7 @@ import httpx
 from urllib.parse import quote
 from langchain.tools import tool
 from agent.core.config import editor_base_url
+from agent.media import attachments
 from pathlib import Path
 
 
@@ -305,7 +306,8 @@ def _upload_path_error(path: str) -> str:
                 f"Загружать можно только файлы из {roots[0]}/<id>/ (path из saved_files). "
                 f"Свой код передай в execute_python_code через параметр code.")
     return (f"Путь {path} недоступен. Загружать можно только файлы и подпапки "
-            f"внутри {roots[0]}/<id>/ — это path из saved_files.")
+            f"внутри {roots[0]}/<id>/ — это path из saved_files. Вложения "
+            f"пользователя — через media_ids или path из маркера вложения.")
 
 
 def _zip_directory(dir_path: str) -> tuple[bytes, str]:
@@ -1003,10 +1005,15 @@ So you can then spy on it/reuse it within the session.
         available for execute_python_code / execute_shell_commands with the same
         workspace_id (the reverse operation of download_workspace_file).
 
+        USER ATTACHMENTS: pass media_ids=[...] or local_path=<path from the attachment
+        marker> (…/attachments/<chat>/<msg>/<name>); a bare file name of an attachment
+        of this chat also works. Do not guess paths in /app/generated_files.
+
         Two sources, can be combined (at least one is required):
 
             local_path is the path to a LOCAL file or folder in the file system.
-                         the agent. Allowed: files and subfolders inside /app/generated_files (not the root itself).
+                         the agent. Allowed: files and subfolders inside /app/generated_files (not the root itself)
+                         and attachments of the current chat (path from the marker or bare name).
                          the file → is filled in as it is; the folder → is packed in zip and
                          unpacked at the factory (the structure is preserved).
 
@@ -1087,6 +1094,20 @@ So you can then spy on it/reuse it within the session.
         # Собираем список payload'ов: (upload_name, bytes, unpack, source_label,
         # image_key|None)
         payloads: list[tuple] = []
+        chat_id = agent._ctx_get("chat_id", getattr(agent, "current_chat_id", None))
+
+        # 0) Вложение пользователя: путь из маркера или голое имя (общий резолвер)
+        if local_path and (attachments.is_attachment_path(local_path)
+                           or "/" not in local_path):
+            att, err = await attachments.resolve(chat_id, local_path)
+            if err:
+                return str({"ok": False, "error": err})
+            raw = att.read()
+            if len(raw) > MAX_LOCAL_UPLOAD_SIZE:
+                return str({"ok": False, "error": f"Размер {len(raw)} байт превышает лимит "
+                                                  f"{MAX_LOCAL_UPLOAD_SIZE}"})
+            payloads.append((att.name, raw, "false", att.path or local_path, None))
+            local_path = None
 
         # 1) Локальный файл/папка
         if local_path:
@@ -1129,31 +1150,20 @@ So you can then spy on it/reuse it within the session.
         # 2b) Файлы/картинки из пер-чат media_store (Redis) по media_id
         media_errors: list[str] = []
         if mids:
-            chat_id = agent._ctx_get("chat_id", getattr(agent, "current_chat_id", None))
             if chat_id is None:
                 media_errors.append("chat_id неизвестен — media_ids пропущены")
             else:
-                try:
-                    from agent.media import media_store as _ms
-                except Exception:
-                    _ms = None
-                if _ms is None:
-                    media_errors.append("media_store недоступен")
-                else:
-                    for _mid in mids:
-                        try:
-                            raw, meta = await _ms.get_media(chat_id, _mid)
-                        except Exception as e:
-                            media_errors.append(f"media_id={_mid}: {type(e).__name__}: {e}")
-                            continue
-                        if not raw:
-                            media_errors.append(f"media_id={_mid}: не найдено (истёк TTL 24ч или неверный id)")
-                            continue
-                        if len(raw) > MAX_LOCAL_UPLOAD_SIZE:
-                            media_errors.append(f"media_id={_mid}: превышает лимит {MAX_LOCAL_UPLOAD_SIZE} б")
-                            continue
-                        _name = (meta or {}).get("name") or f"{_mid}.bin"
-                        payloads.append((_name, raw, "false", f"media_id={_mid}", None))
+                # Redis → диск вложений → OBS (agent.media.attachments)
+                for _mid in mids:
+                    att, err = await attachments.resolve_media_id(chat_id, _mid)
+                    if err:
+                        media_errors.append(err)
+                        continue
+                    raw = att.read()
+                    if len(raw) > MAX_LOCAL_UPLOAD_SIZE:
+                        media_errors.append(f"media_id={_mid}: превышает лимит {MAX_LOCAL_UPLOAD_SIZE} б")
+                        continue
+                    payloads.append((att.name, raw, "false", f"media_id={_mid}", None))
 
         if not payloads:
             return str({

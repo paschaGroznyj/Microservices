@@ -207,7 +207,9 @@ async def build_media_prompt_block(chat_id) -> str:
         "Ты можешь работать с ними по media_id даже если в текущем сообщении вложений нет:",
         "- analyze_image(source_media_ids=[...]) — посмотреть картинку;",
         "- generate_image(source_media_ids=[...]) — image-to-image на её основе;",
-        "- upload_to_workspace(media_ids=[...]) — залить файл/картинку на фабрику.",
+        "- upload_to_workspace(media_ids=[...]) — залить файл/картинку на фабрику;",
+        "- transcribe_media(source_media_id=...), send_email / send_file_to_user — тоже по media_id.",
+        "Если blob вытеснен из Redis, тулы сами найдут файл на диске вложений; путь есть в маркере (path=...).",
     ]
     for m in items:
         size_kb = int(m.get("size", 0) / 1024)

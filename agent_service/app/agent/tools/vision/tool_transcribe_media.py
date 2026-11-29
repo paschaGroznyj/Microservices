@@ -33,6 +33,8 @@ import uuid
 import httpx
 from langchain.tools import tool
 
+from agent.media import attachments
+
 log = logging.getLogger(__name__)
 
 ALLOWED_MEDIA_ROOTS = [
@@ -58,7 +60,7 @@ MAX_INPUT_BYTES = int(_env_num("TRANSCRIBE_MAX_INPUT_MB", 500) * 1024 * 1024)   
 MAX_DURATION_SEC = int(_env_num("TRANSCRIBE_MAX_DURATION_MIN", 240) * 60)       # 4 часа
 # Слишком большой исходник удаляем только из загрузок агента. /sandbox — черновики
 # Павла, их не трогаем.
-DELETABLE_ROOTS = [os.path.realpath("/app/generated_files")]
+DELETABLE_ROOTS = [os.path.realpath("/app/generated_files"), attachments.ATTACHMENTS_ROOT]
 AUDIO_CHUNK_SEC = 600                    # ~25 ток/с -> ~15k токенов на вход
 VIDEO_CHUNK_SEC = 300                    # ~66 ток/с с кадрами
 MIN_TAIL_SEC = 60                        # хвост короче — приклеиваем к прошлому
@@ -516,26 +518,31 @@ def make_transcribe_media_tool(agent, chat_id=None, output_root: str | None = No
         try:
             # ── 1. исходник в workdir ──
             if mid:
-                try:
-                    from agent.media import media_store as _ms
-                except Exception:
-                    _ms = None
-                if _ms is None or chat_id is None:
-                    return "Медиа-хранилище недоступно в этом контексте, передай local_path."
-                raw, meta = await _ms.get_media(chat_id, mid)
-                if not raw:
-                    return (f"media_id={mid} не найден в хранилище (истёк TTL или неверный id). "
-                            "Если файл больше 5 МБ, он лежит только на диске — передай local_path.")
-                name = (meta or {}).get("name") or f"media_{mid}"
-                src = os.path.join(workdir, "src" + (os.path.splitext(name)[1].lower() or ".bin"))
-                with open(src, "wb") as f:
-                    f.write(raw)
+                # Redis → диск вложений → OBS. Файл с диска берём как есть, без копии.
+                att, err = await attachments.resolve_media_id(chat_id, mid)
+                if err:
+                    return err + " Можно передать local_path=path из маркера вложения."
+                name = att.name
+                if att.path and os.path.isfile(att.path):
+                    src = att.path
+                else:
+                    src = os.path.join(workdir, "src" + (os.path.splitext(name)[1].lower() or ".bin"))
+                    with open(src, "wb") as f:
+                        f.write(att.read())
                 label = f"media_id={mid}"
             else:
-                real = resolve_local_media(lp)
+                real = None
+                if attachments.is_attachment_path(lp) or "/" not in lp:
+                    att, att_err = await attachments.resolve(chat_id, lp)
+                    real = att.path if att is not None else None
+                    if real is None and "/" in lp:
+                        return att_err
+                if real is None:
+                    real = resolve_local_media(lp)
                 if not real:
-                    return (f"Файл «{lp}» не найден в /app/generated_files (или путь "
-                            "недопустим). Файл из workspace сначала скачай через download_workspace_file.")
+                    return (f"Файл «{lp}» не найден ни среди вложений чата, ни в /app/generated_files "
+                            "(или путь недопустим). Файл из workspace сначала скачай через "
+                            "download_workspace_file.")
                 name = os.path.basename(real)
                 if os.path.splitext(name)[1].lower() not in MEDIA_EXT:
                     return f"«{name}»: расширение не похоже на аудио или видео."

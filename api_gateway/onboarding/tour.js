@@ -332,20 +332,27 @@
     const pop = ui.pop;
     if (narrow()) {
       pop.classList.add('is-sheet');
+      // На мобильном раскрытая панель живого интерфейса должна иметь одного
+      // владельца экрана. Если карточка тура то сжимается, то разворачивается
+      // по результату собственного пересечения с панелью, получается цикл:
+      // open → full card → overlap → compact card → no overlap → full card.
+      // Фиксируем компактный режим на всё время жизни popup.
+      const hasPopup = S.root.classList.contains('has-pop');
+      S.root.classList.toggle('pop-over', hasPopup);
       pop.style.width = (vw - 2 * M) + 'px';
       const ph = pop.offsetHeight;
       const below = !rect || (rect.top + rect.bottom) / 2 < vh / 2;
       let top = below ? vh - ph - M : M;
       // не закрывать цель: если пересеклись, ставим с другой стороны
       const ov = (t) => Math.max(0, Math.min(t + ph, h.y + h.h) - Math.max(t, h.y));
-      if (rect && ov(top) > 0) {
+      if (rect && ov(top) > 0 && !hasPopup) {
         const alt = below ? M : vh - ph - M;
         if (ov(alt) < ov(top)) top = alt;
       }
-      S.root.classList.toggle('pop-over', !!rect && ov(top) > 0);
       pop.style.left = M + 'px'; pop.style.top = top + 'px';
       return;
     }
+    S.root.classList.remove('pop-over');
     pop.classList.remove('is-sheet'); pop.style.width = '';
     const pw = pop.offsetWidth, ph = pop.offsetHeight, G = 16;
     let x, y;
@@ -397,7 +404,7 @@
     if (pops.length) r = joinRects([r, ...pops.map(p => p.getBoundingClientRect())]);
     S.root.classList.toggle('has-pop', pops.length > 0);
     const key = r ? `${r.left|0},${r.top|0},${r.width|0},${r.height|0}` : '-';
-    const k2 = key + '|' + innerWidth + 'x' + innerHeight + '|' + S.ui.pop.offsetHeight;
+    const k2 = key + '|' + pops.length + '|' + innerWidth + 'x' + innerHeight + '|' + S.ui.pop.offsetHeight;
     if (k2 !== S.key) {
       S.key = k2; place(r);
       if (Math.round(S.ui.track.clientWidth) !== S.trackW) drawTrack(S.i);

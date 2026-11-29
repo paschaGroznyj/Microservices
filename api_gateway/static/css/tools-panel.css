@@ -77,9 +77,8 @@
   border-radius: 14px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.1);
   overflow: hidden;
-  /* Компактная фиксированная max-height: не касается верхнего края экрана,
-     секции аккуратно скроллятся внутри .tp-scroll-body */
-  max-height: min(70vh, 340px);
+  /* JS fits the popup above/below its trigger; sections scroll internally. */
+  max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
   animation: tp-appear 0.17s cubic-bezier(0.22, 0.61, 0.36, 1) both;
@@ -312,7 +311,7 @@
   border: 1px solid var(--border);
   border-radius: 14px;
   box-shadow: 0 8px 32px rgba(0,0,0,.18), 0 2px 8px rgba(0,0,0,.1);
-  max-height: min(70vh, 340px);
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
@@ -533,4 +532,11 @@
 .mp-panel-empty[data-state="offline"] {
   color: #dc2626;
   background: color-mix(in srgb, #dc2626 10%, transparent);
+}
+
+/* Centered start-screen composer: keep both popups compact.
+   Active-chat composers use the available viewport height instead. */
+.tools-panel.tp-on-start,
+.mp-panel.mp-on-start {
+  max-height: min(70vh, 340px);
 }

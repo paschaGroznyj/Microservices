@@ -118,6 +118,12 @@ const TOOL_CATEGORIES = [
 const TP_MAX_PANEL_H = 340;
 const TP_TOP_GAP     = 16;
 
+// Only the centered start-screen composer needs a compact popup.
+// Check the actual trigger, not a global class (other composers may coexist).
+function panelHeightLimit(triggerBtn) {
+  return triggerBtn.closest(".chat-start-screen.bg-ready") ? TP_MAX_PANEL_H : Infinity;
+}
+
 const CONTEXT_SIZES = [
   { id: "small",  label: "S", title: "Маленький",     hint: "~5 последних сообщений"  },
   { id: "medium", label: "M", title: "Большой",       hint: "~15 последних сообщений" },
@@ -335,7 +341,7 @@ class ToolsPanel {
     panel.className = "tools-panel";
     // Маркер: панель открыта на стартовом экране (поле ввода по центру).
     // Нужен, чтобы на мобилке дать отступ сверху и скролл секциям.
-    if (document.querySelector(".chat-main.start-screen-mode")) {
+    if (triggerBtn.closest(".chat-start-screen.bg-ready")) {
       panel.classList.add("tp-on-start");
     }
     panel.setAttribute("role", "dialog");
@@ -502,10 +508,19 @@ class ToolsPanel {
     document.addEventListener("keydown", this._escHandler);
   }
 
-  /* Естественная высота панели инструментов (без ограничения экраном).
-     ModelPicker ограничивает свой .mp-panel этой высотой. */
-  naturalHeight() {
-    return TP_MAX_PANEL_H;
+  /* Высота панели инструментов для того же триггера и viewport.
+     Измеряем актуальный состав (включая admin-only), не открывая меню. */
+  naturalHeight(triggerBtn) {
+    const panel = this._openPanel(triggerBtn, { measure: true });
+    document.body.appendChild(panel);
+    try {
+      this._positionPanel(panel, triggerBtn);
+      panel.style.visibility = "hidden";
+      panel.style.animation = "none";
+      return panel.offsetHeight;
+    } finally {
+      panel.remove();
+    }
   }
 
   _positionPanel(panel, triggerBtn) {
@@ -516,7 +531,7 @@ class ToolsPanel {
     // Измеряем размеры панели без ограничений по высоте
     panel.style.cssText = "visibility:hidden;position:fixed;top:0;left:0;max-height:none;";
     const rawH     = panel.offsetHeight;
-    const naturalH = Math.min(rawH, TP_MAX_PANEL_H);
+    const naturalH = Math.min(rawH, panelHeightLimit(triggerBtn));
     const pw       = panel.offsetWidth;
     panel.style.cssText = "";
 
@@ -1126,6 +1141,7 @@ class ModelPickerClass {
 
     const panel = document.createElement('div');
     panel.className = 'mp-panel';
+    panel.classList.toggle('mp-on-start', !!triggerBtn.closest('.chat-start-screen.bg-ready'));
     this._renderPanelContent(panel);
 
     document.body.appendChild(panel);
@@ -1205,11 +1221,12 @@ class ModelPickerClass {
     const vh     = window.innerHeight;
     const rect   = triggerBtn.getBoundingClientRect();
 
-    panel.style.cssText = 'visibility:hidden;position:fixed;top:0;left:0;';
-    const fullH    = panel.scrollHeight;
+    panel.style.cssText = 'visibility:hidden;position:fixed;top:0;left:0;max-height:none;';
+    const fullH    = panel.offsetHeight;
     const pw       = panel.offsetWidth;
     panel.style.cssText = '';
-    const naturalH = Math.min(fullH, TP_MAX_PANEL_H);
+    const toolsH = window.ToolsPanel?.naturalHeight(triggerBtn) ?? Infinity;
+    const naturalH = Math.min(fullH, toolsH, panelHeightLimit(triggerBtn));
 
     const spaceAbove = rect.top - MARGIN - TP_TOP_GAP;
     const spaceBelow = vh - rect.bottom - MARGIN - TP_TOP_GAP;

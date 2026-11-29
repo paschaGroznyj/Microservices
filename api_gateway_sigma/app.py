@@ -1359,6 +1359,14 @@ async def chat_run_status(chat_id: str, request: Request):
 
 
 WS_SANDBOX_URL = os.environ.get("SANDBOX_SERVICE_URL", "http://agent_sandbox:8005")
+def _sbh(extra: dict | None = None) -> dict:
+    """X-Sandbox-Token для вызовов agent_sandbox."""
+    h = dict(extra or {})
+    t = os.environ.get("SANDBOX_API_TOKEN", "")
+    if t:
+        h["X-Sandbox-Token"] = t
+    return h
+
 
 
 @app.get("/api/chats/{chat_id}/ws_diff")
@@ -1371,7 +1379,7 @@ async def chat_ws_diff(chat_id: str, request: Request):
         raise HTTPException(status_code=401, detail="Not authenticated")
     items = []
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(headers=_sbh(), timeout=10.0) as client:
             r = await client.get(f"{WS_SANDBOX_URL}/diff/chat/{quote(str(chat_id), safe='')}")
         if r.status_code == 200:
             items = (r.json() or {}).get("items") or []
@@ -1397,7 +1405,7 @@ async def chat_ws_diff_step(chat_id: str, request: Request, workspace_id: str, r
         raise HTTPException(status_code=400, detail="bad id")
     await editor_gw._assert_owns(user["user_id"], workspace_id)
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(headers=_sbh(), timeout=15.0) as client:
             r = await client.get(f"{WS_SANDBOX_URL}/workspace/{quote(workspace_id, safe='')}/diff/step",
                                  params={"request_id": request_id, "call_id": call_id, "chat_id": str(chat_id)})
     except Exception as e:

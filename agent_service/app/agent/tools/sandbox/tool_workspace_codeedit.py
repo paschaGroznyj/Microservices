@@ -1,6 +1,7 @@
 
 import os
 import httpx
+from app.agent.common.sandbox_auth import sandbox_headers
 from langchain.tools import tool
 
 SANDBOX_URL = os.environ.get("SANDBOX_SERVICE_URL", "http://agent_sandbox:8005")
@@ -39,7 +40,7 @@ def make_workspace_codeedit_tools(agent):
         """
         params = {"path": path, "offset": offset, "limit": limit}
         try:
-            async with httpx.AsyncClient(timeout=60) as client:
+            async with httpx.AsyncClient(headers=sandbox_headers(), timeout=60) as client:
                 resp = await client.get(
                     f"{SANDBOX_URL}/workspace/{workspace_id}/read",
                     params=params,
@@ -93,7 +94,7 @@ def make_workspace_codeedit_tools(agent):
         """
         payload = {"path": path, "old_str": old_str, "new_str": new_str}
         try:
-            async with httpx.AsyncClient(timeout=60) as client:
+            async with httpx.AsyncClient(headers=sandbox_headers(), timeout=60) as client:
                 resp = await client.post(
                     f"{SANDBOX_URL}/workspace/{workspace_id}/edit",
                     json=payload,

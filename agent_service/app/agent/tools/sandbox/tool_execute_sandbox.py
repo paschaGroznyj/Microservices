@@ -22,6 +22,7 @@ import re
 import zipfile
 
 import httpx
+from app.agent.common.sandbox_auth import sandbox_headers
 from urllib.parse import quote
 from langchain.tools import tool
 from agent.core.config import editor_base_url
@@ -164,7 +165,7 @@ async def _call_sandbox(
             "changed_files": changed_files or "",
         }
         
-        async with httpx.AsyncClient(timeout=timeout + HTTP_TIMEOUT_BUFFER) as client:
+        async with httpx.AsyncClient(headers=sandbox_headers(), timeout=timeout + HTTP_TIMEOUT_BUFFER) as client:
             resp = await client.post(
                 f"{SANDBOX_URL}/execute",
                 json=payload,
@@ -272,7 +273,7 @@ async def _call_sandbox_endpoint(method: str, path: str, **kwargs) -> dict:
     """Универсальный HTTP-клиент для workspace-эндпоинтов."""
     url = f"{SANDBOX_URL}{path}"
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(headers=sandbox_headers(), timeout=30) as client:
             resp = await client.request(method, url, **kwargs)
             resp.raise_for_status()
             return resp.json()
@@ -892,7 +893,7 @@ So you can then spy on it/reuse it within the session.
         Returns: the path to the saved file in /app/generated_files
         """
         try:
-            async with httpx.AsyncClient(timeout=60) as client:
+            async with httpx.AsyncClient(headers=sandbox_headers(), timeout=60) as client:
                 resp = await client.get(
                     f"{SANDBOX_URL}/workspace/{workspace_id}/file/{filepath}"
                 )
@@ -1180,7 +1181,7 @@ So you can then spy on it/reuse it within the session.
         last_result = None
         dest_prefix = (dest.rstrip("/") + "/") if dest else ""
         try:
-            async with httpx.AsyncClient(timeout=120) as client:
+            async with httpx.AsyncClient(headers=sandbox_headers(), timeout=120) as client:
                 for upload_name, content, unpack, label, key in payloads:
                     files = {"files": (upload_name, content, "application/octet-stream")}
                     data = {"dest": dest, "unpack": unpack}

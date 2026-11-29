@@ -55,8 +55,9 @@ import threading
 import sandbox_tasks
 import ws_diff
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
+from fastapi.responses import FileResponse, JSONResponse
+import hmac
 from pydantic import BaseModel, Field
 
 import zipfile
@@ -65,6 +66,21 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("sandbox")
 
 app = FastAPI(title="Agent Code Sandbox v3")
+
+# Общий секрет между песочницей и её клиентами (agent_service, gateway, gateway_sigma).
+# Пустой — проверка выключена (обратная совместимость), в лог пишется предупреждение.
+# Код пользователей его не получает: env подпроцессов собирается явным списком.
+SANDBOX_API_TOKEN = os.environ.get("SANDBOX_API_TOKEN", "")
+SANDBOX_OPEN_PATHS = {"/health"}
+
+
+@app.middleware("http")
+async def _require_sandbox_token(request: Request, call_next):
+    if SANDBOX_API_TOKEN and request.url.path not in SANDBOX_OPEN_PATHS:
+        got = request.headers.get("x-sandbox-token", "")
+        if not hmac.compare_digest(got.encode(), SANDBOX_API_TOKEN.encode()):
+            return JSONResponse({"detail": "sandbox token required"}, status_code=401)
+    return await call_next(request)
 
 # ── Конфиг ─────────────────────────────────────────────────────────
 MAX_CODE_SIZE = 500_000
@@ -1832,6 +1848,8 @@ async def startup():
     asyncio.create_task(_workspace_cleanup_loop())
     asyncio.create_task(_workspace_hold_sync_loop())
     log.info("Sandbox v3 запущен. WORKDIR=%s KAFKA=%s", WORKDIR, KAFKA_BROKER)
+    if not SANDBOX_API_TOKEN:
+        log.warning("SANDBOX_API_TOKEN не задан: API песочницы открыто без авторизации")
     if not EDITOR_NOTIFY_TOKEN:
         log.warning("EDITOR_NOTIFY_TOKEN не задан: live-обновление веб-редактора выключено")
 

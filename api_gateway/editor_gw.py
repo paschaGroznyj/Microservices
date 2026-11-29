@@ -34,6 +34,15 @@ router = APIRouter()
 _http = None
 _chats_url = None
 _sandbox_url = None
+
+
+def _sbh(extra: dict | None = None) -> dict:
+    """X-Sandbox-Token для вызовов agent_sandbox."""
+    h = dict(extra or {})
+    t = os.environ.get("SANDBOX_API_TOKEN", "")
+    if t:
+        h["X-Sandbox-Token"] = t
+    return h
 _get_current_user = None
 _templates = None
 _readonly = False
@@ -107,7 +116,7 @@ async def api_tree(request: Request, workspace_id: str):
     if not user:
         raise HTTPException(status_code=401, detail="Не авторизован")
     await _assert_owns(user["user_id"], workspace_id)
-    r = await _http.get(f"{_sandbox_url}/workspace/{workspace_id}/editor/tree")
+    r = await _http.get(f"{_sandbox_url}/workspace/{workspace_id}/editor/tree", headers=_sbh())
     if r.status_code != 200:
         raise HTTPException(status_code=r.status_code, detail="Песочница: дерево недоступно")
     return r.json()
@@ -119,7 +128,7 @@ async def api_ttl(request: Request, workspace_id: str):
     if not user:
         raise HTTPException(status_code=401, detail="Не авторизован")
     await _assert_owns(user["user_id"], workspace_id)
-    r = await _http.get(f"{_sandbox_url}/workspace/{workspace_id}/editor/ttl")
+    r = await _http.get(f"{_sandbox_url}/workspace/{workspace_id}/editor/ttl", headers=_sbh())
     if r.status_code != 200:
         raise HTTPException(status_code=r.status_code, detail="Песочница: TTL недоступен")
     return r.json()
@@ -250,7 +259,7 @@ async def api_file(request: Request, workspace_id: str, path: str):
     if not user:
         raise HTTPException(status_code=401, detail="Не авторизован")
     await _assert_owns(user["user_id"], workspace_id)
-    r = await _http.get(f"{_sandbox_url}/workspace/{workspace_id}/editor/read",
+    r = await _http.get(f"{_sandbox_url}/workspace/{workspace_id}/editor/read", headers=_sbh(),
                         params={"path": path})
     if r.status_code != 200:
         raise HTTPException(status_code=r.status_code, detail="Файл недоступен")
@@ -272,7 +281,7 @@ async def api_file_save(request: Request, body: EditorSaveBody):
         raise HTTPException(status_code=403, detail="Редактор открыт только для просмотра")
     await _assert_owns(user["user_id"], body.workspace_id)
     r = await _http.put(
-        f"{_sandbox_url}/workspace/{body.workspace_id}/editor/write",
+        f"{_sandbox_url}/workspace/{body.workspace_id}/editor/write", headers=_sbh(),
         json={"path": body.path, "content": body.content},
     )
     if r.status_code != 200:
@@ -301,7 +310,7 @@ async def api_file_download(request: Request, workspace_id: str, path: str):
         raise HTTPException(status_code=401, detail="Не авторизован")
     await _assert_owns(user["user_id"], workspace_id)
     clean_path = path.lstrip("/")
-    r = await _http.get(f"{_sandbox_url}/workspace/{workspace_id}/file/{clean_path}")
+    r = await _http.get(f"{_sandbox_url}/workspace/{workspace_id}/file/{clean_path}", headers=_sbh())
     if r.status_code != 200:
         raise HTTPException(status_code=r.status_code, detail="Файл недоступен для выгрузки")
     file_name = os.path.basename(clean_path) or "file"
@@ -336,7 +345,7 @@ async def api_file_raw(request: Request, workspace_id: str, path: str, download:
     fwd = {h: request.headers[h] for h in ("range", "if-range", "if-none-match", "if-modified-since")
            if request.headers.get(h)}
     req = _http.build_request("GET", f"{_sandbox_url}/workspace/{workspace_id}/raw",
-                              params={"path": path, "download": 1 if download else 0}, headers=fwd)
+                              params={"path": path, "download": 1 if download else 0}, headers=_sbh(fwd))
     r = await _http.send(req, stream=True)
     if r.status_code not in (200, 206, 304, 416):
         await r.aclose()

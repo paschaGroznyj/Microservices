@@ -12,6 +12,7 @@ import re
 import tempfile
 from typing import List, Optional
 import httpx
+from app.agent.common.sandbox_auth import sandbox_headers
 
 from langchain.tools import tool
 
@@ -56,7 +57,7 @@ async def _fetch_file_from_sandbox(
     """Скачивает файл из эндпоинта песочницы и сохраняет его локально."""
     url = f"{SANDBOX_URL}/workspace/{workspace_id}/file/{filepath}"
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(headers=sandbox_headers(), timeout=30.0) as client:
             response = await client.get(url)
             if response.status_code == 200:
                 os.makedirs(os.path.dirname(local_dest), exist_ok=True)

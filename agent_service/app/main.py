@@ -650,7 +650,8 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
         if request_id and message_id and gateway_target in ("main", "sigma"):
             try:
                 import httpx as _hx
-                async with _hx.AsyncClient(timeout=5.0) as _c:
+                from app.agent.common.sandbox_auth import sandbox_headers as _sbh
+                async with _hx.AsyncClient(headers=_sbh(), timeout=5.0) as _c:
                     await _c.post(
                         f"{os.environ.get('SANDBOX_SERVICE_URL', 'http://agent_sandbox:8005')}/diff/attach",
                         json={"request_id": request_id, "message_id": str(message_id)},

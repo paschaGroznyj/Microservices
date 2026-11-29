@@ -139,6 +139,7 @@ from .tools.journal.tool_agent_journal import make_journal_tool
 from .judge import judge_final_answer
 from .supervisor import run_supervisor
 from .context_compactor import compact_messages, TOKEN_SOFT_LIMIT
+from .common.sandbox_auth import sandbox_headers
 from .common.tool_output import clip_text, coerce_tool_result, tool_content
 from .common.tool_call_meta import tool_call_record, tool_failed
 from .core.token_usage import (
@@ -1880,6 +1881,7 @@ class HarnessAgent:
             r = await client.post(
                 f"{WS_SANDBOX_URL}/workspace/{workspace_id}/diff/snap",
                 json=body,
+                headers=sandbox_headers(),
                 timeout=20,
             )
             if r.status_code != 200:

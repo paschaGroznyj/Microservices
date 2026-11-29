@@ -112,6 +112,7 @@ services:
       ADMINS_INFO: ${ADMINS_INFO}
       AGENT_POOL_PASSWORD: ${AGENT_POOL_PASSWORD}
       SANDBOX_SERVICE_URL: ${SANDBOX_SERVICE_URL}
+      SANDBOX_API_TOKEN: ${SANDBOX_API_TOKEN:-}
       # Plugins / Device Bridge internal API (same secret as gateway).
       DEVICE_BRIDGE_URL: ${DEVICE_BRIDGE_URL:-http://gateway:7000}
       DEVICE_BRIDGE_SERVICE_TOKEN: ${DEVICE_BRIDGE_SERVICE_TOKEN:-}
@@ -269,6 +270,7 @@ services:
       ALGORITHM: ${ALGORITHM}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       SANDBOX_SERVICE_URL: ${SANDBOX_SERVICE_URL:-http://agent_sandbox:8005}
+      SANDBOX_API_TOKEN: ${SANDBOX_API_TOKEN:-}
       EDITOR_NOTIFY_TOKEN: ${EDITOR_NOTIFY_TOKEN:-} 
       DEVICE_BRIDGE_SERVICE_TOKEN: ${DEVICE_BRIDGE_SERVICE_TOKEN:-}
       FORWARDED_ALLOW_IPS: "127.0.0.1,::1,172.28.0.1"
@@ -301,6 +303,7 @@ services:
       ALGORITHM: ${ALGORITHM}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       SANDBOX_SERVICE_URL: ${SANDBOX_SERVICE_URL:-http://agent_sandbox:8005}
+      SANDBOX_API_TOKEN: ${SANDBOX_API_TOKEN:-}
       EDITOR_NOTIFY_TOKEN: ${EDITOR_NOTIFY_TOKEN:-}
       DEVICE_BRIDGE_SERVICE_TOKEN: ${DEVICE_BRIDGE_SERVICE_TOKEN:-}
       FORWARDED_ALLOW_IPS: "127.0.0.1,::1,172.28.0.1"
@@ -569,6 +572,7 @@ services:
       - CAPTION_API_PORT=${CAPTION_API_PORT}
       - PORT_CHATS_SERVICE=${PORT_CHATS_SERVICE:-8001}     
       - EDITOR_NOTIFY_TOKEN=${EDITOR_NOTIFY_TOKEN:-}
+      - SANDBOX_API_TOKEN=${SANDBOX_API_TOKEN:-}
       - EDITOR_NOTIFY_URL=${EDITOR_NOTIFY_URL:-http://api_gateway:7000/internal/editor/notify,http://api_gateway_sigma:7010/internal/editor/notify}
     volumes:
       - ./agent_sandbox/fonts:/app/fonts:ro

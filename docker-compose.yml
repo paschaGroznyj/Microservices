@@ -139,6 +139,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
       - sandbox_net
 
   tg_bot:
@@ -216,6 +217,7 @@ services:
    restart: unless-stopped
    networks:
       - catchPM
+      - data_net
 
 
   redis:
@@ -235,7 +237,7 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     networks:
-      - catchPM
+      - data_net    # только сервисы с БД; песочница и dind сюда не подключены
   
   searxng:
     image: searxng/searxng:latest
@@ -250,6 +252,7 @@ services:
         condition: service_healthy
     networks:
       - catchPM
+      - data_net
 
   gateway:
     build:
@@ -283,6 +286,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
 
   # SIGMA-фронт: копия gateway без WebSocket и без загрузки файлов.
   gateway_sigma:
@@ -332,6 +336,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
 
   auth_service:
     build: ./auth_service
@@ -359,6 +364,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
   
   postgres:
     build:
@@ -419,7 +425,7 @@ services:
       start_period: 10s # Даем время на первый запуск и инициализацию
     
     networks:
-      - catchPM
+      - data_net    # только сервисы с БД; песочница и dind сюда не подключены
 
   chats_service:
     container_name: chats_service
@@ -467,6 +473,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
 
   chats-consumer:
     container_name: chats-consumer
@@ -506,6 +513,7 @@ services:
       - "host.docker.internal:host-gateway"
     networks:
       - catchPM
+      - data_net
 
   group-chat-consumer:
     container_name: group-chat-consumer
@@ -530,6 +538,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
 
 
 
@@ -624,3 +633,9 @@ networks:
   
   sandbox_net:
       driver: bridge
+
+  # Postgres и Redis вынесены из catchPM: agent_sandbox и sandbox_dind
+  # (код пользователей) до них не дотягиваются. Kafka и gateway остаются в catchPM.
+  data_net:
+    name: pascha_data
+    driver: bridge

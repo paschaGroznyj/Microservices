@@ -49,17 +49,23 @@ BEGIN
     END IF;
 END $$;
 
+-- Лог всех, кто писал боту, в т.ч. в незарегистрированных чатах, поэтому без FK
+-- на telegram_chats. created_at = первое появление, last_seen = последнее.
 CREATE TABLE IF NOT EXISTS telegram_chat_members (
-    chat_id    TEXT NOT NULL
-               REFERENCES telegram_chats(chat_id) ON DELETE CASCADE,
+    chat_id    TEXT NOT NULL,
     user_id    BIGINT NOT NULL,
     username   TEXT,
     first_name TEXT,
+    last_name  TEXT,
     is_bot     BOOLEAN NOT NULL DEFAULT FALSE,
     last_seen  TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (chat_id, user_id)
 );
+
+ALTER TABLE telegram_chat_members ADD COLUMN IF NOT EXISTS last_name TEXT;
+ALTER TABLE telegram_chat_members
+    DROP CONSTRAINT IF EXISTS telegram_chat_members_chat_id_fkey;
 
 CREATE INDEX IF NOT EXISTS ix_tg_members_chat
     ON telegram_chat_members(chat_id);
@@ -183,15 +189,35 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_max_triggers_custom_natkey
     ON max_triggers(chat_id, kind, time_msk, COALESCE(title,''), COALESCE(trigger_date,'0001-01-01'::date))
     WHERE preset_key IS NULL;
 
+-- Лог всех, кто писал боту. created_at = первое появление, last_seen = последнее.
 CREATE TABLE IF NOT EXISTS max_chat_members (
     chat_id    TEXT NOT NULL,
     user_id    BIGINT NOT NULL,
     username   TEXT,
     first_name TEXT,
+    last_name  TEXT,
     is_bot     BOOLEAN NOT NULL DEFAULT FALSE,
     last_seen  TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (chat_id, user_id)
 );
+
+ALTER TABLE max_chat_members ADD COLUMN IF NOT EXISTS last_name TEXT;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'max_chat_members'
+          AND column_name = 'created_at'
+    ) THEN
+        -- у старых строк даты первого сообщения нет: берём last_seen
+        ALTER TABLE max_chat_members ADD COLUMN created_at TIMESTAMPTZ;
+        UPDATE max_chat_members SET created_at = last_seen;
+        ALTER TABLE max_chat_members ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP;
+    END IF;
+END $$;
+-- До фикса бот MAX писал склеенное «Имя Фамилия» в username: @-тега у MAX нет.
+UPDATE max_chat_members SET username = NULL WHERE username = first_name;
 
 CREATE INDEX IF NOT EXISTS idx_max_members_chat
     ON max_chat_members(chat_id);

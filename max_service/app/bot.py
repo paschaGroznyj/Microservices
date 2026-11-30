@@ -464,22 +464,102 @@ async def orchestrator_should_respond(chat_id: int, lines: list[str]) -> bool:
         return False  # fail в сторону молчания
 
 
+
+# Лог участников: не чаще раза в MEMBER_SEEN_TTL на (чат, человек), если имя/@ не менялись.
+MEMBER_SEEN_TTL = int(os.getenv("MEMBER_SEEN_TTL", "3600"))
+_member_tasks: set = set()
+
+
+def _spawn_member_log(coro) -> None:
+    """Фоновая запись участника: не задерживает обработку апдейта."""
+    t = asyncio.create_task(coro)
+    _member_tasks.add(t)
+    t.add_done_callback(_member_tasks.discard)
+
+
+async def _member_seen_recently(prefix: str, chat_id, user_id, sig: str) -> bool:
+    try:
+        r = await get_redis()
+        old = await r.get(f"{prefix}:member_seen:{chat_id}:{user_id}")
+        if isinstance(old, bytes):
+            old = old.decode()
+        return old == sig
+    except Exception:
+        return False
+
+
+async def _mark_member_seen(prefix: str, chat_id, user_id, sig: str) -> None:
+    try:
+        r = await get_redis()
+        await r.set(f"{prefix}:member_seen:{chat_id}:{user_id}", sig, ex=MEMBER_SEEN_TTL)
+    except Exception:
+        pass
+
+
 async def upsert_member(chat_id: int, user_id: int, username: str | None,
-                        first_name: str | None) -> None:
-    """Пассивный сбор участников MAX-чата → chats_service /max/members.
-    Fail-open: если эндпоинта ещё нет (404) — молча пропускаем."""
+                        first_name: str | None, last_name: str | None = None,
+                        is_bot: bool = False) -> None:
+    """Лог участника → chats_service /max/members (max_chat_members)."""
     if not user_id:
+        return
+    sig = f"{username or ''}|{first_name or ''}|{last_name or ''}"
+    if await _member_seen_recently("max", chat_id, user_id, sig):
         return
     try:
         async with httpx.AsyncClient(timeout=5) as c:
-            await c.post(f"{CHATS_SERVICE_URL}/max/members", json={
+            resp = await c.post(f"{CHATS_SERVICE_URL}/max/members", json={
                 "chat_id": str(chat_id),
                 "user_id": user_id,
                 "username": username,
                 "first_name": first_name,
+                "last_name": last_name,
+                "is_bot": bool(is_bot),
             })
+        if resp.status_code >= 400:
+            log.warning(f"upsert_member chat={chat_id} user={user_id}: HTTP {resp.status_code} {resp.text[:200]}")
+            return
+        await _mark_member_seen("max", chat_id, user_id, sig)
     except Exception as e:
-        log.warning(f"upsert_member fail chat={chat_id}: {e}")
+        log.warning(f"upsert_member fail chat={chat_id} user={user_id}: {e}")
+
+
+_MEMBER_UPDATE_TYPES = ("message_created", "message_edited", "message_callback",
+                        "bot_started", "bot_added")
+
+
+def _member_from_update(update: dict) -> tuple[int | None, dict]:
+    """(chat_id, user) автора апдейта. У MAX @-тега нет: username почти всегда пуст."""
+    utype = update.get("update_type") or update.get("type")
+    if utype not in _MEMBER_UPDATE_TYPES:
+        return None, {}
+    msg = update.get("message") or {}
+    chat_id = (msg.get("recipient") or {}).get("chat_id") or update.get("chat_id")
+    if utype == "message_callback":
+        user = (update.get("callback") or {}).get("user") or {}
+    elif utype in ("message_created", "message_edited"):
+        user = msg.get("sender") or {}
+    else:
+        user = update.get("user") or {}
+    try:
+        return (int(chat_id) if chat_id is not None else None), user
+    except (TypeError, ValueError):
+        return None, {}
+
+
+def track_member(update: dict) -> None:
+    """Лог автора любого апдейта до гейтов доступа (фоном)."""
+    chat_id, u = _member_from_update(update)
+    try:
+        uid = int(u.get("user_id") or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    if chat_id is None or not uid:
+        return
+    first = (u.get("first_name") or "").strip() or (u.get("name") or "").strip() or None
+    last = (u.get("last_name") or "").strip() or None
+    username = (u.get("username") or "").strip().lstrip("@") or None
+    _spawn_member_log(upsert_member(chat_id, uid, username, first,
+                                    last_name=last, is_bot=bool(u.get("is_bot"))))
 
 
 def _is_group(recipient: dict) -> bool:
@@ -1221,6 +1301,7 @@ async def handle_callback(update: dict) -> None:
 
 async def handle_update(update: dict) -> None:
     utype = update.get("update_type") or update.get("type")
+    track_member(update)
     if utype == "message_callback":
         await handle_callback(update)
         return
@@ -1267,9 +1348,7 @@ async def handle_update(update: dict) -> None:
         return
 
     # ── Оркестрация (как в telegram_service) ──────────────────────────────
-    # Пассивный сбор участников (для будущих проактивных сценариев).
-    await upsert_member(info["chat_id"], info.get("user_id"),
-                        info.get("username"), info.get("username"))
+    # участник уже залогирован в track_member (начало handle_update)
 
     is_group = info.get("is_group", True)
     approved = True

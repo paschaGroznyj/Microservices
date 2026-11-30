@@ -39,6 +39,24 @@ from app.trigger_owner import owner_fields_for_patch
 
 log = logging.getLogger("max_db")
 
+MAX_MEMBERS_SCHEMA_SQL = (
+    "ALTER TABLE max_chat_members ADD COLUMN IF NOT EXISTS last_name TEXT",
+    """DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'max_chat_members'
+          AND column_name = 'created_at'
+    ) THEN
+        ALTER TABLE max_chat_members ADD COLUMN created_at TIMESTAMPTZ;
+        UPDATE max_chat_members SET created_at = last_seen;
+        ALTER TABLE max_chat_members ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP;
+    END IF;
+END $$""",
+    # до фикса бот писал «Имя Фамилия» в username; @-тега у MAX нет
+    "UPDATE max_chat_members SET username = NULL WHERE username = first_name",
+)
+
 _SETTINGS_FIELDS = {
     "system_prompt", "agent_name", "agent_model", "selected_tools",
     "trigger_mode", "orchestrator_context_n", "proactive_enabled", "timezone_name",
@@ -86,6 +104,8 @@ class MaxDB:
             await conn.execute(
                 "ALTER TABLE max_triggers ADD COLUMN IF NOT EXISTS added_by_source TEXT"
             )
+            for q in MAX_MEMBERS_SCHEMA_SQL:
+                await conn.execute(q)
 
     async def upsert_chat(self, chat_id: str, added_by_user_id: int | None) -> dict:
         chat_id = str(chat_id).strip()
@@ -243,17 +263,23 @@ class MaxDB:
 
     async def upsert_member(self, chat_id: str, user_id: int,
                             username: str | None, first_name: str | None,
-                            is_bot: bool = False) -> None:
+                            is_bot: bool = False, last_name: str | None = None) -> None:
+        """Лог каждого, кто писал боту. created_at не трогаем: это первое появление.
+
+        username у MAX обычно пуст, пишем как пришёл (это же чистит старое
+        «Имя Фамилия»); имя и фамилию пустыми значениями не затираем."""
         async with self.pool.acquire() as conn:
             await conn.execute("""
                 INSERT INTO max_chat_members
-                    (chat_id, user_id, username, first_name, is_bot, last_seen)
-                VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
+                    (chat_id, user_id, username, first_name, last_name, is_bot, last_seen)
+                VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
                 ON CONFLICT (chat_id, user_id) DO UPDATE
-                    SET username   = COALESCE(EXCLUDED.username, max_chat_members.username),
+                    SET username   = EXCLUDED.username,
                         first_name = COALESCE(EXCLUDED.first_name, max_chat_members.first_name),
+                        last_name  = COALESCE(EXCLUDED.last_name, max_chat_members.last_name),
+                        is_bot     = EXCLUDED.is_bot,
                         last_seen  = CURRENT_TIMESTAMP;
-            """, str(chat_id), int(user_id), username, first_name, bool(is_bot))
+            """, str(chat_id), int(user_id), username, first_name, last_name, bool(is_bot))
 
     async def get_random_member(self, chat_id: str) -> dict | None:
         async with self.pool.acquire() as conn:

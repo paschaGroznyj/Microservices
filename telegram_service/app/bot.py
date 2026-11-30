@@ -54,7 +54,7 @@ from telegram import (
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application, CommandHandler, CallbackQueryHandler, ContextTypes,
-    MessageHandler, MessageReactionHandler, filters,
+    MessageHandler, MessageReactionHandler, TypeHandler, filters,
 )
 from telegram.error import TimedOut, NetworkError
 from telegram.request import HTTPXRequest
@@ -911,19 +911,74 @@ async def dispatch_to_agent(chat_id: int, user_id: int, username: str,
 # ══════════════════════════════════════════════════════════════════════════════
 # ПРОАКТИВНЫЕ ТРИГГЕРЫ: сбор участников + инициация + «грусть»
 # ══════════════════════════════════════════════════════════════════════════════
+
+# Лог участников: не чаще раза в MEMBER_SEEN_TTL на (чат, человек), если имя/@ не менялись.
+MEMBER_SEEN_TTL = int(os.getenv("MEMBER_SEEN_TTL", "3600"))
+_member_tasks: set = set()
+
+
+def _spawn_member_log(coro) -> None:
+    """Фоновая запись участника: не задерживает обработку апдейта."""
+    t = asyncio.create_task(coro)
+    _member_tasks.add(t)
+    t.add_done_callback(_member_tasks.discard)
+
+
+async def _member_seen_recently(prefix: str, chat_id, user_id, sig: str) -> bool:
+    try:
+        r = await get_redis()
+        old = await r.get(f"{prefix}:member_seen:{chat_id}:{user_id}")
+        if isinstance(old, bytes):
+            old = old.decode()
+        return old == sig
+    except Exception:
+        return False
+
+
+async def _mark_member_seen(prefix: str, chat_id, user_id, sig: str) -> None:
+    try:
+        r = await get_redis()
+        await r.set(f"{prefix}:member_seen:{chat_id}:{user_id}", sig, ex=MEMBER_SEEN_TTL)
+    except Exception:
+        pass
+
+
 async def upsert_member(chat_id: int, user_id: int, username: str | None,
-                        first_name: str | None):
-    """Пассивный сбор участников чата → chats_service (для рандомной инициации)."""
+                        first_name: str | None, last_name: str | None = None,
+                        is_bot: bool = False):
+    """Лог участника → chats_service /tg/members (telegram_chat_members).
+
+    Нужен и для рандомной инициации, и чтобы знать, кто вообще пишет боту."""
+    sig = f"{username or ''}|{first_name or ''}|{last_name or ''}"
+    if await _member_seen_recently("tg", chat_id, user_id, sig):
+        return
     try:
         async with httpx.AsyncClient(timeout=5) as client:
-            await client.post(f"{CHATS_SERVICE_URL}/tg/members", json={
+            resp = await client.post(f"{CHATS_SERVICE_URL}/tg/members", json={
                 "chat_id": str(chat_id),
                 "user_id": user_id,
                 "username": username,
                 "first_name": first_name,
+                "last_name": last_name,
+                "is_bot": bool(is_bot),
             })
+        if resp.status_code >= 400:
+            log.warning(f"upsert_member chat={chat_id} user={user_id}: HTTP {resp.status_code} {resp.text[:200]}")
+            return
+        await _mark_member_seen("tg", chat_id, user_id, sig)
     except Exception as e:
-        log.warning(f"upsert_member fail chat={chat_id}: {e}")
+        log.warning(f"upsert_member fail chat={chat_id} user={user_id}: {e}")
+
+
+async def track_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """group=-1: срабатывает на ЛЮБОЙ апдейт (текст, файл, фото, голос, /start, кнопка,
+    реакция) до гейтов доступа и остальных хендлеров, их не блокирует."""
+    user = update.effective_user
+    chat = update.effective_chat
+    if not user or not chat:
+        return
+    _spawn_member_log(upsert_member(chat.id, user.id, user.username, user.first_name,
+                                    last_name=user.last_name, is_bot=user.is_bot))
 
 
 async def fetch_start_log(limit: int = 20) -> list[dict]:
@@ -3020,8 +3075,7 @@ async def on_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             log.info(f"[fwd] merged forward into tagged msg chat={chat_id} "
                      f"img={'yes' if fwd_file_b64 else 'no'}")
 
-    # пассивный сбор участников (для рандомной проактивной инициации)
-    await upsert_member(chat_id, user.id, user.username, user.first_name)
+    # участник уже залогирован в track_member (group=-1)
 
     # человек ответил → снимаем флаг ожидания «грусти» (если ждали именно его)
     try:
@@ -3513,6 +3567,7 @@ async def run_both():
         .get_updates_request(HTTPXRequest(connect_timeout=20.0, read_timeout=60.0))
         .build()
     )
+    application.add_handler(TypeHandler(Update, track_member), group=-1)
     application.add_handler(CommandHandler("start", cmd_start))
     application.add_handler(CallbackQueryHandler(on_callback, pattern=r"^tg:"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text_message))

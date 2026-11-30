@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from agent.event_loop import _ws_ids_from_args
+from agent.common.workspace_access import denied_workspaces
 from tests.conftest import build_agent
 
 WS = "/tmp/exec/workspaces"
@@ -54,7 +55,15 @@ def agent(monkeypatch):
     monkeypatch.setattr(a, "_get_http_client", AsyncMock(return_value=client))
     monkeypatch.setattr(a, "_publish_sigma_stream", AsyncMock(name="publish"))
     monkeypatch.setattr(a, "_send_flow", AsyncMock(name="flow"))
-    a._request_ctx.set({"request_id": "r1", "gateway_target": "main", "chat_id": "425826"})
+    a._request_ctx.set({"request_id": "r1", "gateway_target": "main",
+                        "chat_id": "425826", "user_id": 56, "is_admin": True})
+    # workspace_access пропускает всё для is_admin=True, но db.pool=None вызывает fallback deny
+    # мокаем denied_workspaces: в тестах нет реальной БД
+    monkeypatch.setattr(
+        "agent.event_loop.denied_workspaces",
+        AsyncMock(return_value=[]),
+        raising=False,
+    )
     return a
 
 

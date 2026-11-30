@@ -1602,6 +1602,22 @@ class AgentDB:
                      days_of_week, trigger_date, prompt, addressed, added_by_source)
         return dict(row)
 
+    async def get_or_create_sandbox_uid(self, user_id) -> int | None:
+        """Unix UID пользователя для песочницы (sandbox_users): один UID на все его
+        воркспейсы. Выдаётся один раз из sandbox_uid_seq, атомарно для параллельных
+        create_workspace. None — таблицы ещё нет (миграция не применена)."""
+        async with self.pool.acquire() as conn:
+            try:
+                await conn.execute("""
+                    INSERT INTO sandbox_users (user_id, uid)
+                    VALUES ($1, nextval('sandbox_uid_seq'))
+                    ON CONFLICT (user_id) DO NOTHING
+                """, int(user_id))
+                return await conn.fetchval(
+                    "SELECT uid FROM sandbox_users WHERE user_id = $1", int(user_id))
+            except asyncpg.UndefinedTableError:
+                return None
+
     async def register_editor_workspace(self, user_id, workspace_id: str,
                                         chat_id=None, title=None) -> dict:
         """Закрепить воркспейс песочницы за юзером в реестре editor_workspaces

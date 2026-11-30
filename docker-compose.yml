@@ -553,10 +553,17 @@ services:
       - "127.0.0.1:8005:8005"   # API песочницы только с хоста, не снаружи
     ipc: host
     tmpfs:
-      - /tmp/exec:size=256m,uid=1500,mode=0700 
+      - /tmp/exec:size=256m,uid=0,mode=0711   # 711: в свою папку войти можно, список чужих не прочитать
       - /tmp:size=3g,mode=1777,exec,uid=1500       
     cap_drop:
       - ALL
+    cap_add:                          # сервер root: chown папок и запуск кода от UID владельца воркспейса
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+      - KILL
     security_opt:
       - no-new-privileges:true
     networks:
@@ -582,6 +589,7 @@ services:
       - PORT_CHATS_SERVICE=${PORT_CHATS_SERVICE:-8001}     
       - EDITOR_NOTIFY_TOKEN=${EDITOR_NOTIFY_TOKEN:-}
       - SANDBOX_API_TOKEN=${SANDBOX_API_TOKEN:-}
+      - SANDBOX_UID_STRICT=${SANDBOX_UID_STRICT:-0}   # 1 после migrate_ws_uid.py: без владельца код не запускается
       - EDITOR_NOTIFY_URL=${EDITOR_NOTIFY_URL:-http://api_gateway:7000/internal/editor/notify,http://api_gateway_sigma:7010/internal/editor/notify}
     volumes:
       - ./agent_sandbox/fonts:/app/fonts:ro

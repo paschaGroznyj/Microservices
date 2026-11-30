@@ -138,7 +138,8 @@ WS_META_DIR = ".ws_meta"
 WS_META_EVENTS_MAX = 500           # кольцевой журнал событий
 WS_META_HASH_MAX_BYTES = 2 * 1024 * 1024  # sha1 только для файлов до 2 МБ
 # Служебные имена, которые не показываются в редакторе и не считаются изменениями
-WS_SERVICE_NAMES = {WS_META_DIR, ".ws_hold", ".last_active", ".created_at", ".tasks"}
+WS_HOME_DIR = ".home"   # HOME процессов пользователя при изоляции по UID
+WS_SERVICE_NAMES = {WS_META_DIR, ".ws_hold", ".last_active", ".created_at", ".tasks", WS_HOME_DIR}
 
 _raw_chats_port = os.getenv("PORT_CHATS_SERVICE", "8001")
 CHATS_SERVICE_URL = os.getenv(
@@ -217,6 +218,123 @@ def _limit_resources():
         resource.setrlimit(resource.RLIMIT_FSIZE, (100 * 1024 * 1024, 100 * 1024 * 1024))
     except Exception as e:
         os.write(2, f"[sandbox] resource limit warning: {e}\n".encode())
+
+
+
+# ── Изоляция по UID ────────────────────────────────────────────────
+# Сервер работает от root (caps CHOWN/DAC_OVERRIDE/FOWNER/SETUID/SETGID/KILL),
+# пользовательский код — от UID владельца папки воркспейса. Источник правды —
+# владелец каталога на диске: его выставляет /workspace/create (uid передаёт
+# agent_service из sandbox_users) или scripts/migrate_ws_uid.py. Из запроса
+# /execute UID не принимается.
+# Сервер не root — старое поведение: всё от uid сервера, chown не делается.
+UID_MIN, UID_MAX = 10001, 59999
+SANDBOX_LEGACY_UID = int(os.getenv("SANDBOX_LEGACY_UID", "1500"))
+SANDBOX_ANON_UID = int(os.getenv("SANDBOX_ANON_UID", "60000"))
+# STRICT=1: код в воркспейсе без владельца не запускается, запуски без
+# workspace_id идут от SANDBOX_ANON_UID. STRICT=0 (переходный режим):
+# такие запуски идут от SANDBOX_LEGACY_UID, как до миграции.
+SANDBOX_UID_STRICT = os.getenv("SANDBOX_UID_STRICT", "0") == "1"
+_IS_ROOT = os.geteuid() == 0
+
+
+class WorkspaceUidError(Exception):
+    """Воркспейс без валидного владельца в строгом режиме."""
+
+
+def _is_user_uid(uid) -> bool:
+    return isinstance(uid, int) and not isinstance(uid, bool) and UID_MIN <= uid <= UID_MAX
+
+
+def _run_uid(ws_path: str | None) -> int | None:
+    """UID процесса пользовательского кода. None — не менять (сервер не root)."""
+    if not _IS_ROOT:
+        return None
+    if not ws_path:
+        return SANDBOX_ANON_UID if SANDBOX_UID_STRICT else SANDBOX_LEGACY_UID
+    owner = os.stat(ws_path).st_uid
+    if _is_user_uid(owner):
+        return owner
+    if SANDBOX_UID_STRICT:
+        raise WorkspaceUidError(
+            f"У воркспейса нет владельца (uid {owner}): запуск кода запрещён, "
+            "назначьте владельца через scripts/migrate_ws_uid.py")
+    return SANDBOX_LEGACY_UID
+
+
+def _ws_owner_uid(ws_path: str | None) -> int | None:
+    """UID, которому отдаются файлы, созданные API внутри воркспейса."""
+    try:
+        return _run_uid(ws_path)
+    except (WorkspaceUidError, OSError):
+        return None
+
+
+def _own(uid: int | None, *paths) -> None:
+    """chown без перехода по симлинкам: пользователь не подсунет чужой файл."""
+    if uid is None:
+        return
+    for p in paths:
+        try:
+            os.chown(p, uid, uid, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+
+
+def _own_tree(uid: int | None, root) -> None:
+    if uid is None:
+        return
+    _own(uid, root)
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for name in dirnames + filenames:
+            _own(uid, os.path.join(dirpath, name))
+
+
+def _own_up(uid: int | None, ws_path: str, target: str) -> None:
+    """Отдать target и созданные над ним root-папки (до корня ws) владельцу."""
+    if uid is None:
+        return
+    base = os.path.realpath(ws_path)
+    p = str(target)
+    first = True
+    while True:
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            break
+        if first or st.st_uid == 0:
+            _own(uid, p)
+        first = False
+        parent = os.path.dirname(p)
+        if parent == p or os.path.realpath(parent) == base or not os.path.realpath(parent).startswith(base + os.sep):
+            break
+        p = parent
+
+
+def _drop_kwargs(uid: int | None) -> dict:
+    """Аргументы subprocess для смены UID. setgroups/setgid/setuid CPython делает
+    в дочернем процессе до preexec_fn (_limit_resources), без гонок потоков."""
+    if uid is None:
+        return {}
+    return {"user": uid, "group": uid, "extra_groups": []}
+
+
+def _user_env_paths(uid: int | None, ws_path: str | None, run_dir: str) -> dict:
+    """HOME и кэши: при изоляции свои у каждого UID, иначе общий /tmp как раньше."""
+    if uid is None or uid == SANDBOX_LEGACY_UID:
+        return {"HOME": "/tmp", "MPLCONFIGDIR": "/tmp"}
+    home = os.path.join(ws_path, WS_HOME_DIR) if ws_path else run_dir
+    os.makedirs(home, exist_ok=True)
+    _own(uid, home)
+    if ws_path:
+        os.chmod(home, 0o700)
+    return {
+        "HOME": home,
+        "MPLCONFIGDIR": os.path.join(home, ".config", "matplotlib"),
+        "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+        "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+        "XDG_DATA_HOME": os.path.join(home, ".local", "share"),
+    }
 
 
 def _snapshot_output(output_dir: str) -> dict[str, tuple[int, int]]:
@@ -337,7 +455,7 @@ def _truncate(text: str, limit: int | None = None) -> tuple[str, bool]:
 
 
 def _exec_process(args, *, stdin: str, timeout: int, cwd: str, env: dict,
-                  on_line=None, on_start=None) -> subprocess.CompletedProcess:
+                  on_line=None, on_start=None, uid: int | None = None) -> subprocess.CompletedProcess:
     """Запуск процесса в своей группе (start_new_session) с лимитами ресурсов.
 
     Без on_line — обычный subprocess.run (как /execute). С on_line — Popen:
@@ -348,12 +466,12 @@ def _exec_process(args, *, stdin: str, timeout: int, cwd: str, env: dict,
     if on_line is None and on_start is None:
         return subprocess.run(
             args, input=stdin, capture_output=True, text=True, timeout=timeout,
-            cwd=cwd, preexec_fn=_limit_resources, env=env,
+            cwd=cwd, preexec_fn=_limit_resources, env=env, **_drop_kwargs(uid),
         )
     proc = subprocess.Popen(
         args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, bufsize=1, cwd=cwd, env=env,
-        preexec_fn=_limit_resources, start_new_session=True,
+        preexec_fn=_limit_resources, start_new_session=True, **_drop_kwargs(uid),
     )
     if on_start is not None:
         on_start(proc)
@@ -407,6 +525,10 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
     Используется и в /execute, и в /submit (через run_in_executor).
     """
     base_run_dir = Path(run_dir)
+    try:
+        uid = _run_uid(ws_path)
+    except WorkspaceUidError as e:
+        return {"ok": False, "error": str(e)}
 
     # 1. Если task_id нет, генерируем временный ID для изолированного выполнения
     exec_task_id = task_id or f"exec_{uuid.uuid4().hex[:8]}"
@@ -436,7 +558,7 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
     # чтобы Python-код видел не только output/, но и src/, assets/ и прочие папки
     # (убирает класс ошибок "файл есть в воркспейсе, но из кода не виден").
     # output/ уже смонтирован выше; служебные каталоги пропускаем.
-    _WS_MOUNT_SKIP = {".tasks", OUTPUT_DIR_NAME, ".git", ".ws_hold", "__pycache__", WS_META_DIR}
+    _WS_MOUNT_SKIP = {".tasks", OUTPUT_DIR_NAME, ".git", ".ws_hold", "__pycache__", WS_META_DIR, WS_HOME_DIR}
     ws_root = Path(ws_path) if ws_path else base_run_dir
     try:
         for entry in ws_root.iterdir():
@@ -475,6 +597,19 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
         except OSError as e:
             log.warning("[persist_script] не удалось сохранить скрипт в workspace: %s", e)
 
+    # Всё, что сервер (root) создал для запуска, отдаём UID запуска
+    if ws_path:
+        _own_up(uid, ws_path, str(task_dir))
+        _own_tree(uid, task_dir)
+        _own_up(uid, ws_path, str(workspace_output))
+        if saved_script_rel:
+            sd = Path(ws_path) / OUTPUT_DIR_NAME / ".scripts"
+            _own_up(uid, ws_path, str(sd / Path(saved_script_rel).name))
+            _own(uid, sd / "last_script.py")
+    else:
+        _own_tree(uid, base_run_dir)
+    env_paths = _user_env_paths(uid, ws_path, str(base_run_dir))
+
     out_before = _snapshot_output(str(workspace_output)) if ws_path else None
     start = time.monotonic()
     try:
@@ -485,14 +620,14 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
             cwd=str(cwd),
             on_line=on_line,
             on_start=on_start,
+            uid=uid,
             env={
                 "PATH": "/usr/local/bin:/usr/bin:/bin",
                 "PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright-browsers",
-                "MPLCONFIGDIR": "/tmp",
                 "PYTHONUNBUFFERED": "1",
                 "OPENBLAS_NUM_THREADS": os.getenv("OPENBLAS_NUM_THREADS"),
                 "OMP_NUM_THREADS": os.getenv("OMP_NUM_THREADS"),
-                "HOME": "/tmp",
+                **env_paths,
                 **_secret_env(),
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
                 "GATEWAY_IP": os.getenv("GATEWAY_IP", ""),
@@ -568,6 +703,10 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
         exec_arg = commands
 
     base_run_dir = Path(ws_path) if ws_path else Path(run_dir)
+    try:
+        uid = _run_uid(ws_path)
+    except WorkspaceUidError as e:
+        return {"ok": False, "error": str(e)}
 
     # 1. Если передана конкретная асинхронная таска — изолируем в .tasks/<task_id>
     if task_id:
@@ -591,6 +730,15 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
             except OSError:
                 pass
 
+    if ws_path:
+        _own_up(uid, ws_path, str(cwd))
+        if task_id:
+            _own_tree(uid, cwd)
+        _own_up(uid, ws_path, str(workspace_output))
+    else:
+        _own_tree(uid, base_run_dir)
+    env_paths = _user_env_paths(uid, ws_path, str(base_run_dir))
+
     out_before = _snapshot_output(str(workspace_output)) if ws_path else None
     start = time.monotonic()
     try:
@@ -602,14 +750,14 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
             timeout=timeout,
             cwd=str(cwd),
             preexec_fn=_limit_resources,
+            **_drop_kwargs(uid),
             shell=False,    
             env={
                 "PATH": "/usr/local/bin:/usr/bin:/bin",
                 "PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright-browsers",
-                "MPLCONFIGDIR": "/tmp",
                 "OPENBLAS_NUM_THREADS": os.getenv("OPENBLAS_NUM_THREADS"),
                 "OMP_NUM_THREADS": os.getenv("OMP_NUM_THREADS"),
-                "HOME": "/tmp",
+                **env_paths,
                 **_secret_env(),
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
                 "KAFKA_BROKER_DIND": os.getenv("KAFKA_BROKER_DIND", ""),
@@ -906,6 +1054,8 @@ async def upload_to_workspace_endpoint(
     except ValueError as e:
         raise HTTPException(status_code=403, detail=str(e))
     os.makedirs(dest_dir, exist_ok=True)
+    owner_uid = _ws_owner_uid(ws_path)
+    _own_up(owner_uid, ws_path, dest_dir)
 
     written = []
     for uf in files:
@@ -931,6 +1081,8 @@ async def upload_to_workspace_endpoint(
                     zf.extractall(dest_dir)
                     extracted = zf.namelist()
                 os.remove(tmp_zip)
+                for member in extracted:
+                    _own_up(owner_uid, ws_path, _safe_join(dest_dir, member))
                 written.append({
                     "filename": safe_name,
                     "unpacked": True,
@@ -948,6 +1100,7 @@ async def upload_to_workspace_endpoint(
         target = _safe_join(dest_dir, safe_name)
         with open(target, "wb") as f:
             f.write(raw)
+        _own_up(owner_uid, ws_path, target)
         written.append({
             "filename": safe_name,
             "unpacked": False,
@@ -1124,8 +1277,17 @@ async def edit_workspace_file_endpoint(workspace_id: str, req: WorkspaceEditRequ
 
 # ── Workspace CRUD endpoints ───────────────────────────────────────
 
+class WorkspaceCreateRequest(BaseModel):
+    uid: int | None = Field(None, description="Unix UID владельца (sandbox_users.uid). Передаёт agent_service")
+
+
 @app.post("/workspace/create")
-async def create_workspace():
+async def create_workspace(req: WorkspaceCreateRequest | None = None):
+    uid = req.uid if req else None
+    if uid is not None and not _is_user_uid(uid):
+        raise HTTPException(status_code=400, detail=f"uid вне диапазона {UID_MIN}..{UID_MAX}")
+    if _IS_ROOT and SANDBOX_UID_STRICT and uid is None:
+        raise HTTPException(status_code=400, detail="uid владельца обязателен (SANDBOX_UID_STRICT=1)")
     # Проверяем лимит
     existing = 0
     if os.path.isdir(WORKSPACES_DIR):
@@ -1138,6 +1300,12 @@ async def create_workspace():
 
     workspace_id = _create_workspace_dir()
     ws_path = os.path.join(WORKSPACES_DIR, workspace_id)
+    if _IS_ROOT:
+        # Владелец каталога = UID, от которого потом пойдёт код этого воркспейса.
+        # .ws_meta создаётся ниже от root и остаётся служебным.
+        _own_tree(uid if uid is not None else SANDBOX_LEGACY_UID, ws_path)
+        if uid is not None:
+            os.chmod(ws_path, 0o700)
     # Теневой git для карточки «Изменённые файлы»: .ws_meta/shadow/root.git.
     # Ошибка снимков не должна мешать созданию области.
     try:
@@ -1361,6 +1529,7 @@ async def keep_workspace_endpoint(workspace_id: str):
     marker = os.path.join(ws_path, WORKSPACE_KEEP_MARKER)
     with open(marker, "w") as f:
         f.write(str(time.time()))
+    _own(_ws_owner_uid(ws_path), marker)
     if await asyncio.to_thread(_notify_chats_workspace_ttl_sync, workspace_id, True, None, True):
         _synced_hold_state[workspace_id] = True
     _editor_notify(workspace_id, "ttl", {"permanent": True})
@@ -1503,6 +1672,7 @@ async def editor_write_endpoint(workspace_id: str, body: EditorWriteRequest):
     try:
         with open(tmp, "wb") as f:
             f.write(data)
+        _own(_ws_owner_uid(ws_path), tmp)
         os.replace(tmp, target)
     except Exception as e:
         try:
@@ -1859,6 +2029,15 @@ async def health():
 async def startup():
     os.makedirs(WORKDIR, exist_ok=True)
     os.makedirs(WORKSPACES_DIR, exist_ok=True)
+    if _IS_ROOT:
+        # 711: в свою папку войти можно, список чужих не прочитать
+        for d in (WORKDIR, WORKSPACES_DIR):
+            try:
+                os.chown(d, 0, 0)
+                os.chmod(d, 0o711)
+            except OSError as e:
+                log.warning("[uid] не удалось выставить права %s: %s", d, e)
+    log.info("[uid] root=%s strict=%s legacy_uid=%s", _IS_ROOT, SANDBOX_UID_STRICT, SANDBOX_LEGACY_UID)
     # Kafka producer (ленивый — запустится при первом /submit)
     asyncio.create_task(sandbox_tasks.start_producer())
     # Фоновая очистка workspace и синхронизация .ws_hold

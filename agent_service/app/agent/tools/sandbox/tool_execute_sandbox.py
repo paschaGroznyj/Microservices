@@ -786,7 +786,19 @@ So you can then spy on it/reuse it within the session.
 
         Returns: workspace_id, created_at, path, editor_url
         """
-        result = await _call_sandbox_endpoint("POST", "/workspace/create")
+        # UID владельца берём из sandbox_users по user_id из контекста запроса,
+        # песочница делает chown папки на него и запускает код воркспейса от него.
+        owner_uid = None
+        ctx_user_id = agent._ctx_get("user_id")
+        if ctx_user_id is not None and getattr(agent, "db", None) is not None:
+            try:
+                owner_uid = await agent.db.get_or_create_sandbox_uid(ctx_user_id)
+            except Exception as e:
+                log.error(f"[workspace] uid для user={ctx_user_id} не получен: {e}")
+        result = await _call_sandbox_endpoint(
+            "POST", "/workspace/create",
+            json={"uid": owner_uid} if owner_uid is not None else None,
+        )
 
         if "workspace_id" not in result:
             return str({

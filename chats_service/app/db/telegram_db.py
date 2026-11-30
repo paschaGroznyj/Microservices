@@ -36,6 +36,12 @@ from app.trigger_owner import owner_fields_for_patch
 
 log = logging.getLogger("telegram_db")
 
+TG_MEMBERS_SCHEMA_SQL = (
+    "ALTER TABLE telegram_chat_members ADD COLUMN IF NOT EXISTS last_name TEXT",
+    # лог всех, кто писал, в т.ч. в незарегистрированных чатах
+    "ALTER TABLE telegram_chat_members DROP CONSTRAINT IF EXISTS telegram_chat_members_chat_id_fkey",
+)
+
 
 
 from app.chat_owner import ChatOwnerConflict  # noqa: E402
@@ -79,6 +85,8 @@ class TelegramDB:
             await conn.execute(
                 "ALTER TABLE telegram_triggers ADD COLUMN IF NOT EXISTS added_by_source TEXT"
             )
+            for q in TG_MEMBERS_SCHEMA_SQL:
+                await conn.execute(q)
 
     # ── allow-list ───────────────────────────────────────────────────────────
     async def upsert_chat(self, chat_id: str, added_by_user_id: int | None) -> dict:
@@ -262,19 +270,24 @@ class TelegramDB:
 
     # ── members ───────────────────────────────────────────────────────────────────────────────
     async def upsert_member(self, chat_id: str, user_id: int, username: str | None,
-                            first_name: str | None, is_bot: bool = False) -> None:
-        """Пассивный сбор: каждый написавший в чат попадает сюда."""
+                            first_name: str | None, is_bot: bool = False,
+                            last_name: str | None = None) -> None:
+        """Лог каждого, кто писал боту. created_at не трогаем: это первое появление.
+
+        TG присылает @ и имя в каждом апдейте целиком, поэтому пишем как есть
+        (убрал @ — станет NULL)."""
         async with self.pool.acquire() as conn:
             await conn.execute("""
                 INSERT INTO telegram_chat_members
-                    (chat_id, user_id, username, first_name, is_bot, last_seen)
-                VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
+                    (chat_id, user_id, username, first_name, last_name, is_bot, last_seen)
+                VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
                 ON CONFLICT (chat_id, user_id) DO UPDATE
                     SET username   = EXCLUDED.username,
                         first_name = EXCLUDED.first_name,
+                        last_name  = EXCLUDED.last_name,
                         is_bot     = EXCLUDED.is_bot,
                         last_seen  = CURRENT_TIMESTAMP;
-            """, str(chat_id), int(user_id), username, first_name, is_bot)
+            """, str(chat_id), int(user_id), username, first_name, last_name, bool(is_bot))
 
     async def log_start(self, chat_id: str | None, user_id: int | None,
                         username: str | None, first_name: str | None,

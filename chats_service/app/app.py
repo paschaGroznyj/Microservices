@@ -781,6 +781,7 @@ class TgMemberIn(BaseModel):
     user_id: int
     username: str | None = None
     first_name: str | None = None
+    last_name: str | None = None
     is_bot: bool = False
 
 
@@ -788,7 +789,8 @@ class TgMemberIn(BaseModel):
 async def tg_upsert_member(body: TgMemberIn):
     """Пассивный сбор участников: бот шлёт каждого написавшего."""
     await tg_db.upsert_member(
-        body.chat_id, body.user_id, body.username, body.first_name, body.is_bot
+        body.chat_id, body.user_id, body.username, body.first_name, body.is_bot,
+        last_name=body.last_name,
     )
     return {"status": "ok"}
 
@@ -1100,6 +1102,7 @@ class MaxMemberIn(BaseModel):
     user_id: int
     username: str | None = None
     first_name: str | None = None
+    last_name: str | None = None
     is_bot: bool = False
 
 
@@ -1107,7 +1110,8 @@ class MaxMemberIn(BaseModel):
 async def max_upsert_member(body: MaxMemberIn):
     """Пассивный сбор участников MAX-чата (бот шлёт каждого написавшего)."""
     await max_db.upsert_member(
-        body.chat_id, body.user_id, body.username, body.first_name, body.is_bot
+        body.chat_id, body.user_id, body.username, body.first_name, body.is_bot,
+        last_name=body.last_name,
     )
     return {"status": "ok"}
 

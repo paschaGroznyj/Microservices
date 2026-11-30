@@ -32,6 +32,8 @@ TOOL_FLOW: dict[str, tuple] = {
     "generate_image": ("media", "Рисую картинку"),
     "analyze_image": ("media", "Рассматриваю картинку"),
     "generate_video": ("media", "Рендерю видео"),
+    "generate_omni_video": ("media", "Рендерю Omni видео"),
+    "check_omni_video_status": ("media", "Проверяю статус Omni видео"),
     "check_video_status": ("media", "Проверяю видео"),
     "fetch_from_obs": ("sandbox", "Достаю файл из хранилища"),
     "transcribe_media": ("media", "Расшифровываю запись"),

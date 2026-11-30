@@ -44,6 +44,15 @@ TOOL_STATUS_PHRASES: dict[str, list[str]] = {
         "Проверяю хранилище изображений…",
     ],
     # ── media_gen (admin, RouterAPI) ─────────────────────────
+    "generate_omni_video": [
+        "Генерирую Omni видео…",
+        "Собираю ролик Gemini Omni…",
+        "Рендерю видео Omni…",
+    ],
+    "check_omni_video_status": [
+        "Проверяю статус Omni видео…",
+        "Жду готовый ролик Omni…",
+    ],
     "generate_video": [
         "Генерирую видео…",
         "Собираю видеоряд…",

@@ -1,10 +1,11 @@
 """
-Гейтвей-роутер ОБЩЕГО чата (main, WebSocket-доставка).
+Гейтвей-роутер ОБЩЕГО чата (main, WebSocket + резервный SSE).
 
 Вынесено в отдельный модуль, чтобы не раздувать app.py.
 
 Маршруты:
   WS   /ws/group/{room_uid}            — подписка на комнату (realtime)
+  GET  /api/group/{room_uid}/events    — та же подписка по SSE, если WS блокируется
   POST /api/group/{room_uid}/send      — отправка (прокси в chats_service -> Kafka)
   GET  /api/group/{room_uid}/messages  — выгрузка истории
   GET  /api/group/{room_uid}/pinned    — закреплённые
@@ -13,7 +14,7 @@
   POST /api/group/{room_uid}/read       — отметка прочтения -> reads_bus
   GET  /api/group/message/{id}/readers  — кто прочитал (только автору)
   GET  /api/group/{room_uid}/unread     — счётчик непрочитанных для плашки в сайдбаре
-  POST /internal/group_message         — приём событий от консюмера -> broadcast по WS
+  POST /internal/group_message         — приём событий от консюмера -> broadcast в WS и SSE
 
 Подключается в app.py: group_chat_gw.bind(http_client, chats_url, get_current_user, admin_check)
                         app.include_router(group_chat_gw.router)
@@ -26,13 +27,17 @@ from pydantic import BaseModel, Field, model_validator
 
 import reactions_bus
 import reads_bus
+from realtime import ChatHub, sse as rt_sse
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# подписки на комнаты: room_uid -> [WebSocket]
-group_connections: dict[str, list] = {}
+# Подписчики комнат: room_uid -> WebSocket-соединения и SSE-очереди.
+# Отдельный хаб от чатов с агентом, чтобы room_uid и chat_id не пересекались.
+group_hub = ChatHub()
+# Совместимость: прямой доступ к WS-подпискам комнаты.
+group_connections = group_hub.ws
 
 # выставляются из app.py через bind()
 _http = None
@@ -50,31 +55,39 @@ def bind(http_client, chats_url, get_current_user, admin_usernames):
 
 
 async def _broadcast(room_uid: str, event: dict):
-    dead = []
-    for ws in group_connections.get(room_uid, []):
-        try:
-            await ws.send_json(event)
-        except Exception:
-            dead.append(ws)
-    for ws in dead:
-        try:
-            group_connections.get(room_uid, []).remove(ws)
-        except ValueError:
-            pass
+    """Разослать событие комнаты всем подписчикам по WS и SSE."""
+    await group_hub.broadcast(room_uid, event)
 
 
 @router.websocket("/ws/group/{room_uid}")
 async def ws_group(websocket: WebSocket, room_uid: str):
     await websocket.accept()
-    group_connections.setdefault(room_uid, []).append(websocket)
+    group_hub.add_ws(room_uid, websocket)
     try:
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:
-        try:
-            group_connections.get(room_uid, []).remove(websocket)
-        except ValueError:
-            pass
+        pass
+    except Exception as e:
+        logger.debug(f"WS group {room_uid} closed: {e}")
+    finally:
+        group_hub.remove_ws(room_uid, websocket)
+
+
+@router.get("/api/group/{room_uid}/events")
+async def api_group_events(room_uid: str, request: Request):
+    """Резервный канал событий комнаты (SSE), JSON тот же, что по /ws/group.
+
+    event: hello     — канал подключён;
+    data без event   — событие комнаты;
+    event: reconnect — сервер снял подписку, клиенту нужно переподключиться;
+    : hb             — keep-alive.
+    """
+    user = await _get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return rt_sse.response(group_hub, room_uid, request,
+                           hello={"room_uid": room_uid, "transport": "sse"}, label="room")
 
 
 class GroupSendBody(BaseModel):
@@ -323,7 +336,7 @@ async def api_group_readers(message_id: int, request: Request):
 
 @router.post("/internal/group_message")
 async def internal_group_message(request: Request):
-    """Приём событий от group-chat-consumer -> рассылка по WS всем в комнате."""
+    """Приём событий от group-chat-consumer -> рассылка по WS и SSE всем в комнате."""
     body = await request.json()
     room_uid = body.get("room_uid", "global")
     await _broadcast(room_uid, body)

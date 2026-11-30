@@ -1,5 +1,5 @@
 /* ============================================================
-   ОБЩИЙ ЧАТ (main-интерфейс, WebSocket-доставка)
+   ОБЩИЙ ЧАТ (main-интерфейс, WebSocket-доставка, резерв SSE через ChatTransport)
    Отдельный модуль, не трогает основной чат с агентом.
    События приходят по WS /ws/group/{room_uid} от gateway
    (gateway <- /internal/group_message <- group-chat-consumer <- Kafka).
@@ -799,9 +799,19 @@
       if (IS_SIGMA()) return this._connectSse();
       if (window.__authSessionExpired || document.visibilityState === 'hidden') return;
       if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) return;
-      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       try {
-        this.ws = new WebSocket(`${proto}://${location.host}/ws/group/${ROOM_UID}`);
+        // ChatTransport: WS, а если прокси его режет — SSE /api/group/{room}/events
+        // с тем же интерфейсом. Без chat-transport.js — обычный WebSocket.
+        if (window.ChatTransport?.open) {
+          this.ws = window.ChatTransport.open({
+            wsPath: `/ws/group/${ROOM_UID}`,
+            ssePath: `/api/group/${encodeURIComponent(ROOM_UID)}/events`,
+            label: `group=${ROOM_UID}`,
+          });
+        } else {
+          const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+          this.ws = new WebSocket(`${proto}://${location.host}/ws/group/${ROOM_UID}`);
+        }
       } catch (e) { return; }
       this.ws.onopen = () => {
         this._reconnectAttempts = 0;

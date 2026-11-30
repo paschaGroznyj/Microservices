@@ -133,6 +133,50 @@ def test_broadcast_drops_dead_sockets(mocker):
     assert dead not in gw.group_connections["roomX"]  # мёртвый удалён
 
 
+# ---------- резервный SSE-канал комнаты ----------
+
+def test_group_events_sse_requires_auth(bind_gw):
+    client, _, set_user = bind_gw
+    set_user(None)
+    r = client.get("/api/group/room1/events")
+    assert r.status_code == 401
+    assert gw.group_hub.counts("room1") == {"ws": 0, "sse": 0}
+
+
+def test_group_broadcast_reaches_ws_and_sse():
+    class WS:
+        def __init__(self):
+            self.sent = []
+        async def send_json(self, ev):
+            self.sent.append(ev)
+    ws = WS()
+    gw.group_hub.add_ws("roomS", ws)
+    sub = gw.group_hub.add_sse("roomS")
+    other = gw.group_hub.add_sse("roomT")
+    try:
+        ev = {"event": "new_message", "room_uid": "roomS", "message": {"id": 1}}
+        asyncio.run(gw._broadcast("roomS", ev))
+        assert ws.sent == [ev]
+        assert sub.queue.get_nowait() == ev
+        assert other.queue.empty()
+    finally:
+        gw.group_hub.remove_ws("roomS", ws)
+        gw.group_hub.remove_sse("roomS", sub)
+        gw.group_hub.remove_sse("roomT", other)
+
+
+def test_group_ws_registered_until_disconnect(bind_gw):
+    client, _, _ = bind_gw
+    with client.websocket_connect("/ws/group/roomW"):
+        assert gw.group_hub.counts("roomW")["ws"] == 1
+    assert gw.group_hub.counts("roomW")["ws"] == 0
+
+
+def test_group_hub_separate_from_chat_hub():
+    from realtime import chat_hub
+    assert gw.group_hub is not chat_hub
+
+
 # ---------- internal/group_message ----------
 
 def test_internal_group_message_broadcasts(bind_gw, mocker):

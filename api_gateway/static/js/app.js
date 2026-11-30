@@ -4717,7 +4717,10 @@ class ChatApp {
 
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wasReconnect = (this._wsReconnectAttempts || 0) > 0;
-        const ws = new WebSocket(`${protocol}//${window.location.host}/ws/chat/${chatId}`);
+        // ChatTransport (chat-transport.js): WebSocket, при блокировке — SSE с тем же интерфейсом.
+        const ws = window.ChatTransport
+            ? window.ChatTransport.connect(chatId)
+            : new WebSocket(`${protocol}//${window.location.host}/ws/chat/${chatId}`);
         this._sockets[key] = ws;
 
         ws.onopen = () => {

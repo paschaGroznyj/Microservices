@@ -12,7 +12,6 @@ import logging
 from typing import Awaitable, Callable
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket
-from fastapi.responses import StreamingResponse
 
 from . import sse
 from .hub import ChatHub
@@ -48,20 +47,8 @@ def create_router(hub: ChatHub, get_current_user: Callable[[Request], Awaitable[
         if not user:
             raise HTTPException(status_code=401, detail="Not authenticated")
 
-        sub = hub.add_sse(chat_id)
-        logger.info(f"[realtime] SSE open chat_id={chat_id} user={user.get('username')}")
-
-        async def gen():
-            try:
-                async for frame in sse.stream_subscriber(
-                    sub, request.is_disconnected, hello={"chat_id": chat_id, "transport": "sse"}
-                ):
-                    yield frame
-            finally:
-                sub.close()
-                hub.remove_sse(chat_id, sub)
-                logger.info(f"[realtime] SSE close chat_id={chat_id}")
-
-        return StreamingResponse(gen(), media_type="text/event-stream", headers=sse.SSE_HEADERS)
+        logger.info(f"[realtime] SSE user={user.get('username')} chat_id={chat_id}")
+        return sse.response(hub, chat_id, request,
+                            hello={"chat_id": chat_id, "transport": "sse"}, label="chat_id")
 
     return router

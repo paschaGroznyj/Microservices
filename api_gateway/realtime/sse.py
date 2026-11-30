@@ -8,9 +8,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from typing import AsyncIterator, Awaitable, Callable
 
-from .hub import SseSubscriber
+from fastapi import Request
+from fastapi.responses import StreamingResponse
+
+from .hub import ChatHub, SseSubscriber
+
+logger = logging.getLogger(__name__)
 
 # Cache-Control: no-cache — не кэшировать поток;
 # X-Accel-Buffering: no — nginx не копит события до конца ответа;
@@ -66,3 +72,21 @@ async def stream_subscriber(
             yield pack({"reason": "overflow"}, "reconnect")
             return
         yield pack(message)
+
+
+def response(hub: ChatHub, key: str, request: Request, *, hello: dict | None = None,
+             label: str = "chat") -> StreamingResponse:
+    """SSE-ответ: подписка на ключ хаба (chat_id или room_uid) до разрыва соединения."""
+    sub = hub.add_sse(key)
+    logger.info(f"[realtime] SSE open {label}={key}")
+
+    async def gen():
+        try:
+            async for frame in stream_subscriber(sub, request.is_disconnected, hello=hello):
+                yield frame
+        finally:
+            sub.close()
+            hub.remove_sse(key, sub)
+            logger.info(f"[realtime] SSE close {label}={key}")
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers=SSE_HEADERS)

@@ -10,6 +10,10 @@
  * EventSource /api/chats/{id}/events, onclose при этом не вызывается. Сбой WS
  * запоминается на WS_BLOCK_MS: следующие подключения сразу идут через SSE.
  *
+ * ChatTransport.open({ wsPath, ssePath, label }) — тот же канал для других
+ * потоков, например общего чата: /ws/group/{room} → /api/group/{room}/events.
+ * Отметка о блокировке WS общая: если прокси режет WebSocket, то для всех.
+ *
  * Принудительный режим: ?rt=sse|ws в адресе страницы или
  * localStorage['augent.rt.transport'] = 'sse' | 'ws' | 'auto'.
  */
@@ -37,17 +41,26 @@
     function markWsBlocked() { lsSet(BLOCK_KEY, String(Date.now() + WS_BLOCK_MS)); }
     function clearWsBlock() { lsDel(BLOCK_KEY); }
 
-    function wsUrl(chatId) {
+    function wsUrl(path) {
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        return `${proto}//${location.host}/ws/chat/${chatId}`;
+        return `${proto}//${location.host}${path}`;
     }
-    function sseUrl(chatId) {
-        return `/api/chats/${encodeURIComponent(chatId)}/events`;
+    function chatTarget(chatId) {
+        return {
+            wsPath: `/ws/chat/${chatId}`,
+            ssePath: `/api/chats/${encodeURIComponent(chatId)}/events`,
+            label: `chat=${chatId}`,
+            chatId: String(chatId),
+        };
     }
 
     class ChatChannel {
-        constructor(chatId) {
-            this.chatId = String(chatId);
+        constructor(target) {
+            const t = (target && typeof target === 'object') ? target : chatTarget(target);
+            this.chatId = t.chatId ?? null;
+            this._wsPath = t.wsPath;
+            this._ssePath = t.ssePath;
+            this.label = t.label || t.wsPath;
             this.readyState = CONNECTING;
             this.transport = null;      // 'ws' | 'sse' после подключения
             this.fellBack = false;      // true — WS не поднялся, работаем через SSE
@@ -85,7 +98,7 @@
         }
 
         _startWs(mode) {
-            const ws = new WebSocket(wsUrl(this.chatId));
+            const ws = new WebSocket(wsUrl(this._wsPath));
             this._ws = ws;
             let opened = false;
 
@@ -102,7 +115,7 @@
                 }
                 markWsBlocked();
                 this.fellBack = true;
-                console.warn(`[RT] WebSocket недоступен (${reason}), переключаюсь на SSE chat=${this.chatId}`);
+                console.warn(`[RT] WebSocket недоступен (${reason}), переключаюсь на SSE ${this.label}`);
                 this._startSse();
             };
 
@@ -128,7 +141,7 @@
         }
 
         _startSse() {
-            const es = new EventSource(sseUrl(this.chatId), { withCredentials: true });
+            const es = new EventSource(this._ssePath, { withCredentials: true });
             this._es = es;
             this.transport = 'sse';
 
@@ -145,7 +158,7 @@
             // Сервер снял подписку (переполнение очереди) — переподключение с досинхронизацией.
             es.addEventListener('reconnect', () => stop({ code: 1012, reason: 'sse reconnect', wasClean: false }));
             // Свой автоповтор EventSource не используем: app.js переподключает
-            // с backoff, проверкой сессии и досинхронизацией истории, как для WS.
+            // (и groupChat.js) с backoff, проверкой сессии и досинхронизацией, как для WS.
             es.onerror = (e) => {
                 if (this._es !== es) return;
                 this._emit('error', e);
@@ -183,7 +196,8 @@
     ChatChannel.CLOSED = CLOSED;
 
     window.ChatTransport = {
-        connect: (chatId) => new ChatChannel(chatId),
+        connect: (chatId) => new ChatChannel(chatTarget(chatId)),
+        open: (target) => new ChatChannel(target),
         mode: getMode,
         isWsBlocked: wsBlocked,
         resetWsBlock: clearWsBlock,

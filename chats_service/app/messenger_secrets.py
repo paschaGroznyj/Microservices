@@ -9,6 +9,7 @@ ROUTER_API_KEY только админу (см. agent core/user_secrets.py).
 Хранилище и шифрование те же, что у профиля: auth_service /profile/secrets/*.
 """
 import logging
+import re
 import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -59,6 +60,26 @@ async def _get_owner(chat_id: str, messenger: str) -> int:
     return int(row["added_by_user_id"])
 
 
+def chat_secret_name(messenger: str, chat_id: str) -> str:
+    """Имя строки vault.user_secrets для ключа, сохранённого из бота.
+
+    Отдельно от "default" (ключ из web-профиля), иначе ON CONFLICT
+    (user_id, provider, name) затирает ключ владельца чата ключом из чужого аккаунта.
+    """
+    cid = re.sub(r"[^0-9a-z_-]", "", str(chat_id).strip().lower())
+    name = f"{messenger}_{cid}"
+    if not cid or len(name) > 32:
+        raise HTTPException(status_code=400, detail="Некорректный chat_id")
+    return name
+
+
+async def _list_chat(user_id: int, name: str) -> dict:
+    """Бот видит только ключ своего чата, не профиль и не ключи других чатов владельца."""
+    data = await _call_auth("list", {"user_id": user_id})
+    data["items"] = [i for i in data.get("items", []) if i.get("name") == name]
+    return data
+
+
 async def _call_auth(path: str, payload: dict) -> dict:
     """Вызов auth_service /profile/secrets/{path}."""
     try:
@@ -82,18 +103,19 @@ async def _call_auth(path: str, payload: dict) -> dict:
 async def tg_secrets_list(chat_id: str):
     """GET /tg/secrets?chat_id=123 → список ключей владельца личного чата."""
     user_id = await _get_owner(chat_id, "tg")
-    return await _call_auth("list", {"user_id": user_id})
+    return await _list_chat(user_id, chat_secret_name("tg", chat_id))
 
 
 @router.post("/tg/secrets")
 async def tg_secrets_set(body: SecretRequest):
     """POST /tg/secrets {"chat_id", "provider", "name", "secret"} → сохранить ключ."""
     user_id = await _get_owner(body.chat_id, "tg")
+    name = chat_secret_name("tg", body.chat_id)
     if not body.secret or not body.secret.strip():
         raise HTTPException(status_code=400, detail="Пустой ключ")
     return await _call_auth("set", {
         "user_id": user_id, "provider": body.provider,
-        "name": body.name, "secret": body.secret.strip()
+        "name": name, "secret": body.secret.strip()
     })
 
 
@@ -101,31 +123,34 @@ async def tg_secrets_set(body: SecretRequest):
 async def tg_secrets_delete(body: SecretRequest):
     """POST /tg/secrets/delete {"chat_id", "provider", "name"} → удалить ключ."""
     user_id = await _get_owner(body.chat_id, "tg")
+    name = chat_secret_name("tg", body.chat_id)
     return await _call_auth("delete", {
-        "user_id": user_id, "provider": body.provider, "name": body.name
+        "user_id": user_id, "provider": body.provider, "name": name
     })
 
 
 @router.get("/max/secrets")
 async def max_secrets_list(chat_id: str):
     user_id = await _get_owner(chat_id, "max")
-    return await _call_auth("list", {"user_id": user_id})
+    return await _list_chat(user_id, chat_secret_name("max", chat_id))
 
 
 @router.post("/max/secrets")
 async def max_secrets_set(body: SecretRequest):
     user_id = await _get_owner(body.chat_id, "max")
+    name = chat_secret_name("max", body.chat_id)
     if not body.secret or not body.secret.strip():
         raise HTTPException(status_code=400, detail="Пустой ключ")
     return await _call_auth("set", {
         "user_id": user_id, "provider": body.provider,
-        "name": body.name, "secret": body.secret.strip()
+        "name": name, "secret": body.secret.strip()
     })
 
 
 @router.post("/max/secrets/delete")
 async def max_secrets_delete(body: SecretRequest):
     user_id = await _get_owner(body.chat_id, "max")
+    name = chat_secret_name("max", body.chat_id)
     return await _call_auth("delete", {
-        "user_id": user_id, "provider": body.provider, "name": body.name
+        "user_id": user_id, "provider": body.provider, "name": name
     })

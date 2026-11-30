@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from typing import Literal
 from app.db.chats_tables import DataBaseChats
 from fastapi import Depends, HTTPException, Request, status
+from app.chat_owner import ChatOwnerConflict
 from jose import JWTError, jwt
 from app.core.config import SECRET_KEY, ALGORITHM, KAFKA_BROKER, AUTH_SERVICE_URL
 from app.db.group_chat_db import GroupChatDB
@@ -704,7 +705,10 @@ async def tg_list_chats(added_by_user_id: int | None = None):
 @app.post("/tg/chats")
 async def tg_add_chat(body: TgChatIn):
     """Встроить телеграм-чат в allow-list (из CatchPM UI). Тип по знаку chat_id."""
-    row = await tg_db.upsert_chat(body.chat_id, body.added_by_user_id)
+    try:
+        row = await tg_db.upsert_chat(body.chat_id, body.added_by_user_id)
+    except ChatOwnerConflict:
+        raise HTTPException(status_code=409, detail="Чат уже встроен другим пользователем")
     # Если вместе с чатом переданы настройки — применяем их сразу.
     settings_fields = {
         k: v for k, v in {
@@ -1056,7 +1060,10 @@ async def max_list_chats(added_by_user_id: int | None = None):
 
 @app.post("/max/chats")
 async def max_add_chat(body: MaxChatIn):
-    row = await max_db.upsert_chat(body.chat_id, body.added_by_user_id)
+    try:
+        row = await max_db.upsert_chat(body.chat_id, body.added_by_user_id)
+    except ChatOwnerConflict:
+        raise HTTPException(status_code=409, detail="Чат уже встроен другим пользователем")
     settings_fields = {
         k: v for k, v in {
             "system_prompt": body.system_prompt,

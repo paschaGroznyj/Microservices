@@ -136,6 +136,16 @@ def _usage(chats: list) -> dict:
     return u
 
 
+async def ensure_owner(user, kind: str, chat_id: str) -> None:
+    """403, если чат не встроен текущим пользователем. Админ управляет любым чатом."""
+    if is_admin(user):
+        return
+    cid = str(chat_id).strip()
+    chats = await _user_chats(user, kind)
+    if not any(str(c.get("chat_id")) == cid for c in chats):
+        raise HTTPException(status_code=403, detail="Чат не принадлежит вам")
+
+
 async def ensure_can_add(user, kind: str, chat_id: str) -> None:
     """403, если новый чат превысит лимит уровня. Повторное встраивание своего чата — не новый чат."""
     if is_admin(user) or await _is_privileged(user):

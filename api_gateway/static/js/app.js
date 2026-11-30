@@ -957,6 +957,9 @@ class ChatApp {
      */
     async _restoreRunningUI(chatId, savedState = null) {
         if (chatId != null && String(this._sendingInFlightChat) === String(chatId)) return;
+        const statusStream = this._ensureStream(chatId);
+        const turnEpoch = statusStream?.turnEpoch || 0;
+        const statusSeq = statusStream.statusSeq = (statusStream.statusSeq || 0) + 1;
         let running = false;
         let requestId = savedState?.activeRequestId || null;
         let serverStatus = null;
@@ -981,15 +984,17 @@ class ChatApp {
                 if (j?.running || j?.loop_active) {
                     running = true;
                     requestId = j.request_id || requestId;
-                    this._loopActive = !!j.loop_active;
                 } else {
                     running = false;
-                    this._loopActive = false;
                 }
             }
         } catch (_) { /* сеть недоступна — доверяем savedState */ }
 
-        if (String(this.currentChat) !== String(chatId)) return;
+        // A status request begun before a new send must never reset its live turn.
+        if (String(this.currentChat) !== String(chatId) ||
+            String(this._sendingInFlightChat) === String(chatId) ||
+            (statusStream.turnEpoch || 0) !== turnEpoch || statusStream.statusSeq !== statusSeq) return;
+        if (serverStatus) this._loopActive = !!serverStatus.loop_active;
 
         // FlowMap: хронология пути запроса из Redis flow:{chat_id} (пройденный путь, длительности,
         // размышления по шагам) — после F5 и переключения диалогов.
@@ -1259,122 +1264,130 @@ class ChatApp {
     async loadMessages(chatId) {
         const PAGE_SIZE = HISTORY_PAGE;
         const key = String(chatId);
+        const loadSeq = this._messagesLoadSeq = (this._messagesLoadSeq || 0) + 1;
+        const loadStream = this._ensureStream(chatId);
+        const turnEpoch = loadStream.turnEpoch || 0;
         this._loadingMessagesChat = key;
-        let res;
         try {
-            res = await fetch(`/api/chats/${chatId}/messages?limit=${PAGE_SIZE}&offset=0`, {
-                credentials: 'include',
-                redirect: 'manual'
-            });
-        } catch (_) {
-            this._messagesLoadFailedChat = key;
-            return false;
-        } finally {
-            if (this._loadingMessagesChat === key) {
-                this._loadingMessagesChat = null;
+            let res;
+            try {
+                res = await fetch(`/api/chats/${chatId}/messages?limit=${PAGE_SIZE}&offset=0`, {
+                    credentials: 'include',
+                    redirect: 'manual'
+                });
+            } catch (_) {
+                this._messagesLoadFailedChat = key;
+                return false;
             }
-        }
-        if (window.__isAuthRedirectOrUnauthorized?.(res)) {
-            this._messagesLoadFailedChat = key;
-            window.__onAuthSessionExpired?.();
-            return false;
-        }
-        if (!res || !res.ok) {
-            this._messagesLoadFailedChat = key;
-            return false;
-        }
-        const data = await res.json();
-        if (String(chatId) !== String(this.currentChat)) return false; // гонка
+            if (window.__isAuthRedirectOrUnauthorized?.(res)) {
+                this._messagesLoadFailedChat = key;
+                window.__onAuthSessionExpired?.();
+                return false;
+            }
+            if (!res || !res.ok) {
+                this._messagesLoadFailedChat = key;
+                return false;
+            }
+            const data = await res.json();
+            if (String(chatId) !== String(this.currentChat) ||
+                loadSeq !== this._messagesLoadSeq || (loadStream.turnEpoch || 0) !== turnEpoch) return false; // гонка
 
-        if (this._messagesLoadFailedChat === key) {
-            this._messagesLoadFailedChat = null;
+            if (this._messagesLoadFailedChat === key) {
+                this._messagesLoadFailedChat = null;
+            }
+
+            const msgs = data.messages || [];
+            // Состояние пагинации по конкретному чату
+            this._pagination = {
+                chatId,
+                pageSize: PAGE_SIZE,
+                loaded: msgs.length,
+                hasMore: !!data.has_more,
+                hasNewer: false,
+                oldestId: msgs.length ? msgs[0].id : null,
+                newestId: msgs.length ? msgs[msgs.length - 1].id : null,
+                loading: false,
+                loadingNewer: false,
+            };
+
+            this.renderMessages(msgs);
+            this._initHistoryScrollLoader();
+            window.WsDiff?.init({ transport: 'ws' }).restore(chatId);
+            return true;
+        } finally {
+            if (loadSeq === this._messagesLoadSeq) this._loadingMessagesChat = null;
         }
-
-        const msgs = data.messages || [];
-        // Состояние пагинации по конкретному чату
-        this._pagination = {
-            chatId,
-            pageSize: PAGE_SIZE,
-            loaded: msgs.length,
-            hasMore: !!data.has_more,
-            hasNewer: false,
-            oldestId: msgs.length ? msgs[0].id : null,
-            newestId: msgs.length ? msgs[msgs.length - 1].id : null,
-            loading: false,
-            loadingNewer: false,
-        };
-
-        this.renderMessages(msgs);
-        this._initHistoryScrollLoader();
-        window.WsDiff?.init({ transport: 'ws' }).restore(chatId);
-        return true;
     }
 
     async loadMessagesAround(chatId, targetId, radius = 10, opts = {}) {
         const rad = Math.max(1, Number(radius) || 15);
         const key = String(chatId);
+        const loadSeq = this._messagesLoadSeq = (this._messagesLoadSeq || 0) + 1;
+        const loadStream = this._ensureStream(chatId);
+        const turnEpoch = loadStream.turnEpoch || 0;
         this._loadingMessagesChat = key;
-        let res;
         try {
-            res = await fetch(
-                `/api/chats/${encodeURIComponent(chatId)}/messages?around_id=${encodeURIComponent(String(targetId))}&radius=${rad}`,
-                {
-                    credentials: 'include',
-                    redirect: 'manual'
+            let res;
+            try {
+                res = await fetch(
+                    `/api/chats/${encodeURIComponent(chatId)}/messages?around_id=${encodeURIComponent(String(targetId))}&radius=${rad}`,
+                    {
+                        credentials: 'include',
+                        redirect: 'manual'
+                    }
+                );
+            } catch (_) {
+                this._messagesLoadFailedChat = key;
+                return false;
+            }
+            if (window.__isAuthRedirectOrUnauthorized?.(res)) {
+                this._messagesLoadFailedChat = key;
+                window.__onAuthSessionExpired?.();
+                return false;
+            }
+            if (!res || !res.ok) {
+                this._messagesLoadFailedChat = key;
+                return false;
+            }
+            const data = await res.json();
+            if (String(chatId) !== String(this.currentChat) ||
+                loadSeq !== this._messagesLoadSeq || (loadStream.turnEpoch || 0) !== turnEpoch) return false;
+
+            if (this._messagesLoadFailedChat === key) {
+                this._messagesLoadFailedChat = null;
+            }
+
+            const msgs = data.messages || [];
+            this._pagination = {
+                chatId,
+                pageSize: rad,
+                loaded: msgs.length,
+                hasMore: !!data.has_more,
+                hasNewer: !!data.has_newer,
+                oldestId: msgs.length ? msgs[0].id : null,
+                newestId: msgs.length ? msgs[msgs.length - 1].id : null,
+                loading: false,
+                loadingNewer: false,
+            };
+
+            this.renderMessages(msgs, { scrollToBottom: false });
+            this._initHistoryScrollLoader();
+
+            const container = this.getMessagesContainer();
+            if (container) {
+                const resolvedMsgId = data.target_message_id || targetId;
+                const resolvedDbId = opts?.dbId || data.target_id || targetId;
+                const targetEl = this._findMessageElement(container, resolvedMsgId, resolvedDbId);
+                if (targetEl) {
+                    this._scrollToAndHighlightMessage(targetEl, { immediate: true });
+                } else {
+                    container.scrollTop = container.scrollHeight;
                 }
-            );
-        } catch (_) {
-            this._messagesLoadFailedChat = key;
-            return false;
+            }
+            return true;
         } finally {
-            if (this._loadingMessagesChat === key) {
-                this._loadingMessagesChat = null;
-            }
+            if (loadSeq === this._messagesLoadSeq) this._loadingMessagesChat = null;
         }
-        if (window.__isAuthRedirectOrUnauthorized?.(res)) {
-            this._messagesLoadFailedChat = key;
-            window.__onAuthSessionExpired?.();
-            return false;
-        }
-        if (!res || !res.ok) {
-            this._messagesLoadFailedChat = key;
-            return false;
-        }
-        const data = await res.json();
-        if (String(chatId) !== String(this.currentChat)) return false;
-
-        if (this._messagesLoadFailedChat === key) {
-            this._messagesLoadFailedChat = null;
-        }
-
-        const msgs = data.messages || [];
-        this._pagination = {
-            chatId,
-            pageSize: rad,
-            loaded: msgs.length,
-            hasMore: !!data.has_more,
-            hasNewer: !!data.has_newer,
-            oldestId: msgs.length ? msgs[0].id : null,
-            newestId: msgs.length ? msgs[msgs.length - 1].id : null,
-            loading: false,
-            loadingNewer: false,
-        };
-
-        this.renderMessages(msgs, { scrollToBottom: false });
-        this._initHistoryScrollLoader();
-
-        const container = this.getMessagesContainer();
-        if (container) {
-            const resolvedMsgId = data.target_message_id || targetId;
-            const resolvedDbId = opts?.dbId || data.target_id || targetId;
-            const targetEl = this._findMessageElement(container, resolvedMsgId, resolvedDbId);
-            if (targetEl) {
-                this._scrollToAndHighlightMessage(targetEl, { immediate: true });
-            } else {
-                container.scrollTop = container.scrollHeight;
-            }
-        }
-        return true;
     }
 
     _findMessageElement(container, messageId, dbId) {
@@ -1560,6 +1573,8 @@ class ChatApp {
         const scrollToBottom = opts?.scrollToBottom !== false;
         const container = this.getMessagesContainer();
         if (!container) return;
+        const liveStream = this._getStream(this.currentChat);
+        const keepLive = liveStream?.pendingBotEl && liveStream.streamingActive && !liveStream.streamDone;
         container.innerHTML = '';
         const prevSuppress = this._suppressHistoryAutoScroll;
         this._suppressHistoryAutoScroll = !scrollToBottom;
@@ -1571,6 +1586,8 @@ class ChatApp {
         if (scrollToBottom) {
             container.scrollTop = container.scrollHeight;
         }
+        // History refresh must not leave the live turn streaming into detached DOM.
+        if (keepLive) this._reattachBackgroundStream(this.currentChat);
         this._initMessagesFade(container);
         container._syncFade && container._syncFade();
     }
@@ -5632,7 +5649,16 @@ class ChatApp {
     _flowReasoningBody(chatId, f) {
         const st = this._resolveStream(chatId);
         const el = st?.reasoningWrapEl || st?.pendingBotEl?.querySelector('.reasoning-block') || null;
-        if (el || !st || !f || f.ev !== 'tool_start' || st.streamIsFinal) return el;
+        if (el) {
+            // A history render may have detached the parent while WS kept updating it.
+            if (this._isActiveChat(chatId) && st.pendingBotEl && !st.pendingBotEl.isConnected &&
+                this._loadingMessagesChat !== String(chatId)) {
+                const box = this.getMessagesContainer();
+                if (box) this._ensureBotAfterLastUserMessage(box, st.pendingBotEl);
+            }
+            return el;
+        }
+        if (!st || !f || f.ev !== 'tool_start' || st.streamIsFinal) return null;
         const key = String(chatId);
         const container = this._isActiveChat(chatId) ? this.getMessagesContainer() : null;
         if (!st.runStartedAt) st.runStartedAt = Date.now();
@@ -5795,6 +5821,10 @@ class ChatApp {
         // this._streams[chatId] и дописываются из фоновых сокетов.
         const st = this._resolveStream(chatId);
         if (!st) return;
+        // Invalidate in-flight history/status snapshots of the previous turn.
+        st.turnEpoch = (st.turnEpoch || 0) + 1;
+        st.runStartedAt = 0;
+        st.reasoningDurationSec = 0;
         this._discardAnswerCandidate(chatId);
         st.answerProtocol = false;
         if (st.streamRaf) {

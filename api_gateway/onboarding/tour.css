@@ -60,7 +60,8 @@
 .obt-root.is-ready .obt-pop { opacity: 1; visibility: visible; }
 .obt-pop.is-sheet { width: auto; max-width: none; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
 /* пока идёт тур, подсказка «Инструменты не выбраны» не спорит с карточкой */
-/* мобила: раскрытая панель шага (медиа-шторка) не помещается рядом с карточкой — сжимаем карточку до заголовка */
+/* Мобила: пока панель шага открыта, карточка тура остаётся компактной.
+   Режим зависит от popup, а не от измеренной высоты самой карточки (без цикла). */
 .obt-root.has-pop.pop-over .obt-pop .obt-text,
 .obt-root.has-pop.pop-over .obt-pop .obt-chip,
 .obt-root.has-pop.pop-over .obt-pop .obt-top { display: none; }
@@ -127,10 +128,13 @@ html.obt-active .no-tools-hint { display: none !important; }
 .obt-welcome {
   position: fixed; inset: 0; pointer-events: auto;
   display: flex; align-items: center; justify-content: center; padding: 16px;
-  background: rgba(24, 20, 16, .52);
+  /* Тот же оверлей, что у .wr-ov (карточка .wr-card.wr-c). */
+  background: rgba(20, 16, 12, .38);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
   opacity: 0; transition: opacity .2s ease;
 }
-:root[data-theme="dark"] .obt-welcome { background: rgba(0, 0, 0, .72); }
+:root[data-theme="dark"] .obt-welcome { background: rgba(0, 0, 0, .55); }
 :root[data-theme="dark"] .obt-wcard { border-color: color-mix(in srgb, var(--text-primary) 14%, var(--border)); }
 .obt-welcome.is-on { opacity: 1; }
 .obt-wcard {

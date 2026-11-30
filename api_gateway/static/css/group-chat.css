@@ -672,12 +672,6 @@
 
 /* ---------- лайтбокс: счётчик + стрелки навигации ---------- */
 /* базовые .image-lightbox* берём из chat.css; здесь только доп. элементы */
-/* отступы под стрелки, чтобы они не липли к краю экрана */
-.gc-lightbox .image-lightbox__box {
-  max-width: calc(100vw - 160px);
-  max-height: 88vh;
-}
-
 .image-lightbox__media-container {
   display: flex;
   align-items: center;
@@ -725,28 +719,82 @@
 .gc-lb__nav:hover { background: rgba(0, 0, 0, 0.65); }
 .gc-lb__nav--prev { left: -56px; }
 .gc-lb__nav--next { right: -56px; }
+@media (max-width: 640px) {
+  .gc-msg--has-images { width: 82vw; max-width: 86%; }
+}
+
+/* ---------- лайтбокс: неподвижная сцена, как в Telegram ----------
+   Шапка фиксированной высоты во всю ширину, стрелки у краёв экрана,
+   медиа вписывается в область между ними. Размер и формат файла, а
+   также фаза загрузки на положение шапки и стрелок не влияют. */
+.gc-lightbox {
+  --lb-bar-h: 56px;   /* высота шапки */
+  --lb-side: 80px;    /* поле под стрелки слева и справа */
+  --lb-top: 12px;     /* отступ медиа от шапки */
+  --lb-gap: 24px;     /* отступ медиа снизу */
+  --lb-nav: 44px;
+  padding: 0;
+  background: rgba(0, 0, 0, 0.86);
+  backdrop-filter: blur(8px);
+}
+.gc-lightbox .image-lightbox__box {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  display: grid;
+  grid-template-rows: var(--lb-bar-h) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+.gc-lightbox .image-lightbox__bar {
+  box-sizing: border-box;
+  height: var(--lb-bar-h);
+  min-width: 0;
+  padding: 0 14px 0 20px;
+  background: linear-gradient(rgba(0, 0, 0, 0.38), rgba(0, 0, 0, 0));
+}
+.gc-lightbox .image-lightbox__media-container,
+.gc-lightbox .image-lightbox__media-container.is-loading,
+.gc-lightbox .image-lightbox__media-container.is-error {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--lb-top) var(--lb-side) var(--lb-gap);
+  overflow: hidden;
+}
+.gc-lightbox .image-lightbox__media-container > .image-lightbox__img,
+.gc-lightbox .image-lightbox__media-container > .image-lightbox__video {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.gc-lightbox .gc-lb__nav {
+  top: calc(var(--lb-bar-h) + var(--lb-top) + (100% - var(--lb-bar-h) - var(--lb-top) - var(--lb-gap)) / 2);
+}
+.gc-lightbox .image-lightbox__dim,
+.gc-lightbox .gc-lb__counter { color: rgba(255, 255, 255, 0.72); }
+.gc-lightbox .gc-lb__nav--prev { left: calc((var(--lb-side) - var(--lb-nav)) / 2); right: auto; }
+.gc-lightbox .gc-lb__nav--next { right: calc((var(--lb-side) - var(--lb-nav)) / 2); left: auto; }
 @media (max-width: 768px) {
-  .gc-lightbox .image-lightbox__box {
-    width: 96vw;
-    max-width: 96vw;
-    max-height: 92vh;
-  }
-  .gc-lightbox .image-lightbox__img,
-  .gc-lightbox .image-lightbox__video {
-    width: auto;
-    max-width: 96vw;
-    height: auto;
-    max-height: 84vh;
-    object-fit: contain;
+  .gc-lightbox .image-lightbox__media-container > .image-lightbox__img,
+  .gc-lightbox .image-lightbox__media-container > .image-lightbox__video {
     touch-action: none;
     user-select: none;
     -webkit-user-drag: none;
   }
 }
 @media (max-width: 640px) {
-  .gc-lb__nav--prev { left: 6px; }
-  .gc-lb__nav--next { right: 6px; }
-  .gc-msg--has-images { width: 82vw; max-width: 86%; }
+  .gc-lightbox { --lb-bar-h: 52px; --lb-side: 0px; --lb-top: 8px; --lb-gap: 12px; }
+  .gc-lightbox .image-lightbox__bar { padding: 0 8px 0 14px; }
+  .gc-lightbox .gc-lb__nav { background: rgba(0, 0, 0, 0.5); }
+  .gc-lightbox .gc-lb__nav--prev { left: 6px; }
+  .gc-lightbox .gc-lb__nav--next { right: 6px; }
 }
 
 /* ── Разделитель дня (как в Telegram) + плавающая стеклянная плашка ── */

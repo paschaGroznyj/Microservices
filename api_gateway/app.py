@@ -1,6 +1,5 @@
 # gateway/app.py
 from fastapi import FastAPI, HTTPException, Request, Depends, Form, Cookie, Response, File, UploadFile
-from fastapi.websockets import WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -43,6 +42,7 @@ import max_chats_gw
 import messenger_limits
 import file_parsers
 import json_pack
+from realtime import chat_hub, create_router as create_realtime_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -223,37 +223,13 @@ async def push_sse(username: str, data: dict):
     await sse_queues[username].put(data)
 
 
-connections: dict[int, list[WebSocket]] = {}
-@app.websocket("/ws/chat/{chat_id}")
-async def websocket_chat(websocket: WebSocket, chat_id: str):
-    await websocket.accept()
+# Realtime-каналы чата (WS /ws/chat/{id} + резервный SSE /api/chats/{id}/events)
+# вынесены в пакет realtime. Все события идут через chat_hub.broadcast: он шлёт
+# их и в WebSocket, и в SSE-подписчиков этого чата.
 
-    if chat_id not in connections:
-        connections[chat_id] = []
-
-    connections[chat_id].append(websocket)
-
-    try:
-        while True:
-            await websocket.receive_text()
-    except Exception:
-        pass
-    finally:
-        if websocket in connections.get(chat_id, []):
-            connections[chat_id].remove(websocket)
-
-# Функция для отправки события в WebSocket
 async def broadcast(chat_id: str, message: dict):
-    dead = []
-    for ws in list(connections.get(chat_id, [])):
-        try:
-            await ws.send_json(message)
-        except Exception as e:
-            logger.debug(f"WS send failed for chat_id={chat_id}: {e}")
-            dead.append(ws)
-    for ws in dead:
-        if ws in connections.get(chat_id, []):
-            connections[chat_id].remove(ws)
+    """Событие чата всем его клиентам: WebSocket и SSE."""
+    await chat_hub.broadcast(chat_id, message)
 
 @app.post("/internal/bot_status")
 async def bot_status(payload: BotStatus):
@@ -316,7 +292,7 @@ async def bot_stream(payload: BotStream):
 
 @app.post("/internal/bot_message")
 async def receive_bot_message(bot_msg: BotMessage):
-    """Получаем сообщения от бота через DB Consumer и отправляем через WebSocket"""
+    """Получаем сообщения от бота через DB Consumer и отправляем клиентам чата (WebSocket и SSE)"""
     start = time.perf_counter()
 
     # Финал пришёл — снимаем Redis-флаг «агент в работе» ДО рассылки в WS,
@@ -324,7 +300,7 @@ async def receive_bot_message(bot_msg: BotMessage):
     msg_dict = bot_msg.message if isinstance(bot_msg.message, dict) else {}
     await run_status.clear_running(bot_msg.chat_id, request_id=msg_dict.get("request_id"))
 
-    # Отправляем сообщение через WebSocket всем клиентам в чате
+    # Отправляем сообщение всем клиентам чата (WebSocket и SSE)
     await broadcast(bot_msg.chat_id, bot_msg.message)
 
     # Автогенерированный заголовок чата: отдельное событие title_update,
@@ -441,6 +417,9 @@ async def get_current_user(request: Request):
         return None
 
 # Главная страница (SPA)
+# Realtime чата: WS /ws/chat/{id} и резервный SSE /api/chats/{id}/events
+app.include_router(create_realtime_router(chat_hub, get_current_user))
+
 # ========== HTML СТРАНИЦЫ ==========
 # Shared Redis routes: cookie owner publicly; dedicated bearer + delegated owner internally.
 # Creation is lazy (no network IO during import); both gateways share namespace.

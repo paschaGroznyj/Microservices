@@ -323,7 +323,7 @@ class DBConsumer:
                     logger.error(f"[tasks] link_request chat={chat_id}: {e}")
             elapsed = time.perf_counter() - start
             # logging.info(f"Message Service. Время чтобы вытащить из кафки и положить в БД = {elapsed:.4f}s")
-            # Если сообщение от бота, отправляем обратно в основной сервис для WebSocket
+            # Если сообщение от бота, отправляем в гейтвей: он доставит его в браузер по WebSocket или SSE
             if is_from_bot and gateway_target == "max":
                 deliver_chat_id = payload.get("max_chat_id") or chat_id
                 await self.send_to_max(deliver_chat_id, message, attached_files, message_id=message_id)
@@ -771,7 +771,11 @@ class DBConsumer:
             logger.error(f"Ошибка отправки в MAX: {e}")
 
     async def send_to_main_service(self, chat_id: str, message: dict, gateway_url: str):
-        """Отправляем сообщение обратно в основной сервис для WebSocket"""
+        """Отправляем ответ агента в гейтвей (/internal/bot_message).
+
+        Гейтвей рассылает событие через realtime.ChatHub всем клиентам чата: и по
+        WebSocket /ws/chat/{id}, и по резервному SSE /api/chats/{id}/events. Канал
+        выбирает браузер, поэтому здесь отправка одна на оба транспорта."""
         try:
             start = time.perf_counter()
             # Внутренний endpoint в основном сервисе для получения сообщений от бота

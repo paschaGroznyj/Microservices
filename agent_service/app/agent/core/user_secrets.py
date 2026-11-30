@@ -84,16 +84,30 @@ async def resolve_router_api_key(agent) -> tuple[str | None, str | None]:
 
     Владелец ключа кладётся в контекст запроса (media_key_owner) в process_query:
     web-юзер, автор группового сообщения или автор автотриггера с web-аккаунтом.
-    Сначала личный ключ владельца. Общий ROUTER_API_KEY из env — только админу.
+
+    Правила:
+    - TG/MAX-чат (есть secret_name): берётся ТОЛЬКО ключ этого чата (tg_<id>/max_<id>).
+      Откат на default web-ключа добавившего пользователя запрещён — чужой ключ
+      не должен обслуживать чужой чат.
+    - Web-запрос (нет secret_name): берётся ключ default владельца.
+    - Общий ROUTER_API_KEY из env — только if is_admin, независимо от канала.
     """
     owner = agent._ctx_get("media_key_owner") if hasattr(agent, "_ctx_get") else None
     owner = owner if isinstance(owner, dict) else {}
     uid = owner.get("user_id")
+    secret_name = owner.get("secret_name")  # None для web-запросов
     if uid:
         pool = getattr(getattr(agent, "db", None), "pool", None)
-        key = await get_user_secret(pool, uid, ROUTERAI)
-        if key:
-            return key, None
+        if secret_name:
+            # TG/MAX: только ключ конкретного чата, без откатов на web-default
+            key = await get_user_secret(pool, uid, ROUTERAI, secret_name)
+            if key:
+                return key, None
+        else:
+            # Web: ключ default владельца
+            key = await get_user_secret(pool, uid, ROUTERAI, "default")
+            if key:
+                return key, None
     if owner.get("is_admin") and ROUTER_API_KEY:
         return ROUTER_API_KEY, None
     return None, (NO_KEY_MSG if uid else NO_OWNER_MSG)

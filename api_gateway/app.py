@@ -850,7 +850,8 @@ async def api_tg_add_chat(request: Request, body: TgChatUpsert):
 
 @app.delete("/api/tg/chats/{chat_id}")
 async def api_tg_remove_chat(request: Request, chat_id: str):
-    await _require_auth(request)
+    user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "tg", chat_id)
     chats_url = SERVICES['chats']['url']
     try:
         resp = await app.state.http_client.delete(
@@ -864,7 +865,8 @@ async def api_tg_remove_chat(request: Request, chat_id: str):
 # --- Telegram triggers (per-chat, edited by owner) ---
 @app.get("/api/tg/triggers/{chat_id}")
 async def api_tg_list_triggers(request: Request, chat_id: str):
-    await _require_auth(request)
+    user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "tg", chat_id)
     chats_url = SERVICES['chats']['url']
     try:
         resp = await app.state.http_client.get(
@@ -878,6 +880,7 @@ async def api_tg_list_triggers(request: Request, chat_id: str):
 @app.post("/api/tg/triggers/{chat_id}")
 async def api_tg_create_trigger(request: Request, chat_id: str, body: TgTriggerUpsert):
     user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "tg", chat_id)
     chats_url = SERVICES['chats']['url']
     payload = body.dict()
     payload["added_by_user_id"] = user["user_id"]
@@ -894,6 +897,7 @@ async def api_tg_create_trigger(request: Request, chat_id: str, body: TgTriggerU
 @app.patch("/api/tg/triggers/{chat_id}/{trigger_id}")
 async def api_tg_update_trigger(request: Request, chat_id: str, trigger_id: int, body: TgTriggerPatchIn):
     user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "tg", chat_id)
     chats_url = SERVICES['chats']['url']
     payload = {k: v for k, v in body.dict().items() if v is not None}
     if "prompt" in payload:  # автор промпта = чьи права у автотриггера
@@ -910,7 +914,8 @@ async def api_tg_update_trigger(request: Request, chat_id: str, trigger_id: int,
 
 @app.delete("/api/tg/triggers/{chat_id}/{trigger_id}")
 async def api_tg_delete_trigger(request: Request, chat_id: str, trigger_id: int):
-    await _require_auth(request)
+    user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "tg", chat_id)
     chats_url = SERVICES['chats']['url']
     try:
         resp = await app.state.http_client.delete(
@@ -923,7 +928,8 @@ async def api_tg_delete_trigger(request: Request, chat_id: str, trigger_id: int)
 
 @app.get("/api/tg/settings/{chat_id}")
 async def api_tg_get_settings(request: Request, chat_id: str):
-    await _require_auth(request)
+    user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "tg", chat_id)
     chats_url = SERVICES['chats']['url']
     try:
         resp = await app.state.http_client.get(
@@ -937,6 +943,7 @@ async def api_tg_get_settings(request: Request, chat_id: str):
 @app.post("/api/tg/settings/{chat_id}")
 async def api_tg_set_settings(request: Request, chat_id: str, body: TgSettingsUpdate):
     user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "tg", chat_id)
     chats_url = SERVICES['chats']['url']
     payload = body.dict()
     payload["selected_tools"] = messenger_limits.sanitize_tools(user, payload.get("selected_tools"))

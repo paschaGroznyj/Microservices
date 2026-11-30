@@ -37,6 +37,10 @@ from app.trigger_owner import owner_fields_for_patch
 log = logging.getLogger("telegram_db")
 
 
+
+from app.chat_owner import ChatOwnerConflict  # noqa: E402
+
+
 class TelegramDB:
     def __init__(self, pool: asyncpg.Pool | None = None):
         self.pool = pool
@@ -92,9 +96,17 @@ class TelegramDB:
                     ON CONFLICT (chat_id) DO UPDATE
                         SET is_active = TRUE,
                             chat_type = EXCLUDED.chat_type,
+                            added_by_user_id = COALESCE(telegram_chats.added_by_user_id,
+                                                        EXCLUDED.added_by_user_id),
                             updated_at = CURRENT_TIMESTAMP
+                        WHERE telegram_chats.added_by_user_id IS NULL
+                           OR EXCLUDED.added_by_user_id IS NULL
+                           OR telegram_chats.added_by_user_id = EXCLUDED.added_by_user_id
                     RETURNING chat_id, chat_type, is_active, added_by_user_id;
                 """, chat_id, chat_type, added_by_user_id)
+                if row is None:
+                    # chat_id уже встроен другим пользователем: владельца не меняем
+                    raise ChatOwnerConflict(chat_id)
                 # дефолтная строка настроек (если нет)
                 await conn.execute("""
                     INSERT INTO telegram_chat_settings (chat_id)

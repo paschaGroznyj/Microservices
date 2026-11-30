@@ -129,7 +129,8 @@ async def api_max_add_chat(request: Request, body: MaxChatUpsert):
 
 @router.delete("/api/max/chats/{chat_id}")
 async def api_max_remove_chat(request: Request, chat_id: str):
-    await _require_auth(request)
+    user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "max", chat_id)
     try:
         resp = await _http.delete(
             f"{_chats_url}/max/chats/{quote(chat_id, safe='')}", timeout=10.0
@@ -141,7 +142,8 @@ async def api_max_remove_chat(request: Request, chat_id: str):
 
 @router.get("/api/max/settings/{chat_id}")
 async def api_max_get_settings(request: Request, chat_id: str):
-    await _require_auth(request)
+    user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "max", chat_id)
     try:
         resp = await _http.get(
             f"{_chats_url}/max/settings/{quote(chat_id, safe='')}", timeout=10.0
@@ -154,6 +156,7 @@ async def api_max_get_settings(request: Request, chat_id: str):
 @router.post("/api/max/settings/{chat_id}")
 async def api_max_set_settings(request: Request, chat_id: str, body: MaxSettingsUpdate):
     user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "max", chat_id)
     payload = {k: v for k, v in body.dict().items() if v is not None}
     if "selected_tools" in payload:
         payload["selected_tools"] = messenger_limits.sanitize_tools(user, payload["selected_tools"])
@@ -169,7 +172,8 @@ async def api_max_set_settings(request: Request, chat_id: str, body: MaxSettings
 
 @router.get("/api/max/triggers/{chat_id}")
 async def api_max_list_triggers(request: Request, chat_id: str):
-    await _require_auth(request)
+    user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "max", chat_id)
     try:
         resp = await _http.get(
             f"{_chats_url}/max/triggers/{quote(chat_id, safe='')}", timeout=10.0
@@ -182,6 +186,7 @@ async def api_max_list_triggers(request: Request, chat_id: str):
 @router.post("/api/max/triggers/{chat_id}")
 async def api_max_create_trigger(request: Request, chat_id: str, body: MaxTriggerUpsert):
     user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "max", chat_id)
     payload = body.dict()
     payload["added_by_user_id"] = user["user_id"]
     payload["added_by_source"] = "web"
@@ -198,6 +203,7 @@ async def api_max_create_trigger(request: Request, chat_id: str, body: MaxTrigge
 @router.patch("/api/max/triggers/{chat_id}/{trigger_id}")
 async def api_max_update_trigger(request: Request, chat_id: str, trigger_id: int, body: MaxTriggerPatchIn):
     user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "max", chat_id)
     payload = {k: v for k, v in body.dict().items() if v is not None}
     if "prompt" in payload:  # автор промпта = чьи права у автотриггера
         payload["added_by_user_id"] = user["user_id"]
@@ -214,7 +220,8 @@ async def api_max_update_trigger(request: Request, chat_id: str, trigger_id: int
 
 @router.delete("/api/max/triggers/{chat_id}/{trigger_id}")
 async def api_max_delete_trigger(request: Request, chat_id: str, trigger_id: int):
-    await _require_auth(request)
+    user = await _require_auth(request)
+    await messenger_limits.ensure_owner(user, "max", chat_id)
     try:
         resp = await _http.delete(
             f"{_chats_url}/max/triggers/{quote(chat_id, safe='')}/{trigger_id}", timeout=10.0

@@ -82,7 +82,8 @@ async def _resolve_messenger_owner(db, tg_chat_id: str, is_telegram: bool) -> in
 
 
 def media_key_owner(user_id, *, is_telegram: bool, is_max: bool,
-                    initiated: bool, trigger_owner, messenger_owner_id=None) -> dict:
+                    initiated: bool, trigger_owner, messenger_owner_id=None,
+                    messenger_chat_id=None) -> dict:
     """Чей ключ RouterAPI брать в этом запросе: {"user_id": web id | None, "is_admin"}.
 
     user_id — только наш web user_id (у ключей в vault он же). В TG/MAX личного
@@ -110,7 +111,11 @@ def media_key_owner(user_id, *, is_telegram: bool, is_max: bool,
         uid = int(uid) if uid else None
     except (TypeError, ValueError):
         uid = None
-    return {"user_id": uid, "is_admin": bool(is_admin)}
+    out = {"user_id": uid, "is_admin": bool(is_admin)}
+    if (is_telegram or is_max) and not initiated and messenger_chat_id is not None:
+        # ключ, сохранённый из бота этого чата (chats_service messenger_secrets.chat_secret_name)
+        out["secret_name"] = f"{'tg' if is_telegram else 'max'}_{str(messenger_chat_id).strip().lower()}"
+    return out
 
 
 def trigger_admin_role(owner: dict) -> str:
@@ -2099,7 +2104,8 @@ class HarnessAgent:
                                    "media_key_owner": media_key_owner(
                                        user_id, is_telegram=is_telegram, is_max=is_max,
                                        initiated=initiated, trigger_owner=trigger_owner,
-                                       messenger_owner_id=_msg_owner)})
+                                       messenger_owner_id=_msg_owner,
+                                       messenger_chat_id=tg_chat_id)})
 
             from .core.timezone_utils import resolve_chat_context_and_timezone
             user_tz_name, current_datetime, _tg_settings, _max_settings = await resolve_chat_context_and_timezone(

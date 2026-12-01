@@ -907,6 +907,23 @@
 }
 .text-preview-render--md th { position: static; }
 
+/* Формулы KaTeX: до загрузки и при ошибке видно исходник, широкая блочная формула скроллится сама */
+.text-preview-render--md .md-math { overflow-wrap: normal; word-break: normal; }
+.text-preview-render--md .md-math .katex { font-size: 1.1em; }
+.text-preview-render--md .md-math--block { display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden; margin: .6em 0; padding: 2px 0; }
+.text-preview-render--md .md-math--block .katex-display { margin: 0; }
+.text-preview-render--md .md-math--block.is-wide { scrollbar-width: thin; --mm-l: 0px; --mm-r: 28px; mask-image: linear-gradient(to right, transparent 0, #000 var(--mm-l), #000 calc(100% - var(--mm-r)), transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--mm-l), #000 calc(100% - var(--mm-r)), transparent 100%); }
+.text-preview-render--md .md-math--block.is-wide:not(.at-start) { --mm-l: 28px; }
+.text-preview-render--md .md-math--block.is-wide.at-end { --mm-r: 0px; }
+.text-preview-render--md td .md-math--block .katex-display,
+.text-preview-render--md p > .md-math--block:only-child { margin: 0; }
+.text-preview-render--md .md-math.is-pending,
+.text-preview-render--md .md-math.is-raw { font-family: var(--font-mono); font-size: .88em; color: var(--text-secondary); white-space: pre-wrap; }
+.text-preview-render--md .md-math.is-pending.md-math--block,
+.text-preview-render--md .md-math.is-raw.md-math--block { padding: 6px 0; }
+.text-preview-render--md .md-math .katex-error { color: #c2410c !important; }
+[data-theme="dark"] .text-preview-render--md .md-math .katex-error { color: #fb923c !important; }
+
 /* HTML в песочнице */
 .text-preview-render--frame { overflow: hidden; display: flex; }
 .text-preview-render .tp-frame { flex: 1; width: 100%; border: 0; border-radius: 10px; background: #fff; }

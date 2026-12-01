@@ -71,7 +71,7 @@ echo; echo "== 3. Матрица: владелец разрешён; чужой,
 while read -r owner mode ws; do
   [ -z "${ws:-}" ] && continue
   p="$W/$ws"
-  f="$(root sh -c "find '$p' -path '$p/.ws_meta' -prune -o -type f -size -1024k -print 2>/dev/null | head -1")"
+  f="$(root sh -c "find '$p' \\( -path '$p/.ws_meta' -o -path '$p/.ws_secrets*' \\) -prune -o -type f -size -1024k -print 2>/dev/null | head -1")"
   other="$(echo "$OWNERS" | grep -vx "$owner" | head -1)"
   echo "-- $ws (uid $owner)${f:+, файл ${f#$p/}}"
 
@@ -88,8 +88,16 @@ while read -r owner mode ws; do
   done
   root rm -f "$p/.acl_probe_$$" 2>/dev/null
 
-  foreign="$(root sh -c "find '$p' -path '$p/.ws_meta' -prune -o ! -uid $owner -print 2>/dev/null | head -5")"
+  foreign="$(root sh -c "find '$p' \\( -path '$p/.ws_meta' -o -path '$p/.ws_secrets*' \\) -prune -o ! -uid $owner -print 2>/dev/null | head -5")"
   [ -n "$foreign" ] && { echo "  warn  файлы не владельца (первые 5):"; echo "$foreign" | sed 's/^/          /'; }
+
+  # Секреты области: root:root 0600, код владельца читает их только через env
+  if root test -e "$p/.ws_secrets"; then
+    sm="$(root stat -c '%u:%g %a' "$p/.ws_secrets")"
+    if [ "$sm" = "0:0 600" ]; then passes=$((passes+1)); echo "  ok    .ws_secrets $sm"
+    else fails=$((fails+1)); red "  FAIL  .ws_secrets $sm (ожидается 0:0 600)"; fi
+    for u in $owner $other $LEGACY_UID; do check deny "чтение .ws_secrets" "$u" cat "$p/.ws_secrets"; done
+  fi
 done <<< "$TARGETS"
 
 echo; echo "== 4. Общие проверки"

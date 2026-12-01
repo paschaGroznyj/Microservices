@@ -18,6 +18,8 @@ agent_sandbox/app.py  —  v3: Async Submit + Kafka + Persistent Workspace
   GET  /workspace/{wid}/file/{path} — скачать файл
   DELETE /workspace/{wid} — удалить workspace
   POST /workspace/{wid}/keep — закрепить workspace бессрочно (keep-маркер, иммунитет к TTL)
+  GET/PUT /workspace/{wid}/secrets, DELETE /workspace/{wid}/secrets/{name} — секреты области
+       (env процессов по имени, GET отдаёт только последние 4 символа)
   DELETE /workspace/{wid}/keep — снять keep-маркер
   POST /workspace/cleanup — принудительная очистка просроченных
   Теневые git-снимки (ws_diff.py) для карточки «Изменённые файлы»:
@@ -44,6 +46,7 @@ import re
 import resource
 import shlex
 import shutil
+import stat
 import subprocess
 import time
 import urllib.request
@@ -141,7 +144,11 @@ WS_META_EVENTS_MAX = 500           # кольцевой журнал событ�
 WS_META_HASH_MAX_BYTES = 2 * 1024 * 1024  # sha1 только для файлов до 2 МБ
 # Служебные имена, которые не показываются в редакторе и не считаются изменениями
 WS_HOME_DIR = ".home"   # HOME процессов пользователя при изоляции по UID
-WS_SERVICE_NAMES = {WS_META_DIR, ".ws_hold", ".last_active", ".created_at", ".tasks", WS_HOME_DIR}
+# Секреты области: JSON {ИМЯ: значение} в корне, root:root 0600. Код пользователя
+# получает их только как переменные окружения, файл не виден в редакторе и API.
+WS_SECRETS_FILE = ".ws_secrets"
+WS_SERVICE_NAMES = {WS_META_DIR, ".ws_hold", ".last_active", ".created_at", ".tasks", WS_HOME_DIR,
+                    WS_SECRETS_FILE}
 
 _raw_chats_port = os.getenv("PORT_CHATS_SERVICE", "8001")
 CHATS_SERVICE_URL = os.getenv(
@@ -410,6 +417,8 @@ def _list_workspace_files(workspace_id: str) -> list[dict]:
     for root, dirs, files in os.walk(ws_path):
         dirs[:] = [d for d in dirs if d != WS_META_DIR]
         for fname in files:
+            if root == ws_path and _is_secrets_name(fname):
+                continue
             fpath = os.path.join(root, fname)
             rel_path = os.path.relpath(fpath, ws_path)
             try:
@@ -430,12 +439,26 @@ def _safe_join(base: str, *paths: str) -> str:
     base_real = os.path.realpath(base)
     if not (target == base_real or target.startswith(base_real + os.sep)):
         raise ValueError(f"Path traversal detected: {paths}")
+    if _is_secrets_target(target):
+        raise ValueError("Файл секретов области недоступен через API")
     return target
+
+
+def _is_secrets_name(name: str) -> bool:
+    return name == WS_SECRETS_FILE or name.startswith(WS_SECRETS_FILE + ".")
+
+
+def _is_secrets_target(real_path: str) -> bool:
+    """Абсолютный (realpath) путь указывает на файл секретов какой-либо области."""
+    parent = os.path.dirname(real_path)
+    return (_is_secrets_name(os.path.basename(real_path))
+            and os.path.dirname(parent) == os.path.realpath(WORKSPACES_DIR))
+
 
 def _is_service_path(rel: str) -> bool:
     """Путь внутри служебной папки/файла области (.ws_meta, .last_active, ...)."""
     parts = [p for p in rel.replace("\\", "/").split("/") if p and p != "."]
-    return bool(parts) and parts[0] in WS_SERVICE_NAMES
+    return bool(parts) and (parts[0] in WS_SERVICE_NAMES or _is_secrets_name(parts[0]))
 
 
 def _get_workspace_path(workspace_id: str) -> str | None:
@@ -443,6 +466,126 @@ def _get_workspace_path(workspace_id: str) -> str | None:
     if os.path.isdir(ws_path):
         return ws_path
     return None
+
+
+# ── Секреты области ────────────────────────────────────────────────
+# Хранятся только на диске области (<ws>/.ws_secrets, root:root 0600), в БД не пишутся
+# и удаляются вместе с областью. В /execute и /submit подставляются в env процесса
+# по имени переменной, в stdout/stderr значения заменяются на [secret ИМЯ].
+# GET отдаёт только последние 4 символа значения длиннее 4 символов.
+SECRET_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+SECRETS_MAX = 50
+SECRET_VALUE_MAX = 16_384
+SECRETS_FILE_MAX = 1_048_576
+SECRET_TAIL = 4
+SECRET_REDACT_MIN = 4  # короче не маскируем в выводе: слишком много ложных совпадений
+# Имена, которые сломают окружение песочницы или подменят служебные переменные.
+_SECRET_RESERVED = {
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "TERM", "TMPDIR", "IFS",
+    "ENV", "BASH_ENV", "PS4", "PROMPT_COMMAND", "MPLCONFIGDIR", "PLAYWRIGHT_BROWSERS_PATH",
+    "PYTHONUNBUFFERED", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "DOCKER_HOST",
+    "KAFKA_BROKER_DIND", "GATEWAY_IP", "CAPTION_API_PORT",
+}
+_SECRET_RESERVED_PREFIX = ("LD_", "PYTHON", "XDG_", "SANDBOX_", "BASH_FUNC_")
+_WS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_secrets_lock = threading.Lock()
+
+
+def _secret_name_error(name: str) -> str | None:
+    if not isinstance(name, str) or not SECRET_NAME_RE.match(name):
+        return "Имя переменной: латиница, цифры и _, не с цифры, до 64 символов"
+    up = name.upper()
+    if up in _SECRET_RESERVED or up.startswith(_SECRET_RESERVED_PREFIX):
+        return f"Имя {name} зарезервировано песочницей"
+    return None
+
+
+def _secret_tail(value: str) -> str:
+    return value[-SECRET_TAIL:] if len(value) > SECRET_TAIL else ""
+
+
+def _secrets_path(ws_path: str) -> str:
+    return os.path.join(ws_path, WS_SECRETS_FILE)
+
+
+def _load_secrets(ws_path: str | None) -> dict[str, str]:
+    """Читает секреты области. Файл должен быть обычным, без симлинка и хардлинков,
+    а при работе от root — принадлежать root: подложенный пользователем файл игнорируется."""
+    if not ws_path:
+        return {}
+    path = _secrets_path(ws_path)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}
+    except OSError as e:
+        log.warning("[secrets] %s: не открыть: %s", ws_path, e)
+        return {}
+    try:
+        st = os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > SECRETS_FILE_MAX
+                or (_IS_ROOT and st.st_uid != 0)):
+            log.warning("[secrets] %s: файл секретов не прошёл проверку, игнорирую", ws_path)
+            return {}
+        raw = b""
+        while len(raw) <= SECRETS_FILE_MAX:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            raw += chunk
+    finally:
+        os.close(fd)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        log.warning("[secrets] %s: битый JSON, игнорирую", ws_path)
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items()
+            if isinstance(v, str) and _secret_name_error(k) is None and "\x00" not in v}
+
+
+def _save_secrets(ws_path: str, data: dict[str, str]) -> None:
+    """Атомарная запись: временный файл с O_EXCL|O_NOFOLLOW и случайным именем, затем rename."""
+    path = _secrets_path(ws_path)
+    if not data:
+        try:
+            if stat.S_ISDIR(os.lstat(path).st_mode):
+                raise IsADirectoryError(path)
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        return
+    tmp = os.path.join(ws_path, f"{WS_SECRETS_FILE}.{uuid.uuid4().hex}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _secrets_public(data: dict[str, str]) -> list[dict]:
+    return [{"name": k, "last4": _secret_tail(v)} for k, v in sorted(data.items())]
+
+
+def _redact_secrets(text: str, secrets: dict[str, str]) -> str:
+    """Заменяет значения секретов в выводе процесса на [secret ИМЯ]."""
+    if not text or not secrets:
+        return text
+    for name, value in sorted(secrets.items(), key=lambda kv: -len(kv[1])):
+        if len(value) >= SECRET_REDACT_MIN and value in text:
+            text = text.replace(value, f"[secret {name}]")
+    return text
 
 
 def _truncate(text: str, limit: int | None = None) -> tuple[str, bool]:
@@ -560,11 +703,12 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
     # чтобы Python-код видел не только output/, но и src/, assets/ и прочие папки
     # (убирает класс ошибок "файл есть в воркспейсе, но из кода не виден").
     # output/ уже смонтирован выше; служебные каталоги пропускаем.
-    _WS_MOUNT_SKIP = {".tasks", OUTPUT_DIR_NAME, ".git", ".ws_hold", "__pycache__", WS_META_DIR, WS_HOME_DIR}
+    _WS_MOUNT_SKIP = {".tasks", OUTPUT_DIR_NAME, ".git", ".ws_hold", "__pycache__", WS_META_DIR, WS_HOME_DIR,
+                      WS_SECRETS_FILE}
     ws_root = Path(ws_path) if ws_path else base_run_dir
     try:
         for entry in ws_root.iterdir():
-            if entry.name in _WS_MOUNT_SKIP:
+            if entry.name in _WS_MOUNT_SKIP or _is_secrets_name(entry.name):
                 continue
             link = task_dir / entry.name
             if link.exists() or link.is_symlink():
@@ -611,6 +755,10 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
     else:
         _own_tree(uid, base_run_dir)
     env_paths = _user_env_paths(uid, ws_path, str(base_run_dir))
+    ws_secrets = _load_secrets(ws_path)
+    if on_line is not None and ws_secrets:
+        _raw_on_line = on_line
+        on_line = lambda line: _raw_on_line(_redact_secrets(line, ws_secrets))  # noqa: E731
 
     out_before = _snapshot_output(str(workspace_output)) if ws_path else None
     start = time.monotonic()
@@ -631,6 +779,7 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
                 "OMP_NUM_THREADS": os.getenv("OMP_NUM_THREADS"),
                 **env_paths,
                 **_secret_env(),
+                **ws_secrets,
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
                 "GATEWAY_IP": os.getenv("GATEWAY_IP", ""),
                 "CAPTION_API_PORT": os.getenv("CAPTION_API_PORT", ""),
@@ -640,8 +789,8 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
 
         # Здесь только аварийный потолок MAX_OUTPUT_SIZE (начало + конец);
         # обрезка для модели делается в agent_service (common/tool_output.py).
-        stdout, t_out = _truncate(proc.stdout or "")
-        stderr, t_err = _truncate(proc.stderr or "")
+        stdout, t_out = _truncate(_redact_secrets(proc.stdout or "", ws_secrets))
+        stderr, t_err = _truncate(_redact_secrets(proc.stderr or "", ws_secrets))
         truncated = t_out or t_err
 
         missing_module_hint = None
@@ -740,6 +889,7 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
     else:
         _own_tree(uid, base_run_dir)
     env_paths = _user_env_paths(uid, ws_path, str(base_run_dir))
+    ws_secrets = _load_secrets(ws_path)
 
     out_before = _snapshot_output(str(workspace_output)) if ws_path else None
     start = time.monotonic()
@@ -761,6 +911,7 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
                 "OMP_NUM_THREADS": os.getenv("OMP_NUM_THREADS"),
                 **env_paths,
                 **_secret_env(),
+                **ws_secrets,
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
                 "KAFKA_BROKER_DIND": os.getenv("KAFKA_BROKER_DIND", ""),
                 "GATEWAY_IP": os.getenv("GATEWAY_IP", ""),
@@ -771,8 +922,8 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
 
         # Здесь только аварийный потолок MAX_OUTPUT_SIZE (начало + конец);
         # обрезка для модели делается в agent_service (common/tool_output.py).
-        stdout, t_out = _truncate(proc.stdout or "")
-        stderr, t_err = _truncate(proc.stderr or "")
+        stdout, t_out = _truncate(_redact_secrets(proc.stdout or "", ws_secrets))
+        stderr, t_err = _truncate(_redact_secrets(proc.stderr or "", ws_secrets))
         truncated = t_out or t_err
 
         files, warnings = _collect_output_files(str(workspace_output), out_before)
@@ -1099,7 +1250,10 @@ async def upload_to_workspace_endpoint(
             continue
 
         # Обычный файл
-        target = _safe_join(dest_dir, safe_name)
+        try:
+            target = _safe_join(dest_dir, safe_name)
+        except ValueError as e:
+            raise HTTPException(status_code=403, detail=str(e))
         with open(target, "wb") as f:
             f.write(raw)
         _own_up(owner_uid, ws_path, target)
@@ -1424,11 +1578,14 @@ async def diff_attach_endpoint(req: DiffAttachRequest):
 async def list_workspace_files_endpoint(workspace_id: str):
     files = _list_workspace_files(workspace_id)
     total = sum(f["size_bytes"] for f in files)
+    ws_path = _get_workspace_path(workspace_id) if _WS_ID_RE.match(workspace_id or "") else None
     return {
         "workspace_id": workspace_id,
         "files": files,
         "total_size_bytes": total,
         "file_count": len(files),
+        # только имена: агент обращается к секретам через os.environ / $ИМЯ
+        "secret_names": sorted(_load_secrets(ws_path)) if ws_path else [],
     }
 
 
@@ -1461,7 +1618,8 @@ async def download_workspace_file_endpoint(workspace_id: str, filepath: str):
                 break
 
     # Защита от Path Traversal (обязательно после всех резолвов!)
-    if not os.path.realpath(target).startswith(real_ws_path) or not os.path.isfile(target):
+    if (not os.path.realpath(target).startswith(real_ws_path) or not os.path.isfile(target)
+            or _is_secrets_target(os.path.realpath(target))):
         raise HTTPException(
             status_code=404, 
             detail=f"Файл '{filepath}' не найден в workspace '{workspace_id}'"
@@ -1504,6 +1662,80 @@ async def workspace_raw_endpoint(workspace_id: str, path: str, download: int = 0
         path=target, media_type=mt, filename=os.path.basename(target),
         content_disposition_type="attachment" if download else "inline",
     )
+
+
+class SecretSetRequest(BaseModel):
+    name: str = Field(..., max_length=64)
+    value: str = Field(..., max_length=SECRET_VALUE_MAX)
+
+
+def _secrets_ws(workspace_id: str) -> str:
+    if not _WS_ID_RE.match(workspace_id or ""):
+        raise HTTPException(status_code=400, detail="Некорректный workspace_id")
+    ws_path = _get_workspace_path(workspace_id)
+    if ws_path is None:
+        raise HTTPException(status_code=404, detail="Workspace не найден")
+    return ws_path
+
+
+@app.get("/workspace/{workspace_id}/secrets")
+async def list_secrets_endpoint(workspace_id: str):
+    """Имена секретов и последние 4 символа значения (для значений длиннее 4 символов)."""
+    ws_path = _secrets_ws(workspace_id)
+    data = await asyncio.to_thread(_load_secrets, ws_path)
+    return {"workspace_id": workspace_id, "secrets": _secrets_public(data),
+            "max": SECRETS_MAX}
+
+
+@app.put("/workspace/{workspace_id}/secrets")
+async def set_secret_endpoint(workspace_id: str, body: SecretSetRequest):
+    """Создаёт или заменяет секрет. Значение в ответе не возвращается."""
+    ws_path = _secrets_ws(workspace_id)
+    err = _secret_name_error(body.name)
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+    if not body.value or "\x00" in body.value:
+        raise HTTPException(status_code=400, detail="Пустое значение или NUL-символ")
+
+    def _do():
+        with _secrets_lock:
+            data = _load_secrets(ws_path)
+            if body.name not in data and len(data) >= SECRETS_MAX:
+                return None
+            data[body.name] = body.value
+            _save_secrets(ws_path, data)
+            return data
+    try:
+        data = await asyncio.to_thread(_do)
+    except OSError as e:
+        log.warning("[secrets] %s: запись не удалась: %s", workspace_id, type(e).__name__)
+        raise HTTPException(status_code=409, detail="Не удалось сохранить секрет")
+    if data is None:
+        raise HTTPException(status_code=409, detail=f"Не больше {SECRETS_MAX} секретов на область")
+    return {"ok": True, "workspace_id": workspace_id, "name": body.name,
+            "last4": _secret_tail(body.value), "secrets": _secrets_public(data)}
+
+
+@app.delete("/workspace/{workspace_id}/secrets/{name}")
+async def delete_secret_endpoint(workspace_id: str, name: str):
+    ws_path = _secrets_ws(workspace_id)
+    if not SECRET_NAME_RE.match(name or ""):
+        raise HTTPException(status_code=400, detail="Некорректное имя")
+
+    def _do():
+        with _secrets_lock:
+            data = _load_secrets(ws_path)
+            existed = data.pop(name, None) is not None
+            if existed:
+                _save_secrets(ws_path, data)
+            return existed, data
+    try:
+        existed, data = await asyncio.to_thread(_do)
+    except OSError as e:
+        log.warning("[secrets] %s: удаление не удалось: %s", workspace_id, type(e).__name__)
+        raise HTTPException(status_code=409, detail="Не удалось удалить секрет")
+    return {"ok": True, "workspace_id": workspace_id, "deleted": existed,
+            "secrets": _secrets_public(data)}
 
 
 @app.delete("/workspace/{workspace_id}")

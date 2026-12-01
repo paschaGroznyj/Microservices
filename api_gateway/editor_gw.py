@@ -11,6 +11,9 @@
   GET /api/editor/file?workspace_id=&path=  — содержимое файла
   PUT /api/editor/file?workspace_id=&path=  — сохранить файл (main gateway; в readonly -> 403)
   GET /api/editor/watch?workspace_id=  — SSE: live-изменения файлов (события пушит agent_sandbox)
+  GET    /api/editor/secrets?workspace_id=          — имена секретов области + последние 4 символа
+  PUT    /api/editor/secrets {workspace_id,name,value} — добавить/заменить секрет (readonly -> 403)
+  DELETE /api/editor/secrets?workspace_id=&name=    — удалить секрет (readonly -> 403)
   POST /internal/editor/notify         — приём событий от agent_sandbox (X-Editor-Token)
 
 Подключается в app.py: editor_gw.bind(http_client, chats_url, sandbox_url, get_current_user, templates)
@@ -23,7 +26,7 @@ import os
 import re
 from fastapi import APIRouter, Request, HTTPException
 from urllib.parse import quote
-from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel
 
@@ -132,6 +135,103 @@ async def api_ttl(request: Request, workspace_id: str):
     if r.status_code != 200:
         raise HTTPException(status_code=r.status_code, detail="Песочница: TTL недоступен")
     return r.json()
+
+
+# ── Секреты области ─────────────────────────────────────────────
+# Хранятся только в песочнице (<ws>/.ws_secrets), gateway их не пишет ни в БД, ни в лог.
+# Код агента получает их как переменные окружения по имени. Наружу уходят только
+# имя и last4 — последние 4 символа значения (если оно длиннее 4 символов).
+_SECRET_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_SECRET_VALUE_MAX = 16_384
+
+
+class SecretSetBody(BaseModel):
+    workspace_id: str
+    name: str
+    value: str
+
+
+def _sandbox_detail(r, default: str) -> str:
+    try:
+        d = r.json().get("detail")
+        return d if isinstance(d, str) else default
+    except Exception:
+        return default
+
+
+def _clean_secrets(payload) -> dict:
+    """Пропускаем наружу только имя и хвост: даже если песочница вернёт лишнее."""
+    items = payload.get("secrets") if isinstance(payload, dict) else None
+    out = []
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, dict) and isinstance(it.get("name"), str):
+            last4 = it.get("last4") if isinstance(it.get("last4"), str) else ""
+            out.append({"name": it["name"], "last4": last4[-4:]})
+    return {"secrets": out}
+
+
+def _no_store(content: dict) -> JSONResponse:
+    return JSONResponse(content=content, headers={"Cache-Control": "no-store"})
+
+
+async def _sandbox_call(method: str, path: str, **kw):
+    try:
+        return await getattr(_http, method)(f"{_sandbox_url}{path}", headers=_sbh(), **kw)
+    except Exception as e:  # значение секрета в сообщение не попадает: логируем только тип
+        logger.warning("editor secrets %s %s: %s", method, path.split("/secrets")[0], type(e).__name__)
+        raise HTTPException(status_code=502, detail="Песочница недоступна")
+
+
+async def _secrets_gate(request: Request, workspace_id: str, write: bool):
+    user = await _require_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Не авторизован")
+    if write and _readonly:
+        raise HTTPException(status_code=403, detail="Редактор открыт только для просмотра")
+    if not _WS_ID_RE.match(workspace_id or ""):
+        raise HTTPException(status_code=400, detail="Некорректный workspace_id")
+    await _assert_owns(user["user_id"], workspace_id)
+
+
+@router.get("/api/editor/secrets")
+async def api_secrets_list(request: Request, workspace_id: str):
+    await _secrets_gate(request, workspace_id, write=False)
+    r = await _sandbox_call("get", f"/workspace/{workspace_id}/secrets")
+    if r.status_code != 200:
+        raise HTTPException(status_code=r.status_code if r.status_code in (400, 404) else 502,
+                            detail=_sandbox_detail(r, "Песочница: секреты недоступны"))
+    return _no_store({"workspace_id": workspace_id, **_clean_secrets(r.json())})
+
+
+@router.put("/api/editor/secrets")
+async def api_secrets_set(request: Request, body: SecretSetBody):
+    await _secrets_gate(request, body.workspace_id, write=True)
+    if not _SECRET_NAME_RE.match(body.name or ""):
+        raise HTTPException(status_code=400,
+                            detail="Имя переменной: латиница, цифры и _, не с цифры, до 64 символов")
+    if not body.value or len(body.value) > _SECRET_VALUE_MAX:
+        raise HTTPException(status_code=400, detail=f"Значение: от 1 до {_SECRET_VALUE_MAX} символов")
+    r = await _sandbox_call("put", f"/workspace/{body.workspace_id}/secrets",
+                            json={"name": body.name, "value": body.value})
+    if r.status_code != 200:
+        raise HTTPException(status_code=r.status_code if r.status_code in (400, 404, 409) else 502,
+                            detail=_sandbox_detail(r, "Песочница: секрет не сохранён"))
+    return _no_store({"ok": True, "workspace_id": body.workspace_id, "name": body.name,
+                      **_clean_secrets(r.json())})
+
+
+@router.delete("/api/editor/secrets")
+async def api_secrets_delete(request: Request, workspace_id: str, name: str):
+    await _secrets_gate(request, workspace_id, write=True)
+    if not _SECRET_NAME_RE.match(name or ""):
+        raise HTTPException(status_code=400, detail="Некорректное имя")
+    r = await _sandbox_call("delete", f"/workspace/{workspace_id}/secrets/{name}")
+    if r.status_code != 200:
+        raise HTTPException(status_code=r.status_code if r.status_code in (400, 404, 409) else 502,
+                            detail=_sandbox_detail(r, "Песочница: секрет не удалён"))
+    data = r.json()
+    return _no_store({"ok": True, "workspace_id": workspace_id, "deleted": bool(data.get("deleted")),
+                      **_clean_secrets(data)})
 
 
 # ── Live-обновление: in-memory хаб подписок ──────────────────────

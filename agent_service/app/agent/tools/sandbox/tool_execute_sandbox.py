@@ -432,6 +432,8 @@ So you can then spy on it/reuse it within the session.
             it is no longer AVAILABLE in the next call. Do the whole chain
             (data → build → conversion → QA-render) in ONE call.
           • With workspace_id: files in output/ survive calls (live for 24 hours).
+            Workspace secrets added by the user are env vars: os.environ["NAME"]
+            (names: list_workspace_files → secret_names). Never print values.
             saved_files then lists ONLY files this call created or changed
             (newest first); older output/ files — via download_workspace_file.
             To transfer a file between calls, work with a single workspace_id
@@ -566,6 +568,8 @@ So you can then spy on it/reuse it within the session.
         via create_workspace (files inside the area live for 24 hours).
         A git repo inside the workspace does NOT keep it alive: only the .ws_hold
         marker does (see create_workspace). Do not run git init just to keep files.
+        Workspace secrets added by the user are env vars of the command ($NAME);
+        names are in list_workspace_files → secret_names. Never echo their values.
 
         Docker specifics:
         - The daemon is accessible via unix:///var/run/docker.sock
@@ -877,7 +881,11 @@ So you can then spy on it/reuse it within the session.
         Arguments:
             workspace_id: workspace ID obtained from create_workspace
 
-        Returns: a list of files with paths and sizes, total size.
+        Returns: a list of files with paths and sizes, total size, and
+        secret_names — names of secrets the user attached to the workspace.
+        Secrets are injected into execute_python_code / execute_shell_commands
+        as environment variables: read them by name (os.environ["NAME"], $NAME).
+        Values are never shown; do not print them (output is masked anyway).
         """
         result = await _call_sandbox_endpoint(
             "GET", f"/workspace/{workspace_id}/files"
@@ -902,6 +910,7 @@ So you can then spy on it/reuse it within the session.
             ],
             "total_size_bytes": result.get("total_size_bytes", 0),
             "file_count": len(result.get("files", [])),
+            "secret_names": [n for n in result.get("secret_names") or [] if isinstance(n, str)],
         })
 
     # ══════════════════════════════════════════════════════════════

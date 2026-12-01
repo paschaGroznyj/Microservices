@@ -50,8 +50,8 @@ def chown_tree(path: Path, uid: int):
     os.lchown(path, uid, uid)
     if path.is_dir() and not path.is_symlink():
         for child in path.iterdir():
-            # Служебные метаданные редактора не трогаем
-            if child.name == ".ws_meta":
+            # .ws_meta не трогаем; секреты области (.ws_secrets) остаются root:root 0600
+            if child.name == ".ws_meta" or (path.parent.name == "workspaces" and child.name.startswith(".ws_secrets")):
                 continue
             chown_tree(child, uid)
 

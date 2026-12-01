@@ -9,7 +9,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_TTL_HOURS = 10
+DEFAULT_TTL_HOURS = 24
 
 
 def _format_ttl_label(remaining_seconds: int | None, is_permanent: bool) -> str:
@@ -77,7 +77,7 @@ class EditorDB:
         ttl_hours: int | None = DEFAULT_TTL_HOURS,
         is_permanent: bool = False,
     ) -> dict:
-        """INSERT/UPSERT воркспейса за юзером с учётом TTL (по дефолту 10ч или бессрочно)."""
+        """INSERT/UPSERT воркспейса за юзером с учётом TTL (по дефолту 24ч или бессрочно)."""
         perm = bool(is_permanent) or ttl_hours is None or int(ttl_hours) <= 0
         eff_ttl = None if perm else int(ttl_hours or DEFAULT_TTL_HOURS)
 
@@ -109,7 +109,7 @@ class EditorDB:
                     END,
                     expires_at   = CASE
                         WHEN COALESCE(editor_workspaces.is_permanent, FALSE) OR EXCLUDED.is_permanent THEN NULL
-                        ELSE CURRENT_TIMESTAMP + make_interval(hours => COALESCE(EXCLUDED.ttl_hours, 10))
+                        ELSE CURRENT_TIMESTAMP + make_interval(hours => COALESCE(EXCLUDED.ttl_hours, 24))
                     END,
                     is_active    = TRUE,
                     updated_at   = CURRENT_TIMESTAMP
@@ -155,10 +155,10 @@ class EditorDB:
                 WHERE user_id = $1
                   AND is_active = TRUE
                   AND COALESCE(is_permanent, FALSE) = FALSE
-                  AND COALESCE(ttl_hours, 10) > 0
+                  AND COALESCE(ttl_hours, 24) > 0
                   AND COALESCE(
                         expires_at,
-                        COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) + make_interval(hours => COALESCE(ttl_hours, 10))
+                        COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) + make_interval(hours => COALESCE(ttl_hours, 24))
                       ) <= CURRENT_TIMESTAMP
                 """,
                 int(user_id),
@@ -172,7 +172,7 @@ class EditorDB:
                            expires_at,
                            CASE
                                WHEN COALESCE(is_permanent, FALSE) OR ttl_hours IS NULL OR ttl_hours <= 0 THEN NULL
-                               ELSE COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) + make_interval(hours => COALESCE(ttl_hours, 10))
+                               ELSE COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) + make_interval(hours => COALESCE(ttl_hours, 24))
                            END
                        ) AS expires_at,
                        created_at, updated_at
@@ -185,7 +185,7 @@ class EditorDB:
                       OR ttl_hours <= 0
                       OR COALESCE(
                             expires_at,
-                            COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) + make_interval(hours => COALESCE(ttl_hours, 10))
+                            COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) + make_interval(hours => COALESCE(ttl_hours, 24))
                          ) > CURRENT_TIMESTAMP
                   )
             """
@@ -216,7 +216,7 @@ class EditorDB:
                       OR ttl_hours <= 0
                       OR COALESCE(
                             expires_at,
-                            COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) + make_interval(hours => COALESCE(ttl_hours, 10))
+                            COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) + make_interval(hours => COALESCE(ttl_hours, 24))
                          ) > CURRENT_TIMESTAMP
                   )
                 """,

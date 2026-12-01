@@ -431,7 +431,7 @@ So you can then spy on it/reuse it within the session.
             after EACH call. A file created in a single execute_python_code,
             it is no longer AVAILABLE in the next call. Do the whole chain
             (data → build → conversion → QA-render) in ONE call.
-          • With workspace_id: files in output/ survive calls (live for 10 hours).
+          • With workspace_id: files in output/ survive calls (live for 24 hours).
             saved_files then lists ONLY files this call created or changed
             (newest first); older output/ files — via download_workspace_file.
             To transfer a file between calls, work with a single workspace_id
@@ -563,7 +563,7 @@ So you can then spy on it/reuse it within the session.
         - apt-get install — package installation within the session
 
         If you plan to work with files within the session, create a workspace
-        via create_workspace (files inside the area live for 10 hours).
+        via create_workspace (files inside the area live for 24 hours).
         A git repo inside the workspace does NOT keep it alive: only the .ws_hold
         marker does (see create_workspace). Do not run git init just to keep files.
 
@@ -767,9 +767,9 @@ So you can then spy on it/reuse it within the session.
         result in output/ and send it via send_file_to_user with the path
         /tmp/exec/workspaces/{workspace_id}/output/<filename>.
 
-        TTL: the workspace is deleted after 10 hours WITHOUT activity. Every
+        TTL: the workspace is deleted after 24 hours WITHOUT activity. Every
         file change in it (execute/submit with a workspace_id, edit, upload,
-        save from the editor) resets the timer back to 10 hours.
+        save from the editor) resets the timer back to 24 hours.
 
         To keep the workspace permanently, create the file
         `/tmp/exec/workspaces/<wid>/.ws_hold` at the workspace root (not inside
@@ -856,7 +856,7 @@ So you can then spy on it/reuse it within the session.
                 "сохранения файлов между вызовами. Файлы пишутся в output/ "
                 "и доступны в последующих вызовах с тем же workspace_id. "
                 "Дай пользователю ссылку editor_url на редактор. "
-                "Каждое изменение файлов продлевает жизнь области до 10 часов."
+                "Каждое изменение файлов продлевает жизнь области до 24 часов."
             ),
         }
         if editor_readonly and editor_url:

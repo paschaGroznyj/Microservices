@@ -125,7 +125,9 @@ OUTPUT_DIR_NAME = "output"
 MAX_FILE_SIZE_FOR_RETURN = 50 * 1024 * 1024
 MAX_FILES_RETURNED = 50
 
-WORKSPACE_TTL_SECONDS = 36000  # 10 часов
+# Срок жизни области без активности (часы); любое изменение файла продлевает его заново.
+WORKSPACE_TTL_HOURS = max(1, int(os.getenv("WORKSPACE_TTL_HOURS", "24")))
+WORKSPACE_TTL_SECONDS = WORKSPACE_TTL_HOURS * 3600
 WORKSPACE_MAX_COUNT = 500
 WORKSPACE_CLEANUP_INTERVAL = 3600
 
@@ -845,7 +847,7 @@ def _has_keep_hold(ws_path: str) -> bool:
 def _notify_chats_workspace_ttl_sync(
     workspace_id: str,
     is_permanent: Optional[bool] = None,
-    ttl_hours: Optional[int] = 10,
+    ttl_hours: Optional[int] = WORKSPACE_TTL_HOURS,
     is_active: Optional[bool] = None,
 ) -> bool:
     if not workspace_id or not CHATS_SERVICE_URL:
@@ -1965,7 +1967,7 @@ def _editor_notify(workspace_id: str, event: str, data: dict) -> None:
 def _workspace_files_changed(workspace_id: str | None, changed, source: str,
                              tree_hint: bool = True) -> dict | None:
     """Точка входа после работы инструмента над файлами области:
-    1) продлевает TTL (любое изменение файла = снова 10 часов);
+    1) продлевает TTL (любое изменение файла = снова WORKSPACE_TTL_HOURS);
     2) сравнивает пути с .ws_meta/index.json и пишет журнал.
     Возвращает payload события для редактора или None, если менять нечего."""
     if not workspace_id:

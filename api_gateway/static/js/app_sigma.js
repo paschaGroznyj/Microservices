@@ -6976,7 +6976,7 @@ class ChatApp {
                         remSec = Math.max(0, Math.floor((expMs - Date.now()) / 1000));
                     }
                 }
-                const ttlHours = Number(w.ttl_hours) > 0 ? Number(w.ttl_hours) : 10;
+                const ttlHours = Number(w.ttl_hours) > 0 ? Number(w.ttl_hours) : 24;
                 if (remSec === null && w.created_at) {
                     const baseMs = Date.parse(w.updated_at || w.created_at);
                     if (!Number.isNaN(baseMs)) {

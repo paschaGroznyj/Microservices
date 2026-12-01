@@ -64,6 +64,32 @@ def trigger_owner_is_admin(owner) -> bool:
         return False
 
 
+def trigger_workspace_owner(owner, messenger_owner_id=None) -> int | None:
+    """web user_id, за которым закрепляются воркспейсы автотриггера.
+
+    web-автор — он сам; автор-админ из TG/MAX — его web user_id из ADMINS_INFO;
+    иначе владелец личного TG/MAX чата (added_by_user_id). None — автора не связать
+    с web-аккаунтом: воркспейс не создаём (общий user_id=0 давал один UID на все триггеры).
+    """
+    uid = None
+    if isinstance(owner, dict):
+        src = owner.get("source")
+        if src == "web":
+            uid = owner.get("user_id")
+        elif src in ("tg", "max") and trigger_owner_is_admin(owner):
+            index = ADMINS_BY_TG_ID if src == "tg" else ADMINS_BY_MAX_ID
+            uid = (index.get(int(owner.get("user_id"))) or {}).get("user_id")
+    if uid is None:
+        uid = messenger_owner_id
+    if isinstance(uid, bool):
+        return None
+    try:
+        uid = int(uid)
+    except (TypeError, ValueError):
+        return None
+    return uid if uid > 0 else None
+
+
 async def _resolve_messenger_owner(db, tg_chat_id: str, is_telegram: bool) -> int | None:
     """Возвращает web user_id владельца личного TG/MAX чата (added_by_user_id) или None."""
     if not tg_chat_id or not db or not db.pool:
@@ -2118,6 +2144,13 @@ class HarnessAgent:
                                        initiated=initiated, trigger_owner=trigger_owner,
                                        messenger_owner_id=_msg_owner,
                                        messenger_chat_id=tg_chat_id)})
+            if initiated:
+                # владелец воркспейсов триггера (create_workspace, workspace_access)
+                _trig_chat_owner = (await _resolve_messenger_owner(self.db, tg_chat_id, is_telegram)
+                                    if is_telegram or is_max else None)
+                self._request_ctx.set({**(self._request_ctx.get() or {}),
+                                       "ws_owner_id": trigger_workspace_owner(
+                                           trigger_owner, _trig_chat_owner)})
 
             from .core.timezone_utils import resolve_chat_context_and_timezone
             user_tz_name, current_datetime, _tg_settings, _max_settings = await resolve_chat_context_and_timezone(

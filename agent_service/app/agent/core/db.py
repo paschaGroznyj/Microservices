@@ -1605,7 +1605,14 @@ class AgentDB:
     async def get_or_create_sandbox_uid(self, user_id) -> int | None:
         """Unix UID пользователя для песочницы (sandbox_users): один UID на все его
         воркспейсы. Выдаётся один раз из sandbox_uid_seq, атомарно для параллельных
-        create_workspace. None — таблицы ещё нет (миграция не применена)."""
+        create_workspace. None — таблицы ещё нет (миграция не применена) или user_id
+        не настоящий (0 у автотриггеров, отрицательный): общий UID на всех не выдаём."""
+        try:
+            user_id = int(user_id)
+        except (TypeError, ValueError):
+            return None
+        if user_id <= 0:
+            return None
         async with self.pool.acquire() as conn:
             try:
                 await conn.execute("""

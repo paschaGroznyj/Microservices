@@ -3,6 +3,8 @@
 Воркспейс принадлежит тому user_id, под которым он был создан
 (editor_workspaces, register_editor_workspace в create_workspace).
 user_id берётся только из request-контекста агента, не из аргументов тула.
+В автотриггере user_id запроса = 0 (общий для всех триггеров), поэтому владелец —
+автор триггера: ctx["ws_owner_id"] (event_loop.trigger_workspace_owner).
 Админы проходят без проверки.
 """
 import logging
@@ -20,15 +22,34 @@ def ctx_is_admin(ctx: dict, admins_by_user_id) -> bool:
         return False
 
 
+def _positive_id(v) -> int | None:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return None
+    return v if v > 0 else None
+
+
+def workspace_owner_id(ctx: dict) -> int | None:
+    """user_id, за которым закрепляется воркспейс и по которому проверяется доступ.
+    Автотриггер — только автор триггера (ws_owner_id), без отката на user_id запроса.
+    None — владельца нет (0, отрицательный, мусор): воркспейс не создаём, доступа нет."""
+    ctx = ctx or {}
+    if ctx.get("initiated"):
+        return _positive_id(ctx.get("ws_owner_id"))
+    return _positive_id(ctx.get("user_id"))
+
+
 async def denied_workspaces(db, ctx: dict, ws_ids: list[str], admins_by_user_id) -> list[str]:
     """Список воркспейсов из ws_ids, к которым у пользователя запроса нет доступа."""
     if not ws_ids or ctx_is_admin(ctx, admins_by_user_id):
         return []
-    user_id = (ctx or {}).get("user_id")
-    if user_id is None or db is None or getattr(db, "pool", None) is None:
+    uid = workspace_owner_id(ctx)
+    if uid is None or db is None or getattr(db, "pool", None) is None:
         return list(ws_ids)
     try:
-        uid = int(user_id)
         async with db.pool.acquire() as conn:
             rows = await conn.fetch(
                 "SELECT workspace_id FROM editor_workspaces "

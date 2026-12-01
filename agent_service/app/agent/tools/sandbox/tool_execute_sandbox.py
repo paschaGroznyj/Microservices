@@ -788,13 +788,23 @@ So you can then spy on it/reuse it within the session.
         """
         # UID владельца берём из sandbox_users по user_id из контекста запроса,
         # песочница делает chown папки на него и запускает код воркспейса от него.
+        # В автотриггере владелец — автор триггера, а не user_id=0 запроса.
+        from app.agent.common.workspace_access import workspace_owner_id
+        _ctx = agent._request_ctx.get() or {}
+        ws_owner = workspace_owner_id(_ctx)
+        if _ctx.get("initiated") and ws_owner is None:
+            log.warning("[workspace] автотриггер без автора с web user_id: воркспейс не создан")
+            return str({
+                "ok": False,
+                "error": "Не удалось определить владельца воркспейса: автор триггера "
+                         "не связан с web-аккаунтом. Воркспейс не создан.",
+            })
         owner_uid = None
-        ctx_user_id = agent._ctx_get("user_id")
-        if ctx_user_id is not None and getattr(agent, "db", None) is not None:
+        if ws_owner is not None and getattr(agent, "db", None) is not None:
             try:
-                owner_uid = await agent.db.get_or_create_sandbox_uid(ctx_user_id)
+                owner_uid = await agent.db.get_or_create_sandbox_uid(ws_owner)
             except Exception as e:
-                log.error(f"[workspace] uid для user={ctx_user_id} не получен: {e}")
+                log.error(f"[workspace] uid для user={ws_owner} не получен: {e}")
         result = await _call_sandbox_endpoint(
             "POST", "/workspace/create",
             json={"uid": owner_uid} if owner_uid is not None else None,
@@ -811,7 +821,7 @@ So you can then spy on it/reuse it within the session.
         log.info(f"[workspace] Создан {wid}")
 
         chat_id = agent._ctx_get("chat_id", getattr(agent, "current_chat_id", None))
-        user_id = agent._ctx_get("user_id")
+        user_id = ws_owner if _ctx.get("initiated") else agent._ctx_get("user_id")
         gw_target = str(agent._ctx_get("gateway_target") or getattr(agent, "_gateway_target", "main") or "main").lower()
         editor_readonly = gw_target == "sigma"
         editor_url, editor_note = None, None

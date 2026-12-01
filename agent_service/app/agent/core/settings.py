@@ -24,6 +24,8 @@ TOOLS_SETTINGS: dict[str, list[str]] = {
     "media_gen": [
         "generate_video",
         "check_video_status",
+        "generate_omni_video",
+        "check_omni_video_status",
         "generate_audio",
         "generate_music",
     ],
@@ -105,6 +107,8 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "transcribe_media": "Дословно расшифровывает аудио и видео с таймкодами и спикерами (gemini-3.1-pro), сохраняет .txt/.srt/.json.",
     # --- media_gen (RouterAPI, личный ключ юзера из vault.user_secrets; env-ключ только админу) ---
     "generate_video": "Генерирует короткое видео по промпту (RouterAPI, личный ключ, платно).",
+    "generate_omni_video": "Генерирует видео через Gemini Omni 1.2 Flash: принимает картинки и видео как референсы (URL, media_id из чата, пути воркспейса /tmp/exec/workspaces/… без скачивания, файлы /app/generated_files и вложения), поддерживает первый/последний кадр, продление через previous_job_id. Звук по умолчанию. Если хоть один кадр или референс не найден, видео в кадре или неверный формат, сразу возвращает ошибку без оплаты. RouterAPI, платно.",
+    "check_omni_video_status": "Проверяет статус задачи generate_omni_video и скачивает готовый ролик. Без повторной оплаты.",
     "check_video_status": "Проверяет статус уже запущенной генерации видео и забирает готовый ролик без повторной оплаты.",
     "fetch_from_obs": "Выгружает ранее отданный/сгенерированный файл из OBS (по ключу, URL или пути) в generated_files или workspace, без регенерации.",
     "generate_audio": "Синтезирует речь из текста (TTS, RouterAPI, личный ключ, платно).",

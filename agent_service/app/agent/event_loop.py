@@ -417,6 +417,7 @@ STATEFUL_TOOLS = {
     "read_workspace_file",
     "edit_workspace_file",
     "generate_video", "check_video_status",
+    "generate_omni_video", "check_omni_video_status",
     "generate_audio", "generate_music",
     "fetch_from_obs",
     "list_devices", "run_on_device",
@@ -1299,11 +1300,17 @@ class HarnessAgent:
             make_generate_video_tool,
             make_check_video_status_tool,
         )
+        from .tools.content.tool_generate_omni import (
+            make_generate_omni_video_tool,
+            make_check_omni_video_status_tool,
+        )
         from .tools.content.tool_generate_audio import make_generate_audio_tool
         from .tools.content.tool_generate_audio import make_generate_music_tool
         from .tools.storage.tool_obs_fetch import make_obs_fetch_tool
         generate_video = make_generate_video_tool(agent, images)
         check_video_status = make_check_video_status_tool(agent)
+        generate_omni_video = make_generate_omni_video_tool(agent, images)
+        check_omni_video_status = make_check_omni_video_status_tool(agent)
         generate_audio = make_generate_audio_tool(agent)
         generate_music = make_generate_music_tool(agent)
         # Выгрузка уже отданных/сгенерированных файлов из OBS (без регенерации)
@@ -1316,6 +1323,8 @@ class HarnessAgent:
             find_generated_image,
             generate_video,
             check_video_status,
+            generate_omni_video,
+            check_omni_video_status,
             generate_audio,
             generate_music,
             fetch_from_obs,

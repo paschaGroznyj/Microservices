@@ -642,9 +642,6 @@ async def presence_overlay(request: Request):
     sg = await presence.count_online("sigma")
     peak_m = await presence.peak_today("main")
     peak_sg = await presence.peak_today("sigma")
-    names_m = await presence.online_usernames("main")
-    names_sg = await presence.online_usernames("sigma")
-    online_names = sorted(set(names_m) | set(names_sg))
 
     top_users = []
     messages_today = 0
@@ -665,8 +662,7 @@ async def presence_overlay(request: Request):
         "online": m + sg,
         "by_gateway": {"main": m, "sigma": sg},
         "peak_today": peak_m + peak_sg,
-        "online_usernames": online_names,
-        "top_users": top_users,
+        "top_users": presence.public_top_users(top_users, user.get("username")),
         "messages_today": messages_today,
         "active_requests": active_req,
     }

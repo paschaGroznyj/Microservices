@@ -1295,16 +1295,18 @@
       const audiosHtml = mediaParts.audios || '';
       const hasImages = !!mediaTop;
       const hasAudios = !!audiosHtml;
-      const separateDocs = !!mediaParts.docs;
-      const docsInBubble = ''; // file cards always live outside message bubbles
-      const docsOnly = separateDocs && !hasImages && !hasAudios && !textBlock;
+      // Как в Telegram: документы и подпись — в одном облачке; фото/видео —
+      // отдельным облачком над ним (медиа и файлы не смешиваются).
+      const docsInBubble = mediaParts.docs || '';
+      const hasDocs = !!docsInBubble;
+      const splitMedia = hasImages && hasDocs;
       const hasCaption = !!(textBlock || docsInBubble);
       const audioOnly = hasAudios && !hasImages && !hasCaption;
       const bubbleMod = audioOnly
         ? ' gc-msg--audio-only'
-        : (hasImages
+        : (hasImages && !splitMedia
             ? (hasCaption ? ' gc-msg--has-images gc-msg--with-caption' : ' gc-msg--has-images gc-msg--media-only')
-            : '');
+            : (hasDocs ? ' gc-msg--files' : ''));
       const reacts = (!m._optimistic && window.GroupInteraction) ? window.GroupInteraction.chipsHtml(m) : '';
       // медиа без подписи: реакции под облаком, снаружи, как в Telegram
       const mediaOnly = hasImages && !hasCaption && !audioOnly;
@@ -1314,21 +1316,23 @@
         : '';
       const innerHtml = audioOnly
         ? `${audiosHtml}${metaHtml}`
-        : (hasImages
+        : (hasImages && !splitMedia
             ? (hasCaption
-                ? `${mediaTop}<div class="gc-msg__caption">${docsInBubble}${textBlock}${metaHtml}</div>`
+                ? `${mediaTop}<div class="gc-msg__caption">${textBlock}${metaHtml}</div>`
                 : `<div class="gc-msg__media">${mediaTop}${metaHtml}</div>`)
             : `${docsInBubble}${textBlock}${metaHtml}`);
       const attachmentMeta = `<div class="gc-meta"><span class="gc-time">${this._fmtTime(m.created_at)}</span>${window.GroupInteraction ? window.GroupInteraction.ticksHtml(m) : ''}</div>`;
-      const docsBubble = separateDocs ? `<div class="gc-file-block${mine ? ' gc-file-block--mine' : ''}">${mediaParts.docs}${docsOnly ? metaHtml : attachmentMeta}</div>` : '';
+      const mediaBubble = splitMedia
+        ? `<div class="${cls} gc-msg--has-images gc-msg--media-only gc-msg--attachment"><div class="gc-msg__media">${mediaTop}${attachmentMeta}</div></div>`
+        : '';
       const topAudios = (!audioOnly && hasAudios) ? `<div class="${cls} gc-msg--audio-only gc-msg--attachment">${audiosHtml}${attachmentMeta}</div>` : '';
       return `<div class="gc-row ${mine ? 'gc-row--mine' : ''}" data-id="${m.id}" data-mine="${mine ? 1 : 0}" data-pinned="${m.is_pinned ? 1 : 0}" data-can-del="${canDel ? 1 : 0}" data-can-edit="${canEdit ? 1 : 0}" data-can-pin="${canPin ? 1 : 0}">
         ${author}
         ${topAudios}
-        ${docsBubble}
-        ${docsOnly ? '' : `<div class="${cls}${bubbleMod}">
+        ${mediaBubble}
+        <div class="${cls}${bubbleMod}">
           ${innerHtml}
-        </div>`}
+        </div>
         ${reactsRow}
       </div>`;
     },
@@ -1344,7 +1348,7 @@
       const b = Number(bytes) || 0;
       if (b < 1024) return b + ' Б';
       if (b < 1024 * 1024) return (b / 1024).toFixed(0) + ' КБ';
-      return (b / 1024 / 1024).toFixed(1) + ' МБ';
+      return (b / 1024 / 1024).toFixed(1).replace('.', ',') + ' МБ';
     },
 
     _makeFileChip(f) {
@@ -1381,6 +1385,11 @@
       const url = this._fileUrl(f);
       const dlUrl = this._fileUrl(f, 1);
       const safeName = this._esc(name);
+      // многоточие режет середину имени, расширение остаётся видно (как в Telegram)
+      const dot = name.lastIndexOf('.');
+      const nameHtml = (dot > 0 && name.length - dot <= 6)
+        ? `<span class="gc-fn-base">${this._esc(name.slice(0, dot))}</span><span class="gc-fn-ext">${this._esc(name.slice(dot))}</span>`
+        : `<span class="gc-fn-base">${safeName}</span>`;
       
       // Флаг для превью: добавляем data-preview если FileTiles знает как это открыть
       const FT = window.FileTiles;
@@ -1390,7 +1399,7 @@
       
       return `<a class="fa-chip fa-chip--${color} fa-chip--bot fa-chip--card" href="${this._esc(dlUrl)}" download="${safeName}" title="${safeName}" rel="noopener noreferrer" data-name="${safeName}" data-url="${this._esc(url)}" data-dl-url="${this._esc(dlUrl)}"${mimeAttr}${previewAttr}>
 <span class="fa-chip__ty tp-ty" data-c="${color}" aria-hidden="true">${label}</span>
-<span class="fa-chip__cap"><span class="fa-chip__name">${safeName}</span>${size ? `<span class="fa-chip__meta">${size}</span>` : ''}</span>
+<span class="fa-chip__cap"><span class="fa-chip__name">${nameHtml}</span>${size ? `<span class="fa-chip__meta">${size}</span>` : ''}</span>
 <span class="fa-chip__dl-icon" aria-hidden="true">
   <svg viewBox="0 0 14 14" fill="none">
     <path d="M7 2v7M4 6l3 3 3-3M2 11h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -2116,7 +2125,7 @@
 
     _flashBubble(row) {
       if (!row) return;
-      const bubble = row.querySelector('.gc-msg, .gc-file-block');
+      const bubble = row.querySelector('.gc-msg');
       if (!bubble) return;
       if (bubble._gcFlashTimer) clearTimeout(bubble._gcFlashTimer);
       bubble.classList.remove('gc-msg--flash');
@@ -2189,7 +2198,7 @@
 
     _bindMsgActions(box) {
       box.querySelectorAll('.gc-row').forEach(row => {
-        row.querySelectorAll('.gc-msg, .gc-audios, .gc-file-block').forEach(el => {
+        row.querySelectorAll('.gc-msg, .gc-audios').forEach(el => {
           el.oncontextmenu = (e) => {
             e.preventDefault();
             this._showCtxMenu(e, row);

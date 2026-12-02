@@ -1096,20 +1096,75 @@
 /* chat.css .message-text has its own foreground; captions inherit the bubble theme. */
 .gc-msg .gc-bubble-text { color: inherit; }
 
-/* Standalone file cards, like Agent attachments: no enclosing message bubble. */
-.gc-file-block {
-  display: flex;
-  flex-direction: column;
-  max-width: 75%;
+/* Документы в облачке, как в Telegram: строки файлов + подпись + время,
+   без отдельных карточек. Цвет берётся от облачка (своё / чужое). */
+.gc-msg--files { min-width: min(240px, 100%); }
+@media (max-width: 640px) { .gc-msg--files { max-width: 86%; } }
+.gc-msg .gc-files { gap: 2px; margin: -4px -8px 0; }
+.gc-msg .gc-files + .gc-bubble-text { margin-top: 6px; }
+.gc-msg .gc-files .fa-chip.fa-chip--card {
+  gap: 10px;
   min-width: 0;
-  width: fit-content;
-  color: var(--text-primary);
-  font-family: var(--font-anthropic-sans);
-  font-size: .875rem;
-  line-height: 1.25rem;
+  max-width: 100%;
+  display: flex;
+  max-width: none;
+  padding: 4px 30px 4px 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+  color: inherit;
 }
-.gc-row > .gc-file-block:not(:last-child) { margin-bottom: 6px; }
-.gc-file-block > .gc-files { margin: 0; }
-.gc-file-block > .gc-meta { color: var(--text-muted); }
-
-.gc-file-block > .gc-meta > :not(.gc-reacts) { opacity: .8; }
+.gc-msg .gc-files .fa-chip.fa-chip--card:hover,
+.gc-msg .gc-files .fa-chip.fa-chip--card:focus-visible {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+/* плашка типа — сплошная, насыщенная в обеих темах: на тёмном и светлом облачке читается одинаково */
+.gc-msg .gc-files .fa-chip__ty {
+  --c: #4b5868;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 10px;
+  font-size: 10.5px;
+  letter-spacing: .03em;
+  color: #fff;
+  background: var(--c);
+}
+.gc-msg .gc-files .fa-chip__ty[data-c="red"]    { --c: #c0532b; }
+.gc-msg .gc-files .fa-chip__ty[data-c="blue"]   { --c: #2f6db5; }
+.gc-msg .gc-files .fa-chip__ty[data-c="green"]  { --c: #3f7a35; }
+.gc-msg .gc-files .fa-chip__ty[data-c="orange"] { --c: #c2410c; }
+.gc-msg .gc-files .fa-chip__ty[data-c="purple"] { --c: #7a5aa8; }
+.gc-msg .gc-files .fa-chip__ty[data-c="yellow"] { --c: #a16207; }
+.gc-msg .gc-files .fa-chip__ty[data-c="teal"]   { --c: #0f766e; }
+.gc-msg .gc-files .fa-chip__ty[data-c="pink"]   { --c: #be185d; }
+.gc-msg .gc-files .fa-chip__cap { gap: 2px; }
+.gc-msg .gc-files .fa-chip__name {
+  display: flex;
+  min-width: 0;
+  max-width: none;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: inherit;
+}
+.gc-msg .gc-files .fa-chip__meta {
+  font-size: 12px;
+  line-height: 1.2;
+  color: inherit;
+  opacity: .78;
+}
+.gc-msg .gc-files .gc-fn-base { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-msg .gc-files .gc-fn-ext { flex: none; white-space: nowrap; }
+.gc-msg .gc-files .fa-chip__dl-icon {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  margin-top: -9px;
+  color: inherit;
+}
+.gc-msg .gc-files .fa-chip--card:hover .fa-chip__dl-icon,
+.gc-msg .gc-files .fa-chip--card:focus-visible .fa-chip__dl-icon { opacity: .75; }
+@media (hover: none) { .gc-msg .gc-files .fa-chip__dl-icon { opacity: .5; } }

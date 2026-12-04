@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from aiokafka.errors import MessageSizeTooLargeError
 from contextlib import asynccontextmanager
 from fastapi import (FastAPI, HTTPException, Request, Response, 
 APIRouter, Form, File, UploadFile)
@@ -42,6 +43,7 @@ from agent.media.thumbhash import media_meta_for_file, image_meta
 from api.web_ui import web_router, pending_files, set_db as _set_web_ui_db, set_active_tasks as _set_web_ui_tasks
 from api.memory_api import memory_router, set_db as _set_memory_db
 from agent.common.trace_budget import refine_tool_trace
+from agent.common.tg_files import tg_file_payload, strip_inline_files, FILE_DROPPED_NOTE
 from api.steps_api import steps_router
 
 
@@ -542,28 +544,8 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                             # (MessageSizeTooLargeError, лимит брокера ~1 МБ). Вместо байтов
                             # кладём file_url — бот (host-режим, порт 9001) сам скачает файл
                             # с /web/file, который отдаёт его с диска или из OBS.
-                            _inline_max = int(os.getenv("TG_INLINE_B64_MAX", str(700 * 1024)))
-                            if entry.get("kind") != "image" and _size <= 20 * 1024 * 1024:
-                                if _size <= _inline_max:
-                                    with open(_fpath, "rb") as _fh:
-                                        entry["file_b64"] = base64.b64encode(_fh.read()).decode("ascii")
-                                else:
-                                    entry["file_url"] = (
-                                        f"/web/file?path={quote(_fpath)}"
-                                        f"&chat_id={quote(str(chat_id))}"
-                                    )
-                                    logging.info(
-                                        f"[telegram] файл {_fpath} = {_size} байт > {_inline_max}, "
-                                        f"уходит через file_url (бот скачает с /web/file, Kafka лёгкая)"
-                                    )
-                            elif entry.get("kind") == "image" and _size <= 20 * 1024 * 1024:
-                                with open(_fpath, "rb") as _fh:
-                                    entry["file_b64"] = base64.b64encode(_fh.read()).decode("ascii")
-                            else:
-                                logging.warning(
-                                    f"[telegram] файл {_fpath} = {_size} байт > 20MB, "
-                                    f"не влезает в лимит TG, пропускаю"
-                                )
+                            # Картинки тоже: PNG на 4.9 МБ в base64 (~6.5 МБ) ронял весь ответ.
+                            entry.update(tg_file_payload(_fpath, _size, chat_id))
                         else:
                             # Сгенерированные картинки (generate_image) лежат НЕ на диске,
                             # а в БД generated_images (bytea), path=None.
@@ -703,7 +685,17 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                 message_id=message_id, context=bot_message["context"],
                 tokens_usage=bot_message["tokens_usage"],
             )
-        await prod.send_and_wait("chat-messages", value=bot_message)
+        try:
+            await prod.send_and_wait("chat-messages", value=bot_message)
+        except MessageSizeTooLargeError as _big:
+            # Не теряем ответ целиком из-за вложений: убираем inline base64
+            # (файлы с диска переходят на file_url) и шлём ещё раз.
+            _slim, _lost = strip_inline_files(bot_message.get("attached_files"), chat_id)
+            logging.error(f"[kafka] ответ не влез ({_big}), повтор без file_b64, потеряно файлов: {_lost}")
+            bot_message["attached_files"] = _slim
+            if _lost:
+                bot_message["message"] = f"{bot_message.get('message') or ''}\n\n{FILE_DROPPED_NOTE}".strip()
+            await prod.send_and_wait("chat-messages", value=bot_message)
         log_event("request.answer", answer=fingerprint(response_text))
         _refine = response.get("tool_trace_refine")
         if isinstance(_refine, asyncio.Future):

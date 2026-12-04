@@ -28,6 +28,7 @@ import uuid
 from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
+from app.agent.common.sandbox_auth import sandbox_headers
 from langchain.tools import tool
 
 from ...core import obs_file_storage as obs
@@ -197,7 +198,7 @@ def make_obs_fetch_tool(agent):
             if ".." in sub.split("/"):
                 return "fetch_from_obs error: dest не может содержать '..'."
             try:
-                async with httpx.AsyncClient(timeout=120) as client:
+                async with httpx.AsyncClient(headers=sandbox_headers(), timeout=120) as client:
                     r = await client.post(
                         f"{SANDBOX_URL}/workspace/{ws}/upload",
                         files={"files": (fname, data, "application/octet-stream")},

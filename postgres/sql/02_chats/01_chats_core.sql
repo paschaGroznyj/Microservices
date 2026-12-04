@@ -173,9 +173,9 @@ CREATE TABLE IF NOT EXISTS editor_workspaces (
     workspace_id TEXT NOT NULL,
     chat_id      TEXT,
     title        TEXT,
-    ttl_hours    INTEGER DEFAULT 10,
+    ttl_hours    INTEGER DEFAULT 24,
     is_permanent BOOLEAN NOT NULL DEFAULT FALSE,
-    expires_at   TIMESTAMPTZ DEFAULT (CURRENT_TIMESTAMP + INTERVAL '10 hours'),
+    expires_at   TIMESTAMPTZ DEFAULT (CURRENT_TIMESTAMP + INTERVAL '24 hours'),
     is_active    BOOLEAN NOT NULL DEFAULT TRUE,
     created_at   TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     updated_at   TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
@@ -183,6 +183,10 @@ CREATE TABLE IF NOT EXISTS editor_workspaces (
 );
 
 CREATE INDEX IF NOT EXISTS ix_editor_ws_user ON editor_workspaces(user_id, is_active);
+
+-- TTL областей 24 часа (было 10): дефолты для уже созданной таблицы
+ALTER TABLE editor_workspaces ALTER COLUMN ttl_hours SET DEFAULT 24;
+ALTER TABLE editor_workspaces ALTER COLUMN expires_at SET DEFAULT (CURRENT_TIMESTAMP + INTERVAL '24 hours');
 CREATE INDEX IF NOT EXISTS ix_editor_ws_wsid ON editor_workspaces(workspace_id);
 CREATE INDEX IF NOT EXISTS ix_editor_ws_chat ON editor_workspaces(chat_id);
 

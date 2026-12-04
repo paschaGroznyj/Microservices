@@ -6883,6 +6883,9 @@ class ChatApp {
         const wsSvg = `<svg viewBox="0 0 20 20" fill="none" width="15" height="15"><rect x="2.75" y="3.5" width="14.5" height="13" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M7.5 3.5V16.5M2.75 8H7.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
         const extSvg = `<svg viewBox="0 0 20 20" fill="none" width="14" height="14"><path d="M6 14L14 6M8 6h6v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
         const checkSvg = `<svg viewBox="0 0 14 14" fill="none" width="11" height="11"><path d="M2.5 7.2L5.6 10.3L11.5 3.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+        const keySvg = `<svg viewBox="0 0 20 20" fill="none" width="15" height="15" aria-hidden="true"><circle cx="7" cy="12.5" r="3.6" stroke="currentColor" stroke-width="1.6"/><path d="M9.6 10L16.5 3.2M14 5.7l2 2M12.2 7.5l1.6 1.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+        const trashSvg = `<svg viewBox="0 0 20 20" fill="none" width="14" height="14" aria-hidden="true"><path d="M4 6h12M8 6V4.5h4V6M6 6l.7 10h6.6L14 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+        const eyeSvg = `<svg viewBox="0 0 20 20" fill="none" width="15" height="15" aria-hidden="true"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.4" stroke="currentColor" stroke-width="1.5"/></svg>`;
 
         const initialOnlyCurrent = Boolean(this._slashWsOnlyCurrentChat);
 
@@ -6976,7 +6979,7 @@ class ChatApp {
                         remSec = Math.max(0, Math.floor((expMs - Date.now()) / 1000));
                     }
                 }
-                const ttlHours = Number(w.ttl_hours) > 0 ? Number(w.ttl_hours) : 10;
+                const ttlHours = Number(w.ttl_hours) > 0 ? Number(w.ttl_hours) : 24;
                 if (remSec === null && w.created_at) {
                     const baseMs = Date.parse(w.updated_at || w.created_at);
                     if (!Number.isNaN(baseMs)) {
@@ -6993,7 +6996,7 @@ class ChatApp {
                 return { text: `${ttlHours}ч`, cls: '', title: `Время жизни области: TTL ${ttlHours}ч` };
             };
 
-            listEl.innerHTML = filtered.map(w => {
+            listEl.innerHTML = filtered.map((w, idx) => {
                 const wsId = String(w.workspace_id || '');
                 const title = String(w.title || wsId);
                 const wsChatId = w.chat_id !== null && w.chat_id !== undefined ? String(w.chat_id).trim() : '';
@@ -7001,20 +7004,221 @@ class ChatApp {
                 const targetChat = wsChatId || curChatId || '';
                 const href = `/editor?workspace_id=${encodeURIComponent(wsId)}${targetChat ? `&chat_id=${encodeURIComponent(targetChat)}` : ''}`;
                 const ttlInfo = formatWsTtl(w);
+                const isOpen = openWsId === wsId;
+                const cached = secretsCache.get(wsId);
+                const cnt = Array.isArray(cached) ? cached.length : 0;
                 return `
-                    <a class="slash-ws-item${isCurrentChatWs ? ' is-current-chat' : ''}" href="${this.escapeHtml(href)}" target="_blank" rel="noopener noreferrer">
-                        <div class="slash-ws-main">
-                            <span class="slash-ws-icon">${wsSvg}</span>
-                            <span class="slash-ws-title">${this.escapeHtml(title)}</span>
-                            ${isCurrentChatWs ? '<span class="slash-ws-chat-pill">этот чат</span>' : ''}
+                    <div class="slash-ws-row${isCurrentChatWs ? ' is-current-chat' : ''}${isOpen ? ' is-open' : ''}" data-ws="${this.escapeHtml(wsId)}">
+                        <div class="slash-ws-item">
+                            <a class="slash-ws-link" href="${this.escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="Открыть область в редакторе">
+                                <div class="slash-ws-main">
+                                    <span class="slash-ws-icon">${wsSvg}</span>
+                                    <span class="slash-ws-title">${this.escapeHtml(title)}</span>
+                                    ${isCurrentChatWs ? '<span class="slash-ws-chat-pill">этот чат</span>' : ''}
+                                </div>
+                                <div class="slash-ws-meta">
+                                    <span class="slash-ws-ttl${ttlInfo.cls}" title="${this.escapeHtml(ttlInfo.title)}">${this.escapeHtml(ttlInfo.text)}</span>
+                                    <span class="slash-ws-id">${this.escapeHtml(wsId)}</span>
+                                    <span class="slash-ws-ext" aria-hidden="true">${extSvg}</span>
+                                </div>
+                            </a>
+                            <button type="button" class="slash-ws-key-btn${cnt ? ' has-keys' : ''}" aria-expanded="${isOpen}" aria-controls="sws-sec-${idx}" title="Секретные ключи области" aria-label="Секретные ключи области ${this.escapeHtml(title)}">${keySvg}<span class="slash-ws-key-count"${cnt ? '' : ' hidden'}>${cnt}</span></button>
                         </div>
-                        <div class="slash-ws-meta">
-                            <span class="slash-ws-ttl${ttlInfo.cls}" title="${this.escapeHtml(ttlInfo.title)}">${this.escapeHtml(ttlInfo.text)}</span>
-                            <span class="slash-ws-id">${this.escapeHtml(wsId)}</span>
-                            <span class="slash-ws-ext" aria-hidden="true">${extSvg}</span>
-                        </div>
-                    </a>`;
+                        <div class="slash-ws-secrets" id="sws-sec-${idx}"${isOpen ? '' : ' hidden'}></div>
+                    </div>`;
             }).join('');
+
+            listEl.querySelectorAll('.slash-ws-row').forEach(row => {
+                const wsId = row.dataset.ws || '';
+                row.querySelector('.slash-ws-key-btn')?.addEventListener('click', () => {
+                    openWsId = openWsId === wsId ? null : wsId;
+                    listEl.querySelectorAll('.slash-ws-row').forEach(r => {
+                        const on = r.dataset.ws === openWsId;
+                        r.classList.toggle('is-open', on);
+                        r.querySelector('.slash-ws-key-btn')?.setAttribute('aria-expanded', String(on));
+                        const panel = r.querySelector('.slash-ws-secrets');
+                        if (panel) panel.hidden = !on;
+                    });
+                    if (openWsId === wsId) openSecrets(row);
+                });
+                if (openWsId === wsId) openSecrets(row);
+            });
+        };
+
+        // ── Секреты области: имя + значение, наружу из песочницы приходят только имя и хвост ──
+        const SECRET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+        const secretsCache = new Map();
+        let openWsId = null;
+
+        const setKeyCount = (row, list) => {
+            const btn = row.querySelector('.slash-ws-key-btn');
+            const badge = btn?.querySelector('.slash-ws-key-count');
+            if (!btn || !badge) return;
+            const n = Array.isArray(list) ? list.length : 0;
+            btn.classList.toggle('has-keys', n > 0);
+            badge.hidden = n === 0;
+            badge.textContent = String(n);
+        };
+
+        const apiSecrets = async (method, wsId, body, name) => {
+            const qs = `workspace_id=${encodeURIComponent(wsId)}${name ? `&name=${encodeURIComponent(name)}` : ''}`;
+            const opts = { method, credentials: 'include', cache: 'no-store', headers: {} };
+            if (body) {
+                opts.headers['Content-Type'] = 'application/json';
+                opts.body = JSON.stringify(body);
+            }
+            const resp = await fetch(method === 'PUT' ? '/api/editor/secrets' : `/api/editor/secrets?${qs}`, opts);
+            let data = null;
+            try { data = await resp.json(); } catch (_) {}
+            if (!resp.ok) {
+                const detail = data && typeof data.detail === 'string' ? data.detail : `Ошибка ${resp.status}`;
+                throw new Error(detail);
+            }
+            return Array.isArray(data?.secrets) ? data.secrets : [];
+        };
+
+        const renderSecrets = (row, list, errText) => {
+            const panel = row.querySelector('.slash-ws-secrets');
+            if (!panel) return;
+            const wsId = row.dataset.ws || '';
+            const items = Array.isArray(list) ? list : [];
+            const listHtml = items.length
+                ? items.map(it => {
+                    const nm = String(it.name || '');
+                    const tail = String(it.last4 || '');
+                    return `
+                        <div class="sws-item" data-name="${this.escapeHtml(nm)}">
+                            <span class="sws-ico" aria-hidden="true">${keySvg}</span>
+                            <code class="sws-name" title="Код агента: os.environ[&quot;${this.escapeHtml(nm)}&quot;]">${this.escapeHtml(nm)}</code>
+                            <span class="sws-mask" title="${tail ? 'Последние 4 символа значения' : 'Значение короче 5 символов: хвост не показывается'}">••••${this.escapeHtml(tail)}</span>
+                            <button type="button" class="sws-del" title="Удалить ключ" aria-label="Удалить ключ ${this.escapeHtml(nm)}">${trashSvg}</button>
+                        </div>`;
+                }).join('')
+                : '<div class="sws-empty">Ключей пока нет</div>';
+            panel.innerHTML = `
+                <div class="sws-hint">Агент читает ключ как переменную окружения: <code>os.environ["ИМЯ"]</code> или <code>$ИМЯ</code>. Значение хранится только в области, в файлах и редакторе его не видно.</div>
+                <div class="sws-list">${listHtml}</div>
+                <form class="sws-form" autocomplete="off" novalidate>
+                    <input class="sws-in sws-in-name" name="sws_name" type="text" placeholder="ИМЯ_ПЕРЕМЕННОЙ" maxlength="64" spellcheck="false" autocapitalize="characters" autocomplete="off" data-lpignore="true" data-1p-ignore aria-label="Имя переменной">
+                    <span class="sws-val-wrap">
+                        <input class="sws-in sws-in-val" name="sws_value" type="password" placeholder="Значение ключа" maxlength="16384" spellcheck="false" autocomplete="new-password" data-lpignore="true" data-1p-ignore aria-label="Значение ключа">
+                        <button type="button" class="sws-eye" title="Показать значение" aria-label="Показать значение" aria-pressed="false">${eyeSvg}</button>
+                    </span>
+                    <button type="submit" class="sws-save">Добавить</button>
+                </form>
+                <div class="sws-msg${errText ? ' is-err' : ''}" role="status" aria-live="polite">${errText ? this.escapeHtml(errText) : ''}</div>`;
+
+            const form = panel.querySelector('.sws-form');
+            const nameIn = panel.querySelector('.sws-in-name');
+            const valIn = panel.querySelector('.sws-in-val');
+            const saveBtn = panel.querySelector('.sws-save');
+            const msgEl = panel.querySelector('.sws-msg');
+            const eye = panel.querySelector('.sws-eye');
+            const names = new Set(items.map(it => String(it.name || '')));
+            const showMsg = (t, isErr) => {
+                msgEl.textContent = t || '';
+                msgEl.classList.toggle('is-err', Boolean(isErr && t));
+            };
+
+            nameIn.addEventListener('input', () => {
+                const v = nameIn.value.trim();
+                saveBtn.textContent = names.has(v) ? 'Заменить' : 'Добавить';
+                nameIn.classList.toggle('is-bad', Boolean(v) && !SECRET_NAME_RE.test(v));
+                if (msgEl.classList.contains('is-err')) showMsg('');
+            });
+            eye.addEventListener('click', () => {
+                const show = valIn.type === 'password';
+                valIn.type = show ? 'text' : 'password';
+                eye.setAttribute('aria-pressed', String(show));
+                eye.title = show ? 'Скрыть значение' : 'Показать значение';
+                eye.classList.toggle('is-on', show);
+            });
+            form.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const nm = nameIn.value.trim();
+                const val = valIn.value;
+                if (!SECRET_NAME_RE.test(nm)) {
+                    nameIn.classList.add('is-bad');
+                    nameIn.focus();
+                    showMsg('Имя: латиница, цифры и _, не с цифры, до 64 символов', true);
+                    return;
+                }
+                if (!val) {
+                    valIn.focus();
+                    showMsg('Введите значение ключа', true);
+                    return;
+                }
+                saveBtn.disabled = true;
+                showMsg('Сохраняю…');
+                try {
+                    const next = await apiSecrets('PUT', wsId, { workspace_id: wsId, name: nm, value: val });
+                    valIn.value = '';
+                    secretsCache.set(wsId, next);
+                    setKeyCount(row, next);
+                    renderSecrets(row, next);
+                    const m = row.querySelector('.sws-msg');
+                    if (m) m.textContent = names.has(nm) ? `Ключ ${nm} заменён` : `Ключ ${nm} добавлен`;
+                    row.querySelector('.sws-in-name')?.focus();
+                } catch (err) {
+                    saveBtn.disabled = false;
+                    showMsg(err.message || 'Не удалось сохранить', true);
+                }
+            });
+            panel.querySelectorAll('.sws-item').forEach(itEl => {
+                const nm = itEl.dataset.name || '';
+                const del = itEl.querySelector('.sws-del');
+                let armTimer = null;
+                del?.addEventListener('click', async () => {
+                    // удаление необратимо (значение назад не прочитать) — второй клик подтверждает
+                    if (!del.classList.contains('is-armed')) {
+                        del.classList.add('is-armed');
+                        del.innerHTML = '<span>Удалить?</span>';
+                        armTimer = setTimeout(() => {
+                            if (!del.isConnected) return;
+                            del.classList.remove('is-armed');
+                            del.innerHTML = trashSvg;
+                        }, 3000);
+                        return;
+                    }
+                    clearTimeout(armTimer);
+                    del.disabled = true;
+                    try {
+                        const next = await apiSecrets('DELETE', wsId, null, nm);
+                        secretsCache.set(wsId, next);
+                        setKeyCount(row, next);
+                        renderSecrets(row, next);
+                        const m = row.querySelector('.sws-msg');
+                        if (m) m.textContent = `Ключ ${nm} удалён`;
+                    } catch (err) {
+                        del.disabled = false;
+                        showMsg(err.message || 'Не удалось удалить', true);
+                    }
+                });
+            });
+        };
+
+        const openSecrets = async (row) => {
+            const wsId = row.dataset.ws || '';
+            const panel = row.querySelector('.slash-ws-secrets');
+            if (!panel || !wsId) return;
+            const cached = secretsCache.get(wsId);
+            if (Array.isArray(cached)) {
+                renderSecrets(row, cached);
+            } else {
+                panel.innerHTML = `<div class="sws-loading">${window.Skeleton ? window.Skeleton.rows(2) : 'Загрузка ключей…'}</div>`;
+                try {
+                    const list = await apiSecrets('GET', wsId);
+                    secretsCache.set(wsId, list);
+                    if (!row.isConnected) return;
+                    setKeyCount(row, list);
+                    renderSecrets(row, list);
+                } catch (err) {
+                    if (!row.isConnected) return;
+                    renderSecrets(row, [], err.message || 'Не удалось загрузить ключи');
+                }
+            }
+            if (!row.isConnected || openWsId !== wsId) return;
+            panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         };
 
         filterCb?.addEventListener('change', renderList);

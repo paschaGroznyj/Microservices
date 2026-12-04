@@ -112,6 +112,7 @@ services:
       ADMINS_INFO: ${ADMINS_INFO}
       AGENT_POOL_PASSWORD: ${AGENT_POOL_PASSWORD}
       SANDBOX_SERVICE_URL: ${SANDBOX_SERVICE_URL}
+      SANDBOX_API_TOKEN: ${SANDBOX_API_TOKEN:-}
       # Plugins / Device Bridge internal API (same secret as gateway).
       DEVICE_BRIDGE_URL: ${DEVICE_BRIDGE_URL:-http://gateway:7000}
       DEVICE_BRIDGE_SERVICE_TOKEN: ${DEVICE_BRIDGE_SERVICE_TOKEN:-}
@@ -138,6 +139,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
       - sandbox_net
 
   tg_bot:
@@ -215,6 +217,7 @@ services:
    restart: unless-stopped
    networks:
       - catchPM
+      - data_net
 
 
   redis:
@@ -234,7 +237,7 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     networks:
-      - catchPM
+      - data_net    # только сервисы с БД; песочница и dind сюда не подключены
   
   searxng:
     image: searxng/searxng:latest
@@ -249,6 +252,7 @@ services:
         condition: service_healthy
     networks:
       - catchPM
+      - data_net
 
   gateway:
     build:
@@ -269,6 +273,7 @@ services:
       ALGORITHM: ${ALGORITHM}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       SANDBOX_SERVICE_URL: ${SANDBOX_SERVICE_URL:-http://agent_sandbox:8005}
+      SANDBOX_API_TOKEN: ${SANDBOX_API_TOKEN:-}
       EDITOR_NOTIFY_TOKEN: ${EDITOR_NOTIFY_TOKEN:-} 
       DEVICE_BRIDGE_SERVICE_TOKEN: ${DEVICE_BRIDGE_SERVICE_TOKEN:-}
       FORWARDED_ALLOW_IPS: "127.0.0.1,::1,172.28.0.1"
@@ -281,6 +286,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
 
   # SIGMA-фронт: копия gateway без WebSocket и без загрузки файлов.
   gateway_sigma:
@@ -301,6 +307,7 @@ services:
       ALGORITHM: ${ALGORITHM}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       SANDBOX_SERVICE_URL: ${SANDBOX_SERVICE_URL:-http://agent_sandbox:8005}
+      SANDBOX_API_TOKEN: ${SANDBOX_API_TOKEN:-}
       EDITOR_NOTIFY_TOKEN: ${EDITOR_NOTIFY_TOKEN:-}
       DEVICE_BRIDGE_SERVICE_TOKEN: ${DEVICE_BRIDGE_SERVICE_TOKEN:-}
       FORWARDED_ALLOW_IPS: "127.0.0.1,::1,172.28.0.1"
@@ -329,6 +336,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
 
   auth_service:
     build: ./auth_service
@@ -356,6 +364,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
   
   postgres:
     build:
@@ -416,7 +425,7 @@ services:
       start_period: 10s # Даем время на первый запуск и инициализацию
     
     networks:
-      - catchPM
+      - data_net    # только сервисы с БД; песочница и dind сюда не подключены
 
   chats_service:
     container_name: chats_service
@@ -464,6 +473,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
 
   chats-consumer:
     container_name: chats-consumer
@@ -503,6 +513,7 @@ services:
       - "host.docker.internal:host-gateway"
     networks:
       - catchPM
+      - data_net
 
   group-chat-consumer:
     container_name: group-chat-consumer
@@ -527,6 +538,7 @@ services:
     restart: unless-stopped
     networks:
       - catchPM
+      - data_net
 
 
 
@@ -538,13 +550,20 @@ services:
     depends_on:
       - broker
     ports:
-      - "8005:8005"
+      - "127.0.0.1:8005:8005"   # API песочницы только с хоста, не снаружи
     ipc: host
     tmpfs:
-      - /tmp/exec:size=256m,uid=1500,mode=0700 
+      - /tmp/exec:size=256m,uid=0,mode=0711   # 711: в свою папку войти можно, список чужих не прочитать
       - /tmp:size=3g,mode=1777,exec,uid=1500       
     cap_drop:
       - ALL
+    cap_add:                          # сервер root: chown папок и запуск кода от UID владельца воркспейса
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+      - KILL
     security_opt:
       - no-new-privileges:true
     networks:
@@ -569,6 +588,8 @@ services:
       - CAPTION_API_PORT=${CAPTION_API_PORT}
       - PORT_CHATS_SERVICE=${PORT_CHATS_SERVICE:-8001}     
       - EDITOR_NOTIFY_TOKEN=${EDITOR_NOTIFY_TOKEN:-}
+      - SANDBOX_API_TOKEN=${SANDBOX_API_TOKEN:-}
+      - SANDBOX_UID_STRICT=${SANDBOX_UID_STRICT:-0}   # 1 после migrate_ws_uid.py: без владельца код не запускается
       - EDITOR_NOTIFY_URL=${EDITOR_NOTIFY_URL:-http://api_gateway:7000/internal/editor/notify,http://api_gateway_sigma:7010/internal/editor/notify}
     volumes:
       - ./agent_sandbox/fonts:/app/fonts:ro
@@ -587,7 +608,7 @@ services:
     networks:
       - catchPM
     ports:
-      - "2375:2375"
+      - "127.0.0.1:2375:2375"   # docker API без TLS: только с хоста
       - "18000-18050:18000-18050" # <--- Выделяем 50 портов под сервисы
       # - "127.0.0.1:28000-28050:18000-18050"
     volumes:
@@ -620,3 +641,9 @@ networks:
   
   sandbox_net:
       driver: bridge
+
+  # Postgres и Redis вынесены из catchPM: agent_sandbox и sandbox_dind
+  # (код пользователей) до них не дотягиваются. Kafka и gateway остаются в catchPM.
+  data_net:
+    name: pascha_data
+    driver: bridge

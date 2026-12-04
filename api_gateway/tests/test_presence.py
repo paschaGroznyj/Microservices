@@ -97,3 +97,32 @@ def test_touch_updates_zset_and_peak(mocker):
 def test_touch_redis_none_noop(mocker):
     mocker.patch.object(presence, "_redis", None)
     run(presence.touch("main", "pavel"))  # не должно падать
+
+
+# ---------- public_top_users: топ без логинов ----------
+
+def test_public_top_users_hides_logins():
+    top = [{"username": "daleksandarkhipov-2142766", "messages": 13},
+           {"username": "pisoldatkin-2149725", "messages": 9},
+           {"username": "aaleonov-1774171", "messages": "6"}]
+    out = presence.public_top_users(top, me="pisoldatkin-2149725")
+    assert [u["messages"] for u in out] == [13, 9, 6]
+    assert [u["is_me"] for u in out] == [False, True, False]
+    for u in out:
+        assert set(u) == {"messages", "tone", "is_me"}
+        assert 0 <= u["tone"] < presence.AVATAR_TONES
+    assert "pisoldatkin" not in repr(out) and "aleonov" not in repr(out)
+
+
+def test_public_top_users_distinct_tones_and_stable():
+    top = [{"username": f"u{i}", "messages": 1} for i in range(3)]
+    a = presence.public_top_users(top)
+    assert len({u["tone"] for u in a}) == 3
+    assert a == presence.public_top_users(top)
+
+
+def test_public_top_users_garbage():
+    assert presence.public_top_users(None) == []
+    out = presence.public_top_users(["x", {"messages": "bad"}, {"username": "a"}], me="")
+    assert [u["messages"] for u in out] == [0, 0]
+    assert all(u["is_me"] is False for u in out)

@@ -248,7 +248,8 @@ async def _workspace_image_as_data_uri(path: str) -> tuple[str | None, str | Non
     url = f"{_SANDBOX_URL}/workspace/{ws_id}/file/{rel}"
     try:
         import httpx
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        from app.agent.common.sandbox_auth import sandbox_headers
+        async with httpx.AsyncClient(headers=sandbox_headers(), timeout=30.0) as client:
             resp = await client.get(url)
     except Exception as e:
         log.error("analyze_image: workspace %s/%s недоступен: %s", ws_id, rel, e)

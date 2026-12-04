@@ -22,6 +22,7 @@ import re
 import zipfile
 
 import httpx
+from app.agent.common.sandbox_auth import sandbox_headers
 from urllib.parse import quote
 from langchain.tools import tool
 from agent.core.config import editor_base_url
@@ -151,9 +152,11 @@ async def _call_sandbox(
     workspace_id: str | None = None,
     persist_script: bool = True,
     changed_files: str | list[str] = "",
+    trusted: bool = False,
 ) -> dict:
     try:
         payload = {
+            "trusted": bool(trusted),
             "code": code,
             "commands": commands,
             "is_shell": is_shell,
@@ -164,7 +167,7 @@ async def _call_sandbox(
             "changed_files": changed_files or "",
         }
         
-        async with httpx.AsyncClient(timeout=timeout + HTTP_TIMEOUT_BUFFER) as client:
+        async with httpx.AsyncClient(headers=sandbox_headers(), timeout=timeout + HTTP_TIMEOUT_BUFFER) as client:
             resp = await client.post(
                 f"{SANDBOX_URL}/execute",
                 json=payload,
@@ -272,7 +275,7 @@ async def _call_sandbox_endpoint(method: str, path: str, **kwargs) -> dict:
     """Универсальный HTTP-клиент для workspace-эндпоинтов."""
     url = f"{SANDBOX_URL}{path}"
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(headers=sandbox_headers(), timeout=30) as client:
             resp = await client.request(method, url, **kwargs)
             resp.raise_for_status()
             return resp.json()
@@ -375,6 +378,16 @@ async def _fetch_generated_image(agent, image_key: str):
     return content, upload_name, None
 
 
+def _trusted_run(agent) -> bool:
+    """Админский запуск получает почту и git-токены в env (решает agent_service, не аргумент тула)."""
+    from app.agent.common.workspace_access import ctx_is_admin
+    from app.agent.core.config import ADMINS_BY_USER_ID
+    try:
+        return ctx_is_admin(agent._request_ctx.get() or {}, ADMINS_BY_USER_ID)
+    except Exception:
+        return False
+
+
 def make_sandbox_execute_tool(agent):
 
     @tool
@@ -418,7 +431,9 @@ So you can then spy on it/reuse it within the session.
             after EACH call. A file created in a single execute_python_code,
             it is no longer AVAILABLE in the next call. Do the whole chain
             (data → build → conversion → QA-render) in ONE call.
-          • With workspace_id: files in output/ survive calls (live for 10 hours).
+          • With workspace_id: files in output/ survive calls (live for 24 hours).
+            Workspace secrets added by the user are env vars: os.environ["NAME"]
+            (names: list_workspace_files → secret_names). Never print values.
             saved_files then lists ONLY files this call created or changed
             (newest first); older output/ files — via download_workspace_file.
             To transfer a file between calls, work with a single workspace_id
@@ -506,6 +521,7 @@ So you can then spy on it/reuse it within the session.
 
         start = time.monotonic()
         result = await _call_sandbox(
+            trusted=_trusted_run(agent),
             code=code, 
             timeout=timeout, 
             workspace_id=workspace_id, 
@@ -549,9 +565,11 @@ So you can then spy on it/reuse it within the session.
         - apt-get install — package installation within the session
 
         If you plan to work with files within the session, create a workspace
-        via create_workspace (files inside the area live for 10 hours).
+        via create_workspace (files inside the area live for 24 hours).
         A git repo inside the workspace does NOT keep it alive: only the .ws_hold
         marker does (see create_workspace). Do not run git init just to keep files.
+        Workspace secrets added by the user are env vars of the command ($NAME);
+        names are in list_workspace_files → secret_names. Never echo their values.
 
         Docker specifics:
         - The daemon is accessible via unix:///var/run/docker.sock
@@ -565,6 +583,7 @@ So you can then spy on it/reuse it within the session.
         
         start = time.monotonic()
         result = await _call_sandbox(
+            trusted=_trusted_run(agent),
             commands=commands, 
             timeout=timeout, 
             workspace_id=workspace_id, 
@@ -752,9 +771,9 @@ So you can then spy on it/reuse it within the session.
         result in output/ and send it via send_file_to_user with the path
         /tmp/exec/workspaces/{workspace_id}/output/<filename>.
 
-        TTL: the workspace is deleted after 10 hours WITHOUT activity. Every
+        TTL: the workspace is deleted after 24 hours WITHOUT activity. Every
         file change in it (execute/submit with a workspace_id, edit, upload,
-        save from the editor) resets the timer back to 10 hours.
+        save from the editor) resets the timer back to 24 hours.
 
         To keep the workspace permanently, create the file
         `/tmp/exec/workspaces/<wid>/.ws_hold` at the workspace root (not inside
@@ -771,7 +790,29 @@ So you can then spy on it/reuse it within the session.
 
         Returns: workspace_id, created_at, path, editor_url
         """
-        result = await _call_sandbox_endpoint("POST", "/workspace/create")
+        # UID владельца берём из sandbox_users по user_id из контекста запроса,
+        # песочница делает chown папки на него и запускает код воркспейса от него.
+        # В автотриггере владелец — автор триггера, а не user_id=0 запроса.
+        from app.agent.common.workspace_access import workspace_owner_id
+        _ctx = agent._request_ctx.get() or {}
+        ws_owner = workspace_owner_id(_ctx)
+        if _ctx.get("initiated") and ws_owner is None:
+            log.warning("[workspace] автотриггер без автора с web user_id: воркспейс не создан")
+            return str({
+                "ok": False,
+                "error": "Не удалось определить владельца воркспейса: автор триггера "
+                         "не связан с web-аккаунтом. Воркспейс не создан.",
+            })
+        owner_uid = None
+        if ws_owner is not None and getattr(agent, "db", None) is not None:
+            try:
+                owner_uid = await agent.db.get_or_create_sandbox_uid(ws_owner)
+            except Exception as e:
+                log.error(f"[workspace] uid для user={ws_owner} не получен: {e}")
+        result = await _call_sandbox_endpoint(
+            "POST", "/workspace/create",
+            json={"uid": owner_uid} if owner_uid is not None else None,
+        )
 
         if "workspace_id" not in result:
             return str({
@@ -784,7 +825,7 @@ So you can then spy on it/reuse it within the session.
         log.info(f"[workspace] Создан {wid}")
 
         chat_id = agent._ctx_get("chat_id", getattr(agent, "current_chat_id", None))
-        user_id = agent._ctx_get("user_id")
+        user_id = ws_owner if _ctx.get("initiated") else agent._ctx_get("user_id")
         gw_target = str(agent._ctx_get("gateway_target") or getattr(agent, "_gateway_target", "main") or "main").lower()
         editor_readonly = gw_target == "sigma"
         editor_url, editor_note = None, None
@@ -819,7 +860,7 @@ So you can then spy on it/reuse it within the session.
                 "сохранения файлов между вызовами. Файлы пишутся в output/ "
                 "и доступны в последующих вызовах с тем же workspace_id. "
                 "Дай пользователю ссылку editor_url на редактор. "
-                "Каждое изменение файлов продлевает жизнь области до 10 часов."
+                "Каждое изменение файлов продлевает жизнь области до 24 часов."
             ),
         }
         if editor_readonly and editor_url:
@@ -840,7 +881,11 @@ So you can then spy on it/reuse it within the session.
         Arguments:
             workspace_id: workspace ID obtained from create_workspace
 
-        Returns: a list of files with paths and sizes, total size.
+        Returns: a list of files with paths and sizes, total size, and
+        secret_names — names of secrets the user attached to the workspace.
+        Secrets are injected into execute_python_code / execute_shell_commands
+        as environment variables: read them by name (os.environ["NAME"], $NAME).
+        Values are never shown; do not print them (output is masked anyway).
         """
         result = await _call_sandbox_endpoint(
             "GET", f"/workspace/{workspace_id}/files"
@@ -865,6 +910,7 @@ So you can then spy on it/reuse it within the session.
             ],
             "total_size_bytes": result.get("total_size_bytes", 0),
             "file_count": len(result.get("files", [])),
+            "secret_names": [n for n in result.get("secret_names") or [] if isinstance(n, str)],
         })
 
     # ══════════════════════════════════════════════════════════════
@@ -892,7 +938,7 @@ So you can then spy on it/reuse it within the session.
         Returns: the path to the saved file in /app/generated_files
         """
         try:
-            async with httpx.AsyncClient(timeout=60) as client:
+            async with httpx.AsyncClient(headers=sandbox_headers(), timeout=60) as client:
                 resp = await client.get(
                     f"{SANDBOX_URL}/workspace/{workspace_id}/file/{filepath}"
                 )
@@ -1180,7 +1226,7 @@ So you can then spy on it/reuse it within the session.
         last_result = None
         dest_prefix = (dest.rstrip("/") + "/") if dest else ""
         try:
-            async with httpx.AsyncClient(timeout=120) as client:
+            async with httpx.AsyncClient(headers=sandbox_headers(), timeout=120) as client:
                 for upload_name, content, unpack, label, key in payloads:
                     files = {"files": (upload_name, content, "application/octet-stream")}
                     data = {"dest": dest, "unpack": unpack}

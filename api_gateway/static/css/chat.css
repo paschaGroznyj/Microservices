@@ -2617,38 +2617,390 @@ pre {
   overflow-y: auto;
 }
 
-.slash-ws-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 11px;
+/* Строка области: ссылка в редактор + кнопка ключей, под ней раскрывается панель секретов */
+.slash-ws-row {
   border-radius: 11px;
-  text-decoration: none;
-  color: var(--text-primary);
   background: rgba(255, 255, 255, 0.35);
   border: 1px solid rgba(15, 23, 42, 0.07);
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
-  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-[data-theme="dark"] .slash-ws-item {
+[data-theme="dark"] .slash-ws-row {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.07);
 }
 
-.slash-ws-item:hover {
+.slash-ws-row:has(.slash-ws-link:hover) {
   background: rgba(255, 255, 255, 0.65);
   border-color: var(--accent);
 }
 
-[data-theme="dark"] .slash-ws-item:hover {
+[data-theme="dark"] .slash-ws-row:has(.slash-ws-link:hover) {
   background: rgba(255, 255, 255, 0.09);
   border-color: var(--accent);
 }
 
-.slash-ws-item:active {
+.slash-ws-row.is-open {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: rgba(255, 255, 255, 0.6);
+}
+
+[data-theme="dark"] .slash-ws-row.is-open {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.slash-ws-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 5px;
+}
+
+.slash-ws-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 6px 8px 11px;
+  border-radius: 11px;
+  text-decoration: none;
+  color: var(--text-primary);
+  transition: transform 0.1s ease;
+  cursor: pointer;
+}
+
+.slash-ws-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.slash-ws-link:active {
   transform: scale(0.99);
+}
+
+.slash-ws-key-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.slash-ws-key-btn:hover {
+  background: rgba(15, 23, 42, 0.07);
+  color: var(--text-primary);
+}
+
+[data-theme="dark"] .slash-ws-key-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.slash-ws-key-btn.has-keys {
+  color: color-mix(in srgb, var(--accent) 80%, var(--text-primary));
+}
+
+.slash-ws-key-btn[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: color-mix(in srgb, var(--accent) 85%, var(--text-primary));
+}
+
+.slash-ws-key-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.slash-ws-key-count {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  color: #fff;
+  background: var(--accent);
+}
+
+.slash-ws-key-count[hidden] {
+  display: none;
+}
+
+/* ── Панель секретов области ── */
+.slash-ws-secrets {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0 8px;
+  padding: 9px 3px 10px;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="dark"] .slash-ws-secrets {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+.slash-ws-secrets[hidden] {
+  display: none;
+}
+
+.sws-hint {
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.sws-hint code,
+.sws-name {
+  font-family: var(--font-anthropic-mono, var(--font-mono, monospace));
+}
+
+.sws-hint code {
+  font-size: 0.72rem;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="dark"] .sws-hint code {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.sws-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sws-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 4px 0 9px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.045);
+}
+
+[data-theme="dark"] .sws-item {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.sws-ico {
+  display: inline-flex;
+  color: var(--text-secondary);
+  opacity: 0.8;
+  flex-shrink: 0;
+}
+
+.sws-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sws-mask {
+  flex-shrink: 0;
+  font-family: var(--font-anthropic-mono, var(--font-mono, monospace));
+  font-size: 0.74rem;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+}
+
+.sws-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.sws-del:hover {
+  background: rgba(239, 68, 68, 0.1);
+  color: #dc2626;
+}
+
+.sws-del.is-armed {
+  padding: 0 8px;
+  background: rgba(239, 68, 68, 0.13);
+  color: #dc2626;
+}
+
+[data-theme="dark"] .sws-del:hover,
+[data-theme="dark"] .sws-del.is-armed {
+  color: #f87171;
+}
+
+.sws-empty,
+.sws-loading {
+  padding: 4px 2px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.sws-form {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr) auto;
+  gap: 6px;
+  margin: 0;
+}
+
+.sws-in {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: var(--surface, #fff);
+  color: var(--text-primary);
+  font-family: var(--font-anthropic-mono, var(--font-mono, monospace));
+  font-size: 0.78rem;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+[data-theme="dark"] .sws-in {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.sws-in::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.75;
+  font-family: var(--font-ui, inherit);
+}
+
+.sws-in:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.sws-in.is-bad {
+  border-color: #ef4444;
+}
+
+.sws-val-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.sws-val-wrap .sws-in {
+  padding-right: 34px;
+}
+
+.sws-eye {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.sws-eye:hover,
+.sws-eye.is-on {
+  color: var(--text-primary);
+  background: rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="dark"] .sws-eye:hover,
+[data-theme="dark"] .sws-eye.is-on {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.sws-save {
+  height: 32px;
+  padding: 0 13px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--text-on-accent, #fff);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter 0.15s ease, opacity 0.15s ease;
+}
+
+.sws-save:hover {
+  filter: brightness(1.08);
+}
+
+.sws-save:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.sws-msg {
+  min-height: 0;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.sws-msg:empty {
+  display: none;
+}
+
+.sws-msg.is-err {
+  color: #dc2626;
+}
+
+[data-theme="dark"] .sws-msg.is-err {
+  color: #f87171;
+}
+
+.slash-ws-list:has(.slash-ws-row.is-open) {
+  max-height: min(400px, 52vh);
+}
+
+@media (max-width: 560px) {
+  .sws-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .sws-form .sws-in-name {
+    grid-column: 1 / -1;
+  }
 }
 
 .slash-ws-main {
@@ -2742,7 +3094,7 @@ pre {
   transition: opacity 0.15s ease, transform 0.15s ease;
 }
 
-.slash-ws-item:hover .slash-ws-ext {
+.slash-ws-link:hover .slash-ws-ext {
   opacity: 1;
   color: var(--accent);
   transform: translate(1px, -1px);

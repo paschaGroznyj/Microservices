@@ -15,7 +15,7 @@ from app.chat_owner import ChatOwnerConflict
 from jose import JWTError, jwt
 from app.core.config import SECRET_KEY, ALGORITHM, KAFKA_BROKER, AUTH_SERVICE_URL
 from app.db.group_chat_db import GroupChatDB
-from app.db.editor_db import EditorDB
+from app.db.editor_db import DEFAULT_TTL_HOURS, EditorDB
 from app import group_chat as group_chat_module
 from app import attachments as attachments_module
 from app import group_attachments as group_attachments_module
@@ -966,17 +966,17 @@ async def get_user_chats(user_id: int = Query(..., alias="user_id"), chat_id: st
 
 @app.post("/editor/register")
 async def editor_register(payload: dict):
-    """Регистрация воркспейса за юзером с учётом TTL (по дефолту 10ч или бессрочно)."""
+    """Регистрация воркспейса за юзером с учётом TTL (по дефолту 24ч или бессрочно)."""
     user_id = payload.get("user_id")
     workspace_id = payload.get("workspace_id")
     if user_id is None or not workspace_id:
         raise HTTPException(status_code=400, detail="user_id и workspace_id обязательны")
-    raw_ttl = payload.get("ttl_hours", 10)
+    raw_ttl = payload.get("ttl_hours", DEFAULT_TTL_HOURS)
     is_perm = bool(payload.get("is_permanent") or payload.get("permanent"))
     try:
         ttl_hours = None if raw_ttl is None else int(raw_ttl)
     except (TypeError, ValueError):
-        ttl_hours = 10
+        ttl_hours = DEFAULT_TTL_HOURS
     if ttl_hours is not None and ttl_hours <= 0:
         is_perm = True
         ttl_hours = None
@@ -1014,11 +1014,11 @@ async def editor_update_workspace_ttl(payload: dict):
     is_perm = payload.get("is_permanent")
     if is_perm is None and "permanent" in payload:
         is_perm = bool(payload.get("permanent"))
-    raw_ttl = payload.get("ttl_hours", 10)
+    raw_ttl = payload.get("ttl_hours", DEFAULT_TTL_HOURS)
     try:
         ttl_hours = None if raw_ttl is None else int(raw_ttl)
     except (TypeError, ValueError):
-        ttl_hours = 10
+        ttl_hours = DEFAULT_TTL_HOURS
     updated = await editor_db.update_ttl_status(
         str(workspace_id),
         is_permanent=is_perm,

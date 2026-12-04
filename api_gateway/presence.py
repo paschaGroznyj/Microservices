@@ -13,6 +13,7 @@ gw — "main" или "sigma". Два процесса пишут в один Red
 """
 import os
 import time
+import hashlib
 import logging
 from datetime import datetime, timezone
 
@@ -111,3 +112,34 @@ async def peak_today(gw: str) -> int:
     except Exception as e:
         logger.debug("presence.peak_today failed: %s", e)
         return 0
+
+
+# ── Топ пользователей для оверлея: без логинов ───────────────────
+# Наружу уходят только место (порядок), число сообщений, оттенок значка
+# и флаг «это вы». Логины остаются внутри гейтвея.
+AVATAR_TONES = 8
+
+
+def _tone_of(name: str) -> int:
+    return int(hashlib.sha256(name.encode("utf-8")).hexdigest()[:8], 16) % AVATAR_TONES
+
+
+def public_top_users(top_users, me=None) -> list:
+    out, used = [], set()
+    for u in top_users if isinstance(top_users, list) else []:
+        if not isinstance(u, dict):
+            continue
+        name = str(u.get("username") or "")
+        try:
+            msgs = max(0, int(u.get("messages") or 0))
+        except (TypeError, ValueError):
+            msgs = 0
+        tone = _tone_of(name) if name else len(out)
+        # соседние места не должны совпадать цветом: сдвигаем на свободный тон
+        for _ in range(AVATAR_TONES):
+            if tone not in used:
+                break
+            tone = (tone + 1) % AVATAR_TONES
+        used.add(tone)
+        out.append({"messages": msgs, "tone": tone, "is_me": bool(me) and name == me})
+    return out

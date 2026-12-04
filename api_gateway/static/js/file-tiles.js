@@ -847,12 +847,197 @@
         return { rows: more ? rows.slice(0, maxRows) : rows, more };
     }
 
+    /* ───── Формулы LaTeX в .md ─────
+       До marked формулы $$…$$, $…$, \[…\], \(…\) заменяются метками из символов
+       Private Use Area, чтобы marked не превращал _ и * в курсив и не съедал \\.
+       После DOMPurify метки в тексте становятся <span class="md-math">, в коде
+       возвращается исходник. KaTeX (ESM, как pdf.js) грузится import() только
+       если в файле нашлась хотя бы одна формула. */
+    const KATEX_URL = '/static/js/vendor/katex/katex.esm.min.js';
+    const KATEX_CSS = '/static/js/vendor/katex/katex.min.css';
+    const MATH_MAX = 5000;            // формул на файл, остальные остаются текстом
+    const MATH_INLINE_MAX = 1000;     // длина inline-формулы
+    const MATH_BLOCK_MAX = 20000;     // длина блочной формулы
+    const MT_A = '\uE000', MT_B = '\uE001';
+    const MT_RE = /\uE000(\d+)\uE001/g;
+    let katexP = null;
+    function loadKatex() {
+        if (!katexP) {
+            if (!document.querySelector(`link[data-katex-css]`)) {
+                const l = document.createElement('link');
+                l.rel = 'stylesheet'; l.href = KATEX_CSS; l.dataset.katexCss = '1';
+                document.head.appendChild(l);
+            }
+            katexP = import(KATEX_URL).then((m) => m.default || m).catch((err) => { katexP = null; throw err; });
+        }
+        return katexP;
+    }
+
+    const isWs = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r';
+    const FENCE_RE = / {0,3}(`{3,}|~{3,})[^\n]*/y;
+
+    function mathProtect(src) {
+        const items = [];
+        if (!/[$]|\\[([]/.test(src)) return { text: src, items };
+        const n = src.length, out = [];
+        let i = 0, last = 0;
+        const put = (end, tex, display) => {
+            out.push(src.slice(last, i), MT_A + items.length + MT_B);
+            items.push({ tex, display, raw: src.slice(i, end) });
+            i = last = end;
+        };
+        while (i < n && items.length < MATH_MAX) {
+            const c = src[i];
+            if (i === 0 || src[i - 1] === '\n') {
+                FENCE_RE.lastIndex = i;
+                const f = FENCE_RE.exec(src);
+                if (f) {          // ```код``` — пропускаем до закрывающего забора
+                    const close = new RegExp(`^ {0,3}${f[1][0] === '`' ? '`' : '~'}{${f[1].length},}[ \\t]*$`, 'm');
+                    const rest = src.slice(i + f[0].length);
+                    const m = close.exec(rest);
+                    i = m ? i + f[0].length + m.index + m[0].length : n;
+                    continue;
+                }
+            }
+            if (c === '`') {      // `код` — пропускаем до такой же серии обратных кавычек
+                let k = 1; while (src[i + k] === '`') k++;
+                const ticks = '`'.repeat(k);
+                let j = src.indexOf(ticks, i + k);
+                while (j >= 0 && src[j + k] === '`') { let e = j; while (src[e] === '`') e++; j = src.indexOf(ticks, e); }
+                i = j >= 0 ? j + k : i + k;
+                continue;
+            }
+            if (c === '\\') {
+                const d = src[i + 1];
+                if (d === '(' || d === '[') {
+                    const endTok = d === '(' ? '\\)' : '\\]';
+                    const j = src.indexOf(endTok, i + 2);
+                    const lim = d === '(' ? MATH_INLINE_MAX : MATH_BLOCK_MAX;
+                    if (j > i + 2 && j - i <= lim && src.slice(i + 2, j).trim()) { put(j + 2, src.slice(i + 2, j), d === '['); continue; }
+                }
+                i += 2;           // \$, \`, \\ и прочие экранирования
+                continue;
+            }
+            if (c === '$') {
+                if (src[i + 1] === '$') {
+                    const j = src.indexOf('$$', i + 2);
+                    if (j > i + 2 && j - i <= MATH_BLOCK_MAX && src.slice(i + 2, j).trim()) { put(j + 2, src.slice(i + 2, j), true); continue; }
+                    i += 2; continue;
+                }
+                // $…$ по правилам pandoc: после открывающего не пробел, перед закрывающим не пробел,
+                // после закрывающего не цифра. Так «$5 и $10» остаются текстом.
+                if (src[i + 1] && !isWs(src[i + 1])) {
+                    let j = i + 1, ok = -1;
+                    const lim = Math.min(n, i + MATH_INLINE_MAX);
+                    while (j < lim) {
+                        const ch = src[j];
+                        if (ch === '\\') { j += 2; continue; }
+                        if (ch === '`' || (ch === '\n' && src[j + 1] === '\n')) break;   // `код` важнее формулы
+                        if (ch === '$') {
+                            if (src[j + 1] === '$') break;
+                            if (!isWs(src[j - 1]) && !/[0-9]/.test(src[j + 1] || '')) ok = j;
+                            break;
+                        }
+                        j++;
+                    }
+                    if (ok > 0) { put(ok + 1, src.slice(i + 1, ok), false); continue; }
+                }
+                i++; continue;
+            }
+            i++;
+        }
+        if (!items.length) return { text: src, items };
+        out.push(src.slice(last));
+        return { text: out.join(''), items };
+    }
+
+    /* Широкая блочная формула скроллится по X; затухание у края показывает, что там продолжение. */
+    function syncWideMath(el) {
+        const max = el.scrollWidth - el.clientWidth;
+        el.classList.toggle('is-wide', max > 1);
+        el.classList.toggle('at-start', el.scrollLeft <= 1);
+        el.classList.toggle('at-end', el.scrollLeft >= max - 1);
+    }
+    function markWideMath(root, jobs) {
+        jobs.forEach(([sp, it]) => { if (it.display && sp.isConnected) syncWideMath(sp); });
+        if (root.__mdMathScroll) return;
+        root.__mdMathScroll = true;
+        root.addEventListener('scroll', (e) => {
+            const t = e.target;
+            if (t && t.classList && t.classList.contains('md-math--block')) syncWideMath(t);
+        }, { capture: true, passive: true });
+    }
+
+    function mathMount(root, items) {
+        if (!items.length) return;
+        const restore = (s) => s.replace(MT_RE, (m, k) => (items[+k] ? items[+k].raw : m));
+        const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        const hits = [];
+        for (let t = tw.nextNode(); t; t = tw.nextNode()) if (t.nodeValue.indexOf(MT_A) >= 0) hits.push(t);
+        const jobs = [];
+        for (const t of hits) {
+            if (t.parentElement && t.parentElement.closest('pre, code')) { t.nodeValue = restore(t.nodeValue); continue; }
+            const s = t.nodeValue, frag = document.createDocumentFragment();
+            let last = 0, m;
+            MT_RE.lastIndex = 0;
+            while ((m = MT_RE.exec(s))) {
+                const it = items[+m[1]];
+                if (!it) continue;
+                if (m.index > last) frag.appendChild(document.createTextNode(s.slice(last, m.index)));
+                const sp = document.createElement('span');
+                sp.className = `md-math md-math--${it.display ? 'block' : 'inline'} is-pending`;
+                sp.textContent = it.raw;
+                frag.appendChild(sp);
+                jobs.push([sp, it]);
+                last = m.index + m[0].length;
+            }
+            if (last < s.length) frag.appendChild(document.createTextNode(s.slice(last)));
+            t.parentNode.replaceChild(frag, t);
+        }
+        root.querySelectorAll('[alt], [title]').forEach((el) => {
+            for (const a of ['alt', 'title']) {
+                const v = el.getAttribute(a);
+                if (v && v.indexOf(MT_A) >= 0) el.setAttribute(a, restore(v));
+            }
+        });
+        if (!jobs.length) return;
+        loadKatex().then((katex) => {
+            let k = 0;
+            const step = () => {       // порциями по ~12 мс, чтобы длинная книга не подвешивала панель
+                if (!root.isConnected) return;
+                const t0 = performance.now();
+                while (k < jobs.length && performance.now() - t0 < 12) {
+                    const [sp, it] = jobs[k++];
+                    if (!sp.isConnected) continue;
+                    try {
+                        katex.render(it.tex, sp, {
+                            displayMode: it.display, throwOnError: false, strict: 'ignore',
+                            trust: false, maxExpand: 1000, maxSize: 50,
+                        });
+                        sp.classList.remove('is-pending');
+                        if (sp.querySelector('.katex-error')) sp.classList.add('is-error');
+                    } catch (_) {
+                        sp.textContent = it.raw;
+                        sp.classList.replace('is-pending', 'is-raw');
+                    }
+                }
+                if (k < jobs.length) requestAnimationFrame(step);
+                else markWideMath(root, jobs);
+            };
+            step();
+        }).catch((err) => {
+            console.warn('[file-tiles] KaTeX не загрузился, формулы показаны исходником', err);
+            jobs.forEach(([sp]) => sp.classList.replace('is-pending', 'is-raw'));
+        });
+    }
+
     function buildRendered(type, text, name) {
         const ext = extOf(name);
         if (type === 'md') {
             let html;
+            const math = mathProtect(text);
             try {
-                html = window.marked ? window.marked.parse(text) : `<pre>${esc(text)}</pre>`;
+                html = window.marked ? window.marked.parse(math.text) : `<pre>${esc(text)}</pre>`;
                 if (window.DOMPurify) html = window.DOMPurify.sanitize(html);
                 else if (window.marked) html = `<pre>${esc(text)}</pre>`;
             } catch (_) { html = `<pre>${esc(text)}</pre>`; }
@@ -860,6 +1045,7 @@
                 cls: 'md', html,
                 after: (root) => {
                     root.querySelectorAll('a[href]').forEach((a) => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
+                    mathMount(root, math.items);
                     if (window.hljs && text.length <= PV_HL_MAX) {
                         root.querySelectorAll('pre code').forEach((c) => { try { window.hljs.highlightElement(c); } catch (_) {} });
                     }

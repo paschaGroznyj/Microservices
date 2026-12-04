@@ -176,7 +176,7 @@ models:
       </svg>
 
   deepseek:
-    model: "deepseek-ai/DeepSeek-V4.1-Flash"
+    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
     provider: "openai"
     label: "DeepSeek"
     setting_key: "deepseek"

@@ -59,6 +59,5 @@ releases/media/
 **/fixture/
 
 notice.md
-
 # Local browser UI harnesses; not part of the application.
 /pvport/

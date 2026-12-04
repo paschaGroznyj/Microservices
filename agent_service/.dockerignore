@@ -18,6 +18,7 @@ hf-cache/
 .mypy_cache/
 node_modules/
 generated_files/
+attachments/
 # Private runtime logs: never commit or bake into images.
 **/agent-logs/
 **/agent-diagnostics/

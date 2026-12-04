@@ -338,7 +338,7 @@
                         <div class="pl-hero">
                             <h2 class="pl-hero__title">Плагины</h2>
                             <p class="pl-hero__text">Подключение и управление вашими устройствами.</p>
-                            <p class="pl-hero__hint">Агент работает с подключёнными ПК: выполняет команды, передаёт файлы (send_file_to_device, get_file_from_device) и делает скриншоты (capture_screenshot). Для команд включите Allow agent commands в клиенте.</p>
+                            <p class="pl-hero__hint">Агент работает с подключёнными ПК: выполняет команды и передаёт файлы. Для команд включите Allow agent commands в клиенте.</p>
                         </div>
                         <div class="pl-devs" id="plugins-devices" aria-live="polite"></div>
 
@@ -767,6 +767,7 @@
 <script src="/static/js/ws-diff.js"></script>
 <script src="/static/js/task-hint.js"></script>
 <script src="/static/js/media-pro.js"></script>
+<script src="/static/js/sse-slots.js?v=1"></script>
 {% if not is_sigma %}<script src="/static/js/chat-transport.js"></script>{% endif %}
 <script type="module" src="{{ '/static/js/app_sigma.js' if is_sigma else '/static/js/app.js' }}"></script>
 <script type="module" src="/static/js/chatSearchModal.js"></script>

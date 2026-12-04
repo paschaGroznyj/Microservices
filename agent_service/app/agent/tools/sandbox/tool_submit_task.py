@@ -35,6 +35,8 @@ def _owner(ctx: dict) -> dict:
         "context_size": ctx.get("context_size") or "medium",
         "gateway_target": ctx.get("gateway_target") or "main",
         "request_id": ctx.get("request_id"),
+        # мессенджеры: физический чат для статуса и побудки (chat_id там — session_id)
+        "tg_chat_id": str(ctx["tg_chat_id"]) if ctx.get("tg_chat_id") else None,
     }
 
 

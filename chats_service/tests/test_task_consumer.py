@@ -217,14 +217,67 @@ def test_finished_triggers_once_and_marks_after_send():
 
 
 @pytest.mark.parametrize("status,notify,gw", [("cancelled", True, "main"), ("failed", False, "main"),
-                                              ("completed", True, "telegram")])
+                                              ("completed", True, "mobile")])
 def test_no_trigger_cases(status, notify, gw):
     c, posts = make()
     run(c.handle_event(done(status=status, gw=gw, notify_agent=notify)))
     run(c.tick())
     assert triggers(c) == []
-    if gw == "telegram":
+    if gw == "mobile":
         assert posts == [] and c.pending == set()
+
+
+# ---------- Telegram: статус сообщением и побудка в тот же чат ----------
+
+def _tg_owner(e, tg="-1004313379449"):
+    e["owner"]["tg_chat_id"] = tg
+    return e
+
+
+def test_telegram_status_goes_to_bot_physical_chat():
+    c, posts = make()
+    run(c.handle_event(_tg_owner(ev(gw="telegram", chat_id="sess-1", status="pending", event="created"))))
+    run(c.handle_event(_tg_owner(ev(gw="telegram", chat_id="sess-1", seq=2,
+                                    progress={"percent": 40, "text": "рендер"}))))
+    urls = [u for u, _ in posts]
+    assert all(u == tc.MESSENGER_URLS["telegram"] + "/tg/task_status" for u in urls) and len(urls) == 2
+    body = posts[-1][1]
+    assert body["chat_id"] == -1004313379449 and body["task_id"] == "t1"
+    assert body["status"] == "running" and body["progress"]["percent"] == 40
+    assert not any("/internal/" in u for u in urls)
+
+
+def test_telegram_finished_wakes_agent_same_chat():
+    c, posts = make()
+    assert run(c.handle_event(_tg_owner(done(gw="telegram", chat_id="sess-1"))))["trigger"] is True
+    assert run(c.tick()) == {"sess-1": "sent"}
+    p = triggers(c)[0]
+    assert p["gateway_target"] == "telegram" and p["chat_id"] == "sess-1"
+    assert p["tg_chat_id"] == "-1004313379449" and p["owner_user_id"] == 56
+    wake = [b for u, b in posts if u.endswith("/tg/task_wake")]
+    assert wake == [{"chat_id": -1004313379449, "request_id": p["request_id"], "labels": ["Задача t1"]}]
+    fin = [b for u, b in posts if u.endswith("/tg/task_status")][0]
+    assert fin["status"] == "completed" and fin["awaiting_user"] is False
+
+
+def test_telegram_manual_mode_marks_awaiting_user():
+    c, posts = make(redis=FakeRedis(flag="0"))
+    run(c.handle_event(_tg_owner(done(gw="telegram"))))
+    run(c.tick())
+    assert triggers(c) == []
+    assert posts[-1][1]["awaiting_user"] is True
+
+
+def test_telegram_without_tg_chat_id_uses_numeric_chat_id():
+    c, posts = make()
+    run(c.handle_event(ev(gw="telegram", chat_id="12345")))
+    assert posts[0][1]["chat_id"] == 12345
+
+
+def test_telegram_non_numeric_chat_is_skipped():
+    c, posts = make()
+    res = run(c.handle_event(ev(gw="telegram", chat_id="sess-uuid")))
+    assert res["pushed"] is False and posts == []
 
 
 def test_redis_flag_overrides_env(monkeypatch):

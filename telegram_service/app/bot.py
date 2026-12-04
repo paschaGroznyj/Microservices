@@ -156,7 +156,7 @@ class _MaskBotToken(logging.Filter):
 for _h in logging.getLogger().handlers:
     _h.addFilter(_MaskBotToken())
 
-api = FastAPI(title="TG Bot Push API")
+api = FastAPI(title="TG Bot Push API", telemetry={"logs": False})
 
 _bot_app: Application | None = None
 _redis: aioredis.Redis | None = None

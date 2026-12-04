@@ -503,3 +503,22 @@ def test_cancel_stages_marks_only_active():
                          {"title": "c", "status": "pending"}], 5.0)
     assert [s["status"] for s in out] == ["done", "cancelled", "pending"]
     assert out[1]["finished_at"] == 5.0
+
+
+# ---------- MAX: тот же путь, что у Telegram, эндпоинты /max/* ----------
+
+def test_max_status_goes_to_max_bot():
+    c, posts = make()
+    run(c.handle_event(_tg_owner(ev(gw="max", chat_id="sess-m", status="pending", event="created"), tg="-70011")))
+    assert [u for u, _ in posts] == [tc.MESSENGER_URLS["max"] + "/max/task_status"]
+    assert posts[0][1]["chat_id"] == -70011 and posts[0][1]["status"] == "pending"
+
+
+def test_max_finished_wakes_agent_same_chat():
+    c, posts = make()
+    assert run(c.handle_event(_tg_owner(done(gw="max", chat_id="sess-m"), tg="-70011")))["trigger"] is True
+    assert run(c.tick()) == {"sess-m": "sent"}
+    p = triggers(c)[0]
+    assert p["gateway_target"] == "max" and p["tg_chat_id"] == "-70011"
+    assert [b["chat_id"] for u, b in posts if u.endswith("/max/task_wake")] == [-70011]
+    assert not any("/tg/" in u or "/internal/" in u for u, _ in posts)

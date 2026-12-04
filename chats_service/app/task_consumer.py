@@ -14,9 +14,10 @@ task_consumer.py — задачник в контейнере chats-consumer (о
   Redis недоступен -> не будим, ждём. Рестарт консьюмера -> sweep по БД подбирает
   незатриггеренные задачи моложе TASK_TRIGGER_MAX_AGE_S (и каждые SWEEP_S секунд).
   Сам служебный вход endpoint_consumer в БД не пишет.
-  Telegram (MESSENGER_URLS): карточек нет. task_event -> бот /tg/task_status (одно сообщение
-  на задачу, бот его редактирует), task_trigger -> /tg/task_wake (плашка «Проверяю результат…»,
-  её заменит ответ агента). Адрес — owner.tg_chat_id (chat_id задачи там session_id).
+  Telegram и MAX (MESSENGER_URLS): карточек нет. task_event -> бот /tg|max/task_status (одно
+  сообщение на задачу, бот его редактирует), task_trigger -> /tg|max/task_wake (плашка «Проверяю
+  результат…», её заменит ответ агента). Адрес — owner.tg_chat_id (chat_id задачи там session_id;
+  для MAX агент кладёт туда физический max_chat_id).
 
 Автотриггер: env TASK_AUTOTRIGGER (1 по умолчанию). На лету без рестарта:
   redis-cli SET tasks:autotrigger 0   — выключить;  SET ... 1 — включить;  DEL — снова по env.
@@ -56,9 +57,12 @@ GATEWAY_URLS = {
 # Мессенджеры: карточек нет, статус задачи — отдельное сообщение в чате (бот редактирует его),
 # побудка — плашка «Проверяю результат…», дальше обычный путь ответа агента (push_message).
 _TG_PUSH = os.getenv("TG_BOT_PUSH_URL", "http://172.28.0.1:8010/push_message")
+_MAX_PUSH = os.getenv("MAX_BOT_PUSH_URL", "http://172.28.0.1:8011/push_message")
 MESSENGER_URLS = {
     "telegram": os.getenv("TASK_TG_BOT_URL", _TG_PUSH.rsplit("/push_message", 1)[0]),
+    "max": os.getenv("TASK_MAX_BOT_URL", _MAX_PUSH.rsplit("/push_message", 1)[0]),
 }
+MESSENGER_PREFIX = {"telegram": "/tg", "max": "/max"}   # /tg/task_status, /max/task_status
 TRIGGER_TARGETS = tuple(GATEWAY_URLS) + tuple(MESSENGER_URLS)   # куда умеем будить агента
 MAX_AGE_S = int(os.getenv("TASK_TRIGGER_MAX_AGE_S", "3600"))   # старше — не будим (рестарт, зависание)
 BATCH_WAIT_S = int(os.getenv("TASK_BATCH_WAIT_S", "600"))      # сколько готовые ждут задачи своего запроса
@@ -157,7 +161,7 @@ def build_trigger_payload(rows: list, request_id: str, chat_id: str, owner: dict
         "input_format": "text", "timezone_name": owner.get("timezone_name"),
         "task_trigger": True, "owner_user_id": owner.get("user_id"),
         "task": tasks[0], "tasks": tasks,
-        # TG: агент шлёт ответ (и reasoning) на физический чат, chat_id — session_id
+        # TG/MAX: агент шлёт ответ (и reasoning) на физический чат, chat_id — session_id
         **({"tg_chat_id": str(owner["tg_chat_id"])} if owner.get("tg_chat_id") else {}),
     }
 
@@ -250,7 +254,7 @@ class TaskConsumer:
         if gateway in MESSENGER_URLS:
             return self._post_messenger(gateway, path, body, owner)
         base = GATEWAY_URLS.get(gateway)
-        if not base:  # max/mobile: карточек нет
+        if not base:  # mobile: карточек нет
             return False
         try:
             r = self.http_post(f"{base}{path}", json=body, timeout=5)
@@ -260,20 +264,20 @@ class TaskConsumer:
             return False
 
     def _post_messenger(self, gateway: str, path: str, body: dict, owner: dict | None) -> bool:
-        """task_event -> /tg/task_status (сообщение о задаче), task_trigger -> /tg/task_wake (плашка)."""
+        """task_event -> /tg|max/task_status (сообщение о задаче), task_trigger -> .../task_wake (плашка)."""
         dest = messenger_chat_id(owner, body.get("chat_id"))
         if dest is None:
             log.warning(f"[tasks] {gateway}: нет числового chat id для chat={body.get('chat_id')}")
             return False
         if path == "/internal/task_event":
             t = body.get("task") or {}
-            url = "/tg/task_status"
+            url = f"{MESSENGER_PREFIX[gateway]}/task_status"
             data = {"chat_id": dest, "task_id": t.get("task_id"), "label": t.get("label"),
                     "status": t.get("status"), "progress": t.get("progress"), "stages": t.get("stages"),
                     "elapsed_ms": t.get("elapsed_ms"), "error": t.get("error"),
                     "awaiting_user": bool(t.get("awaiting_user"))}
         elif path == "/internal/task_trigger":
-            url = "/tg/task_wake"
+            url = f"{MESSENGER_PREFIX[gateway]}/task_wake"
             data = {"chat_id": dest, "request_id": body.get("request_id"),
                     "labels": [x for x in (body.get("labels") or []) if x]}
         else:

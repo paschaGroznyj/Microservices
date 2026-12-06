@@ -156,7 +156,7 @@ class _MaskBotToken(logging.Filter):
 for _h in logging.getLogger().handlers:
     _h.addFilter(_MaskBotToken())
 
-api = FastAPI(title="TG Bot Push API")
+api = FastAPI(title="TG Bot Push API", telemetry={"logs": False})
 
 _bot_app: Application | None = None
 _redis: aioredis.Redis | None = None
@@ -1858,6 +1858,182 @@ async def tg_reasoning(req: ReasoningRequest):
     except Exception as e:
         # "message is not modified" / rate limit / etc. — не критично
         log.debug(f"[tg-reasoning] edit fail chat={req.chat_id}: {e}")
+        return {"ok": False, "error": str(e)}
+
+
+# ── Фоновые задачи агента (submit_task): статус в чате и побудка ──────────────
+# chats-consumer (task_consumer) шлёт сюда события задачи. Одна задача = одно
+# сообщение в чате: первое событие его создаёт, следующие редактируют. Связка
+# task_id -> message_id лежит в Redis (переживает рестарт бота).
+TG_TASK_EDIT_S = float(os.environ.get("TG_TASK_EDIT_S", "5"))      # не чаще одной правки прогресса
+TG_TASK_TTL = int(os.environ.get("TG_TASK_TTL", str(6 * 3600)))
+TASK_DONE = ("completed", "failed", "cancelled")
+_task_locks: dict[str, asyncio.Lock] = {}
+_task_last: dict[str, tuple[float, str]] = {}   # key -> (время правки, текст)
+
+
+class TaskStatusRequest(BaseModel):
+    chat_id: int
+    task_id: str
+    label: str | None = None
+    status: str = "pending"
+    progress: dict | None = None
+    stages: list | None = None
+    elapsed_ms: int | None = None
+    error: str | None = None
+    awaiting_user: bool = False
+
+
+class TaskWakeRequest(BaseModel):
+    chat_id: int
+    request_id: str | None = None
+    labels: list[str] = []
+
+
+def _k_task(chat_id, task_id) -> str:
+    return f"tg:task:{chat_id}:{task_id}"
+
+
+def _fmt_duration(ms) -> str:
+    try:
+        sec = max(0, int(ms) // 1000)
+    except (TypeError, ValueError):
+        return ""
+    if sec < 60:
+        return f"{sec} с"
+    m, sec = divmod(sec, 60)
+    if m < 60:
+        return f"{m} мин {sec} с" if sec else f"{m} мин"
+    h, m = divmod(m, 60)
+    return f"{h} ч {m} мин" if m else f"{h} ч"
+
+
+def render_task_status(req: TaskStatusRequest) -> str:
+    """HTML-текст сообщения о задаче для текущего статуса."""
+    label = html.escape((req.label or req.task_id or "задача")[:120])
+    st = (req.status or "pending").lower()
+    took = _fmt_duration(req.elapsed_ms) if req.elapsed_ms else ""
+    if st == "completed":
+        lines = [f"✅ Задача «{label}» выполнена" + (f" за {took}" if took else "")]
+        if req.awaiting_user:
+            lines.append("Напишите мне, чтобы я разобрал результат.")
+        return "\n".join(lines)
+    if st == "failed":
+        lines = [f"❌ Задача «{label}» завершилась с ошибкой" + (f" через {took}" if took else "")]
+        err = (req.error or "").strip()
+        if err:
+            lines.append(f"<i>{html.escape(err[:300])}</i>")
+        if req.awaiting_user:
+            lines.append("Напишите мне, чтобы я разобрал результат.")
+        return "\n".join(lines)
+    if st == "cancelled":
+        return f"⏹ Задача «{label}» отменена"
+    if st == "pending":
+        return f"⏳ Задача «{label}» поставлена на исполнение"
+    lines = [f"▶️ Задача «{label}» выполняется"]
+    stages = [x for x in (req.stages or []) if isinstance(x, dict)]
+    if stages:
+        cur = next((i for i, x in enumerate(stages) if x.get("status") in ("active", "running")), None)
+        if cur is None:
+            cur = sum(1 for x in stages if x.get("status") in ("done", "completed", "skipped")) - 1
+        if 0 <= cur < len(stages):
+            title = html.escape(str(stages[cur].get("title") or "")[:80])
+            lines.append(f"Этап {cur + 1}/{len(stages)}" + (f": {title}" if title else ""))
+    prog = req.progress or {}
+    pct, ptext = prog.get("percent"), (prog.get("text") or "").strip()
+    tail = []
+    if isinstance(pct, (int, float)):
+        tail.append(f"{int(pct)}%")
+    if ptext:
+        tail.append(html.escape(ptext[:80]))
+    if tail:
+        lines.append(" · ".join(tail))
+    if took:
+        lines.append(f"⏱ {took}")
+    return "\n".join(lines)
+
+
+@api.post("/tg/task_status")
+async def tg_task_status(req: TaskStatusRequest):
+    """Создать или обновить сообщение о фоновой задаче. Ошибки не критичны — гасим."""
+    if _bot_app is None:
+        return {"ok": False, "error": "bot not ready"}
+    key = _k_task(req.chat_id, req.task_id)
+    final = (req.status or "").lower() in TASK_DONE
+    text = render_task_status(req)
+    lock = _task_locks.setdefault(key, asyncio.Lock())
+    async with lock:
+        try:
+            last = _task_last.get(key)
+            now = time.monotonic()
+            if last and last[1] == text:
+                return {"ok": True, "skipped": "same"}
+            if last and not final and now - last[0] < TG_TASK_EDIT_S:
+                return {"ok": True, "skipped": "throttle"}
+            r = await get_redis()
+            mid = None
+            try:
+                mid = await r.get(key)
+            except Exception as e:
+                log.warning(f"[tg-task] redis get fail {key}: {e}")
+            if mid:
+                try:
+                    await _bot_app.bot.edit_message_text(
+                        chat_id=req.chat_id, message_id=int(mid), text=text, parse_mode="HTML")
+                    _task_last[key] = (now, text)
+                    return {"ok": True, "message_id": int(mid)}
+                except Exception as e:
+                    if "not modified" in str(e).lower():
+                        _task_last[key] = (now, text)
+                        return {"ok": True, "skipped": "same"}
+                    log.warning(f"[tg-task] edit fail chat={req.chat_id} task={req.task_id}: {e}")
+                    if not final:
+                        return {"ok": False, "error": str(e)}
+                    # сообщение удалили / слишком старое — итог шлём новым
+            msg = await _bot_app.bot.send_message(
+                chat_id=req.chat_id, text=text, parse_mode="HTML", disable_notification=True)
+            _task_last[key] = (now, text)
+            try:
+                await r.set(key, str(msg.message_id), ex=TG_TASK_TTL)
+            except Exception as e:
+                log.warning(f"[tg-task] redis set fail {key}: {e}")
+            log.info(f"[tg-task] chat={req.chat_id} task={req.task_id} status={req.status} msg={msg.message_id}")
+            return {"ok": True, "message_id": msg.message_id}
+        except Exception as e:
+            log.warning(f"[tg-task] status fail chat={req.chat_id} task={req.task_id}: {e}")
+            return {"ok": False, "error": str(e)}
+        finally:
+            if final:
+                _task_locks.pop(key, None)
+                _task_last.pop(key, None)
+
+
+@api.post("/tg/task_wake")
+async def tg_task_wake(req: TaskWakeRequest):
+    """Агента разбудили результатом задачи: плашка «Проверяю результат…».
+
+    Плашка регистрируется как «Думаю...» (_thinking_messages), поэтому трансляция
+    reasoning (/tg/reasoning) и финальный push_message(edit_thinking) работают как
+    при обычном вопросе: ответ агента заменит её.
+    """
+    if _bot_app is None:
+        return {"ok": False, "error": "bot not ready"}
+    if req.chat_id in _thinking_messages:
+        return {"ok": True, "skipped": "thinking exists"}
+    labels = [html.escape(str(x)[:80]) for x in (req.labels or []) if x][:5]
+    if len(labels) > 1:
+        what = "задач " + ", ".join(f"«{x}»" for x in labels)
+    elif labels:
+        what = f"задачи «{labels[0]}»"
+    else:
+        what = "задачи"
+    try:
+        msg = await _bot_app.bot.send_message(
+            chat_id=req.chat_id, text=f"🔎 Проверяю результат {what}…", parse_mode="HTML")
+        _thinking_messages[req.chat_id] = msg.message_id
+        return {"ok": True, "message_id": msg.message_id}
+    except Exception as e:
+        log.warning(f"[tg-task] wake fail chat={req.chat_id}: {e}")
         return {"ok": False, "error": str(e)}
 
 

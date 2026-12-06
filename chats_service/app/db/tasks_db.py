@@ -71,7 +71,7 @@ def cancel_stages(stages: list, now: float) -> list:
 
 # Что из owner события нужно, чтобы разбудить агента после рестарта консьюмера
 # (событие из Kafka к тому времени уже прочитано, остаётся только строка в БД).
-OWNER_KEYS = ("user_id", "gateway_target", "agent_model", "selected_tools", "context_size",
+OWNER_KEYS = ("user_id", "gateway_target", "tg_chat_id", "agent_model", "selected_tools", "context_size",
               "timezone_name", "request_id")
 
 

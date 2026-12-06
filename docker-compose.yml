@@ -280,6 +280,7 @@ services:
     volumes:
       - ./api_gateway:/app
       - ./gw_shared:/app/gw_shared
+      - ./releases:/releases:ro   # версия в профиле = последний releases/v*.yml
     depends_on:
       redis:
         condition: service_healthy
@@ -317,6 +318,7 @@ services:
       - ./api_gateway/static:/app/static
       - ./api_gateway/templates:/app/templates
       - ./api_gateway/cache_bust.py:/app/cache_bust.py
+      - ./releases:/releases:ro
       - ./api_gateway/config.py:/app/config.py
       - ./api_gateway/presence.py:/app/presence.py
       - ./api_gateway/run_status.py:/app/run_status.py

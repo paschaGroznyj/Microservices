@@ -853,8 +853,10 @@
        После DOMPurify метки в тексте становятся <span class="md-math">, в коде
        возвращается исходник. KaTeX (ESM, как pdf.js) грузится import() только
        если в файле нашлась хотя бы одна формула. */
-    const KATEX_URL = '/static/js/vendor/katex/katex.esm.min.js';
-    const KATEX_CSS = '/static/js/vendor/katex/katex.min.css';
+    // KaTeX с jsDelivr: шрифты css тянет относительно себя, оттуда же. Версию менять в одном месте.
+    const KATEX_CDN = 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist';
+    const KATEX_URL = `${KATEX_CDN}/katex.mjs`;
+    const KATEX_CSS = `${KATEX_CDN}/katex.min.css`;
     const MATH_MAX = 5000;            // формул на файл, остальные остаются текстом
     const MATH_INLINE_MAX = 1000;     // длина inline-формулы
     const MATH_BLOCK_MAX = 20000;     // длина блочной формулы

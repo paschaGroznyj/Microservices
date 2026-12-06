@@ -14,6 +14,35 @@ TEMPLATES_DIR = BASE_DIR / "templates"
 IS_SIGMA_GATEWAY = (BASE_DIR / "sigma_status_store.py").exists() or os.getenv("GATEWAY_FLAVOR", "").lower() == "sigma"
 
 _FILE_HASH_CACHE: dict[str, tuple[int, int, str]] = {}
+_APP_VERSION_CACHE: dict[str, object] = {"ts": 0.0, "v": ""}
+_RELEASE_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
+
+
+def get_app_version() -> str:
+    """Версия для плашки в профиле: последний releases/vX.Y.Z.yml (сравнение по числам).
+
+    Папка releases примонтирована в /releases (docker-compose), путь меняется RELEASES_DIR.
+    APP_VERSION в env перекрывает. Нет папки и env -> "" (плашка скрыта). Кэш 30 с.
+    """
+    env = os.getenv("APP_VERSION", "").strip()
+    if env:
+        return env
+    now = time.monotonic()
+    if now - float(_APP_VERSION_CACHE["ts"]) < 30.0 and _APP_VERSION_CACHE["ts"]:
+        return str(_APP_VERSION_CACHE["v"])
+    best: tuple[tuple[int, int, int], str] | None = None
+    d = Path(os.getenv("RELEASES_DIR", "/releases"))
+    try:
+        for p in d.glob("v*.yml"):
+            m = _RELEASE_RE.fullmatch(p.stem)
+            if m:
+                key = tuple(int(x) for x in m.groups())
+                if best is None or key > best[0]:
+                    best = (key, p.stem)
+    except OSError:
+        pass
+    _APP_VERSION_CACHE.update(ts=now, v=best[1] if best else "")
+    return str(_APP_VERSION_CACHE["v"])
 _BUILD_ID_CACHE: dict[str, object] = {"ts": 0.0, "sig": None, "build_id": "init"}
 
 _STATIC_ATTR_RE = re.compile(
@@ -121,8 +150,10 @@ class CacheBustTemplates(Jinja2Templates):
     def TemplateResponse(self, *args, **kwargs):
         if len(args) >= 2 and isinstance(args[1], dict):
             args[1].setdefault("is_sigma", IS_SIGMA_GATEWAY)
+            args[1].setdefault("app_version", get_app_version())
         elif isinstance(kwargs.get("context"), dict):
             kwargs["context"].setdefault("is_sigma", IS_SIGMA_GATEWAY)
+            kwargs["context"].setdefault("app_version", get_app_version())
         resp = super().TemplateResponse(*args, **kwargs)
         try:
             raw = bytes(resp.body).decode("utf-8")

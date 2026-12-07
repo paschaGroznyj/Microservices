@@ -92,7 +92,7 @@ const TOOL_CATEGORIES = [
   {
     id:          "plugins",
     label:       "Плагины",
-    description: "Устройства Device Bridge: команды, файлы, скриншоты",
+    description: "Устройства Device Bridge: команды, файлы",
     adminOnly:   false
   },
   {

@@ -57,7 +57,6 @@ from telegram.ext import (
     MessageHandler, MessageReactionHandler, TypeHandler, filters,
 )
 from telegram.error import TimedOut, NetworkError
-from telegram.request import HTTPXRequest
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -68,8 +67,9 @@ try:  # прод: python app/bot.py (app/ в sys.path); тесты: import app.b
     import models_catalog
     import emoji_kit
     import menu_ui
+    import tg_net
 except ImportError:  # pragma: no cover
-    from app import apikeys_ui, models_catalog, emoji_kit, menu_ui
+    from app import apikeys_ui, models_catalog, emoji_kit, menu_ui, tg_net
 KIT = emoji_kit.KIT
 
 # ── Config ─────────────────────────────────────────────────────────────────────
@@ -2568,21 +2568,50 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return s instrukciej zaregistrirovat chat cherez interfejs AuGent.
     """
     chat_id = update.effective_chat.id
+    t = tg_net.StepTimer()
     _allowed = await is_allowed(chat_id)
-    await log_start_event(chat_id, update.effective_user, _allowed)
+    t.mark("allowed")
+    # журнал входов пишем в фоне: ответ пользователю его не ждёт
+    _spawn_member_log(log_start_event(chat_id, update.effective_user, _allowed))
     if not _allowed:
         await update.message.reply_text(_registration_gate_text(chat_id))
+        t.mark("reply")
+        log.info("/start chat=%s denied %s", chat_id, t.summary())
         return
     settings = await get_chat_settings(chat_id)
+    t.mark("settings")
     _adm = _is_tg_admin(update.effective_user.id if update.effective_user else 0)
     await menu_ui.reply_menu(
         update.message, _settings_summary(settings),
         parse_mode=ParseMode.HTML,
         reply_markup=_menu_root(settings, is_admin=_adm),
     )
+    t.mark("reply")
+    # lag: от отметки Telegram (точность 1 с) до начала обработки, грубая оценка входящего плеча
+    lag = ""
+    if update.message and update.message.date:
+        lag = f" lag~{datetime.now(timezone.utc).timestamp() - update.message.date.timestamp() - t.total_ms() / 1000:.1f}s"
+    log.info("/start chat=%s %s%s", chat_id, t.summary(), lag)
 
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Кнопки меню: answerCallbackQuery идёт параллельно с правкой меню, в лог — время."""
+    query = update.callback_query
+    t = tg_net.StepTimer()
+    answer = tg_net.CallbackAnswer(query)
+    try:
+        await _on_callback(update, context, answer)
+    finally:
+        if not answer.called:
+            await answer()
+        t.mark("handler")
+        await answer.wait()
+        t.mark("tail")
+        ans = f" answer={answer.ms:.0f}" if answer.ms is not None else ""
+        log.info("cb %s %s%s", query.data or "", t.summary(), ans)
+
+
+async def _on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, answer):
     """Obrabotka nazhatij inline-knopok menu /start. per-chat, dostupno vsem."""
     query = update.callback_query
     chat_id = str(query.message.chat.id if query.message else update.effective_chat.id)
@@ -2591,7 +2620,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     _cb_admin = _is_tg_admin(user_id)
 
     if not await is_allowed(chat_id):
-        await query.answer("Чат не зарегистрирован.", show_alert=True)
+        await answer("Чат не зарегистрирован.", show_alert=True)
         return
 
     async def _refresh(kb_fn):
@@ -2606,7 +2635,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pass
 
     if data == "tg:close":
-        await query.answer()
+        await answer()
         try:
             await query.edit_message_reply_markup(reply_markup=None)
         except Exception:
@@ -2614,7 +2643,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if data == "tg:menu:root":
-        await query.answer()
+        await answer()
         await _refresh(lambda s: _menu_root(s, is_admin=_cb_admin))
         return
 
@@ -2622,7 +2651,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "tg:menu:keys" or data.startswith("tg:keys:"):
         chat_type = getattr(query.message.chat, "type", "") if query.message else ""
         if chat_type != "private":
-            await query.answer("Ключи API настраиваются только в личном чате с ботом.", show_alert=True)
+            await answer("Ключи API настраиваются только в личном чате с ботом.", show_alert=True)
             return
 
         async def _show_keys(note: str = ""):
@@ -2641,7 +2670,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await r.delete(_k_apikey(chat_id, user_id))
                 except Exception:
                     pass
-            await query.answer()
+            await answer()
             await _show_keys()
             return
         if data == "tg:keys:set":
@@ -2649,9 +2678,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 r = await get_redis()
                 await r.set(_k_apikey(chat_id, user_id), apikeys_ui.PROVIDER, ex=apikeys_ui.AWAIT_TTL)
             except Exception:
-                await query.answer("Redis недоступен, попробуй позже", show_alert=True)
+                await answer("Redis недоступен, попробуй позже", show_alert=True)
                 return
-            await query.answer()
+            await answer()
             try:
                 await menu_ui.edit_menu(query, 
                     apikeys_ui.await_text(),
@@ -2661,7 +2690,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pass
             return
         if data == "tg:keys:del":
-            await query.answer()
+            await answer()
             try:
                 await menu_ui.edit_menu(query, 
                     "Удалить ключ RouterAPI? Он удалится и из профиля AuGent.",
@@ -2673,7 +2702,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         if data == "tg:keys:delok":
             ok = await apikeys_ui.delete(CHATS_SERVICE_URL, chat_id)
-            await query.answer("Ключ удалён" if ok else "Не удалось удалить", show_alert=not ok)
+            await answer("Ключ удалён" if ok else "Не удалось удалить", show_alert=not ok)
             await _show_keys()
             return
 
@@ -2687,7 +2716,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             page_str = action.removeprefix("list:")
             page = int(page_str) if page_str.isdigit() else 0
 
-            await query.answer()
+            await answer()
 
             redis_task = list_sessions(tg_id)
             db_task = list_sessions_database(user_id, chat_id)
@@ -2720,11 +2749,11 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if action == "new":
             sid = await create_session(uid)
             if not sid:
-                await query.answer("chats_service недоступен", show_alert=True)
+                await answer("chats_service недоступен", show_alert=True)
                 return
             await set_current_session(tg_id, sid)
             await register_session(tg_id, sid)
-            await query.answer("Новая сессия создана")
+            await answer("Новая сессия создана")
             redis_task = list_sessions(tg_id)
             db_task = list_sessions_database(user_id, chat_id)
             active_task = get_current_session(tg_id)
@@ -2754,7 +2783,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if action.startswith("open:"):
             sid = action.split(":", 1)[1]
             await set_current_session(tg_id, sid)
-            await query.answer("Сессия выбрана")
+            await answer("Сессия выбрана")
             redis_task = list_sessions(tg_id)
             db_task = list_sessions_database(user_id, chat_id)
             active_task = get_current_session(tg_id)
@@ -2781,14 +2810,14 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pass
             return
 
-        await query.answer()
+        await answer()
         return
 
     if data == "tg:admin:startlog":
         if not _cb_admin:
-            await query.answer("Только для админа", show_alert=True)
+            await answer("Только для админа", show_alert=True)
             return
-        await query.answer()
+        await answer()
         items = await fetch_start_log(20)
         if not items:
             body = "Лог /start пуст."
@@ -2819,14 +2848,14 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if cur is None:
             cur = True
         ok = await save_chat_settings(chat_id, {"proactive_enabled": not cur})
-        await query.answer(
+        await answer(
             ("Будильники " + ("выкл" if cur else "вкл"))
             if ok else "Ошибка"
         )
         await _refresh(lambda s: _menu_root(s, is_admin=_cb_admin))
         return
     if data == "tg:menu:alarms":
-        await query.answer()
+        await answer()
         await _refresh_alarms(query, chat_id)
         return
 
@@ -2837,7 +2866,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await r.set(_k_alarmedit(chat_id, uid), "tz", ex=300)
         except Exception:
             pass
-        await query.answer()
+        await answer()
         try:
             await menu_ui.edit_menu(query, 
                 "Отправь timezone чата в формате IANA, например: <code>Europe/Moscow</code> или <code>Europe/Samara</code>",
@@ -2852,7 +2881,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         preset_key = data.rsplit(":", 1)[-1]
         uid = query.from_user.id if query.from_user else 0
         trig = await ensure_alarm_trigger(chat_id, uid, preset_key)
-        await query.answer()
+        await answer()
         try:
             await menu_ui.edit_menu(query, 
                 _settings_summary(await get_chat_settings(chat_id)),
@@ -2871,7 +2900,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await r.set(key, f"time:{preset_key}", ex=300)
         val = await r.get(key)
         log.info(f"[alarmedit SET] key={key} val={val!r}")   # пруф что записалось
-        await query.answer()
+        await answer()
         try:
             await menu_ui.edit_menu(query, 
                 f"Отправь новое время для {ALARM_TITLES.get(preset_key, preset_key)} в формате <code>HH:MM</code> по локальной timezone чата.",
@@ -2890,7 +2919,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await r.set(_k_alarmedit(chat_id, uid), f"prompt:{preset_key}", ex=300)
         except Exception:
             pass
-        await query.answer()
+        await answer()
         try:
             await menu_ui.edit_menu(query, 
                 f"Отправь новый промпт для {ALARM_TITLES.get(preset_key, preset_key)}. Он будет выполнен как custom_prompt триггера.",
@@ -2907,7 +2936,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         trig = await ensure_alarm_trigger(chat_id, uid, preset_key)
         cur = bool((trig or {}).get("is_active", True))
         ok = trig and await patch_trigger(chat_id, int(trig["id"]), {"is_active": (not cur)})
-        await query.answer("Сохранено" if ok else "Ошибка")
+        await answer("Сохранено" if ok else "Ошибка")
         trig = await ensure_alarm_trigger(chat_id, uid, preset_key)
         try:
             await menu_ui.edit_menu(query, 
@@ -2924,7 +2953,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         uid = query.from_user.id if query.from_user else 0
         trig = await ensure_alarm_trigger(chat_id, uid, preset_key)
         ok = trig and await patch_trigger(chat_id, int(trig["id"]), {"prompt": ""}, by=uid)
-        await query.answer("Промпт очищен" if ok else "Ошибка")
+        await answer("Промпт очищен" if ok else "Ошибка")
         trig = await ensure_alarm_trigger(chat_id, uid, preset_key)
         try:
             await menu_ui.edit_menu(query, 
@@ -2944,7 +2973,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await r.set(_k_setname(chat_id, uid), "1", ex=300)
         except Exception:
             pass
-        await query.answer()
+        await answer()
         try:
             await menu_ui.edit_menu(query, 
                 "Отправьте следующим сообщением имя агента для этого чата.\n"
@@ -2957,38 +2986,38 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if data == "tg:menu:model":
-        await query.answer()
+        await answer()
         await MODELS.refresh()
         await _refresh(lambda s: _menu_model(s.get("agent_model")))
         return
     if data == "tg:menu:tools":
-        await query.answer()
+        await answer()
         _uid_t = query.from_user.id if query.from_user else 0
         _adm_t = _is_tg_admin(_uid_t)
         await _refresh(lambda s: _menu_tools(s.get("selected_tools"), is_admin=_adm_t))
         return
     if data == "tg:menu:trigger":
-        await query.answer()
+        await answer()
         await _refresh(lambda s: _menu_trigger(s.get("trigger_mode")))
         return
 
     if data.startswith("tg:set:model:"):
         model = data.split(":", 3)[3]
         if not await MODELS.is_known(model):
-            await query.answer("Неизвестная модель", show_alert=True)
+            await answer("Неизвестная модель", show_alert=True)
             return
         ok = await save_chat_settings(chat_id, {"agent_model": model})
-        await query.answer("Сохранено" if ok else "Ошибка")
+        await answer("Сохранено" if ok else "Ошибка")
         await _refresh(lambda s: _menu_model(s.get("agent_model")))
         return
 
     if data.startswith("tg:set:trigger:"):
         trig = data.split(":", 3)[3]
         if trig not in TG_TRIGGERS:
-            await query.answer("Неизвестный триггер", show_alert=True)
+            await answer("Неизвестный триггер", show_alert=True)
             return
         ok = await save_chat_settings(chat_id, {"trigger_mode": trig})
-        await query.answer("Сохранено" if ok else "Ошибка")
+        await answer("Сохранено" if ok else "Ошибка")
         await _refresh(lambda s: _menu_trigger(s.get("trigger_mode")))
         return
 
@@ -3001,7 +3030,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             _allowed_cats |= set(TG_ADMIN_TOOL_CATEGORIES)
         if cat not in _allowed_cats:
             # админская категория для не-админа либо вообще неизвестная
-            await query.answer("Эта категория доступна только админу", show_alert=True)
+            await answer("Эта категория доступна только админу", show_alert=True)
             return
         settings = await get_chat_settings(chat_id)
         sel = set(settings.get("selected_tools") or [])
@@ -3010,11 +3039,11 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             sel.add(cat)
         ok = await save_chat_settings(chat_id, {"selected_tools": sorted(sel)})
-        await query.answer("Сохранено" if ok else "Ошибка")
+        await answer("Сохранено" if ok else "Ошибка")
         await _refresh(lambda s: _menu_tools(s.get("selected_tools"), is_admin=_adm_t))
         return
 
-    await query.answer()
+    await answer()
 
 
 async def _handle_apikey_input(update: Update, context: ContextTypes.DEFAULT_TYPE, raw_text: str):
@@ -3737,7 +3766,8 @@ async def _on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
 async def run_both():
     global _bot_app
     # Поднятые таймауты: дефолт PTB ~5с короток для крупных файлов / медленного TLS к Telegram.
-    _req = HTTPXRequest(
+    # Пул ответов держим тёплым: новое TLS-соединение до Telegram стоит ~1,4 с (tg_net).
+    _req = tg_net.build_request(
         connect_timeout=20.0,
         read_timeout=60.0,
         write_timeout=60.0,
@@ -3748,7 +3778,7 @@ async def run_both():
         .token(TELEGRAM_BOT_TOKEN)
         .concurrent_updates(True)
         .request(_req)
-        .get_updates_request(HTTPXRequest(connect_timeout=20.0, read_timeout=60.0))
+        .get_updates_request(tg_net.build_request(connect_timeout=20.0, read_timeout=60.0))
         .build()
     )
     application.add_handler(TypeHandler(Update, track_member), group=-1)
@@ -3780,11 +3810,17 @@ async def run_both():
         await application.start()
         await application.updater.start_polling(allowed_updates=Update.ALL_TYPES)
         scheduler.start()
+        try:  # соединение уже открыто set_my_commands; замер для лога
+            log.info("tg getMe warm %.0f ms", await tg_net.ping(application.bot))
+        except Exception as e:
+            log.warning("tg warm-up fail: %s", e)
+        warm_task = asyncio.create_task(tg_net.keep_warm(application.bot))
         log.info(f"tg_bot запущен: polling + push API на :{TG_PUSH_PORT} + scheduler "
                  f"(slots 9/13/18 {TG_TZ}, poke {TG_POKE_HOUR_START}-{TG_POKE_HOUR_END} p={TG_POKE_PROBABILITY})")
         try:
             await server.serve()
         finally:
+            warm_task.cancel()
             scheduler.shutdown(wait=False)
             await application.updater.stop()
             await application.stop()

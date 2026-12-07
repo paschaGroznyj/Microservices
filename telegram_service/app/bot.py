@@ -67,8 +67,10 @@ try:  # прод: python app/bot.py (app/ в sys.path); тесты: import app.b
     import apikeys_ui
     import models_catalog
     import emoji_kit
+    import menu_ui
 except ImportError:  # pragma: no cover
-    from app import apikeys_ui, models_catalog, emoji_kit
+    from app import apikeys_ui, models_catalog, emoji_kit, menu_ui
+KIT = emoji_kit.KIT
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 
@@ -2321,19 +2323,25 @@ TG_TRIGGERS = ["mention", "orchestrator"]
 
 
 def _settings_summary(settings: dict) -> str:
-    model = MODELS.label(settings.get("agent_model"))
+    model_id = settings.get("agent_model") or MODELS.default
+    model = MODELS.label(model_id)
     mode = settings.get("trigger_mode") or "orchestrator"
     tools = settings.get("selected_tools") or []
     tools_str = ", ".join(tools) if tools else "нет (только базовые)"
     name = settings.get("agent_name")
     name_str = name.strip() if (name and name.strip()) else "по умолчанию"
     return (
-        "<b>Настройки агента для этого чата</b>\n\n"
+        f"{_lead(KIT.tag('header'))}<b>Настройки агента для этого чата</b>\n\n"
         f"Имя: <code>{name_str}</code>\n"
-        f"Модель: <code>{model}</code>\n"
+        f"Модель: {_lead(KIT.tag('model.' + str(model_id)))}<code>{model}</code>\n"
         f"Триггер: <code>{mode}</code>\n"
         f"Инструменты: <code>{tools_str}</code>"
     )
+
+
+def _lead(tag: str) -> str:
+    """Эмодзи перед текстом: с пробелом, если он есть."""
+    return f"{tag} " if tag else ""
 
 
 SESS_PAGE = 5  # сессий на страницу
@@ -2346,10 +2354,9 @@ def _menu_sessions(items: list[dict], page: int, active_id: str | None) -> Inlin
     chunk = items[start:start + SESS_PAGE]
     rows = [[InlineKeyboardButton("\u2795 Новая сессия", callback_data="tg:sess:new")]]
     for it in chunk:
-        mark = "\u2713 " if str(it.get("id")) == str(active_id) else ""
-        rows.append([InlineKeyboardButton(
-            f"{mark}{_session_title(it)}",
-            callback_data=f"tg:sess:open:{it.get('id')}")])
+        rows.append([menu_ui.choice(
+            _session_title(it), f"tg:sess:open:{it.get('id')}",
+            str(it.get("id")) == str(active_id))])
     nav = []
     if page > 0:
         nav.append(InlineKeyboardButton("\u2b05\ufe0f", callback_data=f"tg:sess:list:{page-1}"))
@@ -2357,27 +2364,26 @@ def _menu_sessions(items: list[dict], page: int, active_id: str | None) -> Inlin
         nav.append(InlineKeyboardButton("\u27a1\ufe0f", callback_data=f"tg:sess:list:{page+1}"))
     if nav:
         rows.append(nav)
-    rows.append([InlineKeyboardButton("\u2039 Назад", callback_data="tg:menu:root")])
+    rows.append([menu_ui.back()])
     return InlineKeyboardMarkup(rows)
 
 
 def _menu_root(settings: dict | None = None, is_admin: bool = False) -> InlineKeyboardMarkup:
-    settings = settings or {}
-    proactive = settings.get("proactive_enabled")
-    if proactive is None:
-        proactive = True
+    """Короткие пункты парами, иконки из слотов menu.* (пустой слот — без иконки)."""
+    b = menu_ui.btn
     rows = [
-        [InlineKeyboardButton("Имя агента", callback_data="tg:menu:name")],
-        [InlineKeyboardButton("Модель", callback_data="tg:menu:model")],
-        [InlineKeyboardButton("Инструменты", callback_data="tg:menu:tools")],
-        [InlineKeyboardButton("Триггер", callback_data="tg:menu:trigger")],
-        [InlineKeyboardButton("Будильники", callback_data="tg:menu:alarms")],
-        [InlineKeyboardButton("\U0001f4ac Сессии", callback_data="tg:sess:list:0")],
-        [InlineKeyboardButton("\U0001f511 Ключи API", callback_data="tg:menu:keys")],
+        [b("Модель", "tg:menu:model", slot="menu.model"),
+         b("Инструменты", "tg:menu:tools", slot="menu.tools")],
+        [b("Триггер", "tg:menu:trigger", slot="menu.triggers"),
+         b("Имя агента", "tg:menu:name", slot="menu.name")],
+        [b("Сессии", "tg:sess:list:0", slot="menu.sessions", emoji="\U0001f4ac"),
+         b("Ключи API", "tg:menu:keys", slot="menu.keys", emoji="\U0001f511")],
+        [b("Будильники", "tg:menu:alarms", slot="menu.alarms")],
     ]
     if is_admin:
-        rows.append([InlineKeyboardButton("🔒 Кто жал /start", callback_data="tg:admin:startlog")])
-    rows.append([InlineKeyboardButton("Закрыть", callback_data="tg:close")])
+        rows.append([b("Кто жал /start", "tg:admin:startlog", slot="menu.startlog",
+                       emoji="\U0001f512")])
+    rows.append([b("Закрыть", "tg:close", slot="ui.close")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -2389,15 +2395,18 @@ def _menu_keys(item: dict | None, error: str | None = None) -> InlineKeyboardMar
                                           callback_data="tg:keys:set")])
         if item:
             rows.append([InlineKeyboardButton("Удалить ключ", callback_data="tg:keys:del")])
-    rows.append([InlineKeyboardButton("‹ Назад", callback_data="tg:menu:root")])
+    rows.append([menu_ui.back()])
     return InlineKeyboardMarkup(rows)
 
 
 def _menu_model(current) -> InlineKeyboardMarkup:
+    """Модели по 2 в ряд, иконки из слотов model.<id>, выбранная — primary + галочка."""
     cur = current or MODELS.default
-    rows = [[InlineKeyboardButton(models_catalog.button_text(m, cur), callback_data=f"tg:set:model:{m.id}")]
+    btns = [menu_ui.choice(models_catalog.item_label(m), f"tg:set:model:{m.id}",
+                           m.id == cur, slot=f"model.{m.id}")
             for m in MODELS.snapshot()]
-    rows.append([InlineKeyboardButton("‹ Назад", callback_data="tg:menu:root")])
+    rows = menu_ui.grid(btns, 2)
+    rows.append([menu_ui.back()])
     return InlineKeyboardMarkup(rows)
 
 
@@ -2412,18 +2421,17 @@ def _menu_tools(selected, is_admin: bool = False) -> InlineKeyboardMarkup:
         label = f"{mark}{c}"
         if c in TG_ADMIN_TOOL_CATEGORIES:
             label = f"{mark}\U0001f512 {c}"  # замок: админ-категория
-        rows.append([InlineKeyboardButton(label, callback_data=f"tg:tool:{c}")])
-    rows.append([InlineKeyboardButton("‹ Назад", callback_data="tg:menu:root")])
+        rows.append(InlineKeyboardButton(label, callback_data=f"tg:tool:{c}"))
+    rows = menu_ui.grid(rows, 2)
+    rows.append([menu_ui.back()])
     return InlineKeyboardMarkup(rows)
 
 
 def _menu_trigger(current) -> InlineKeyboardMarkup:
     cur = current or "orchestrator"
-    rows = []
-    for t in TG_TRIGGERS:
-        mark = "\u2713 " if t == cur else ""
-        rows.append([InlineKeyboardButton(f"{mark}{t}", callback_data=f"tg:set:trigger:{t}")])
-    rows.append([InlineKeyboardButton("‹ Назад", callback_data="tg:menu:root")])
+    rows = menu_ui.grid([menu_ui.choice(t, f"tg:set:trigger:{t}", t == cur)
+                         for t in TG_TRIGGERS], 2)
+    rows.append([menu_ui.back()])
     return InlineKeyboardMarkup(rows)
 
 
@@ -2509,7 +2517,7 @@ def _menu_alarms(settings: dict | None, triggers: list[dict]) -> InlineKeyboardM
         hhmm = (trig or {}).get("time_msk") or default_time
         label = f"{'✅' if active else '⏸'} {title}: {hhmm}"
         rows.append([InlineKeyboardButton(label, callback_data=f"tg:alarm:open:{preset_key}")])
-    rows.append([InlineKeyboardButton("‹ Назад", callback_data="tg:menu:root")])
+    rows.append([menu_ui.back()])
     return InlineKeyboardMarkup(rows)
 
 
@@ -2521,7 +2529,7 @@ def _menu_alarm_detail(preset_key: str, trig: dict | None) -> InlineKeyboardMark
         [InlineKeyboardButton("Промпт", callback_data=f"tg:alarm:edit_prompt:{preset_key}")],
         [InlineKeyboardButton(("Выключить" if active else "Включить"), callback_data=f"tg:alarm:toggle:{preset_key}")],
         [InlineKeyboardButton("Сбросить промпт", callback_data=f"tg:alarm:clear_prompt:{preset_key}")],
-        [InlineKeyboardButton(f"‹ К будильникам ({title})", callback_data="tg:menu:alarms")],
+        [menu_ui.back("tg:menu:alarms", f"К будильникам ({title})")],
     ]
     return InlineKeyboardMarkup(rows)
 
@@ -2530,7 +2538,7 @@ async def _refresh_alarms(query, chat_id: int):
     settings = await get_chat_settings(chat_id)
     triggers = await fetch_chat_triggers(chat_id)
     try:
-        await query.edit_message_text(
+        await menu_ui.edit_menu(query, 
             _settings_summary(settings),
             parse_mode=ParseMode.HTML,
             reply_markup=_menu_alarms(settings, triggers),
@@ -2567,8 +2575,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     settings = await get_chat_settings(chat_id)
     _adm = _is_tg_admin(update.effective_user.id if update.effective_user else 0)
-    await update.message.reply_text(
-        _settings_summary(settings),
+    await menu_ui.reply_menu(
+        update.message, _settings_summary(settings),
         parse_mode=ParseMode.HTML,
         reply_markup=_menu_root(settings, is_admin=_adm),
     )
@@ -2589,7 +2597,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     async def _refresh(kb_fn):
         settings = await get_chat_settings(chat_id)
         try:
-            await query.edit_message_text(
+            await menu_ui.edit_menu(query, 
                 _settings_summary(settings),
                 parse_mode=ParseMode.HTML,
                 reply_markup=kb_fn(settings),
@@ -2621,7 +2629,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             item, err = await apikeys_ui.fetch_status(CHATS_SERVICE_URL, chat_id)
             text = apikeys_ui.keys_text(item, err) + (f"\n\n{note}" if note else "")
             try:
-                await query.edit_message_text(text, parse_mode=ParseMode.HTML,
+                await menu_ui.edit_menu(query, text, parse_mode=ParseMode.HTML,
                                               reply_markup=_menu_keys(item, err))
             except Exception:
                 pass
@@ -2645,7 +2653,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             await query.answer()
             try:
-                await query.edit_message_text(
+                await menu_ui.edit_menu(query, 
                     apikeys_ui.await_text(),
                     reply_markup=InlineKeyboardMarkup(
                         [[InlineKeyboardButton("Отмена", callback_data="tg:keys:cancel")]]))
@@ -2655,7 +2663,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if data == "tg:keys:del":
             await query.answer()
             try:
-                await query.edit_message_text(
+                await menu_ui.edit_menu(query, 
                     "Удалить ключ RouterAPI? Он удалится и из профиля AuGent.",
                     reply_markup=InlineKeyboardMarkup([
                         [InlineKeyboardButton("Да, удалить", callback_data="tg:keys:delok")],
@@ -2698,8 +2706,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             items = sorted(merged.values(), key=lambda x: x.get("ts", 0), reverse=True)
 
             try:
-                await query.edit_message_text(
-                    f"<b>💬 Сессии</b> · всего: {len(items)}\n"
+                await menu_ui.edit_menu(query, 
+                    f"<b>{_lead(KIT.tag('menu.sessions', '💬'))}Сессии</b> · всего: {len(items)}\n"
                     "Текущая отмечена ✓. Переключи или создай новую.",
                     parse_mode=ParseMode.HTML,
                     reply_markup=_menu_sessions(items, page, active),
@@ -2733,8 +2741,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # Новые сверху
             items = sorted(merged.values(), key=lambda x: x.get("ts", 0), reverse=True)
             try:
-                await query.edit_message_text(
-                    f"<b>\U0001f4ac Сессии</b> · всего: {len(items)}\n"
+                await menu_ui.edit_menu(query, 
+                    f"<b>{_lead(KIT.tag('menu.sessions', '💬'))}Сессии</b> · всего: {len(items)}\n"
                     "Создана и выбрана новая сессия \u2713",
                     parse_mode=ParseMode.HTML,
                     reply_markup=_menu_sessions(items, 0, sid),
@@ -2763,8 +2771,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # Новые сверху
             items = sorted(merged.values(), key=lambda x: x.get("ts", 0), reverse=True)
             try:
-                await query.edit_message_text(
-                    f"<b>\U0001f4ac Сессии</b> · всего: {len(items)}\n"
+                await menu_ui.edit_menu(query, 
+                    f"<b>{_lead(KIT.tag('menu.sessions', '💬'))}Сессии</b> · всего: {len(items)}\n"
                     "Переключил активную сессию \u2713",
                     parse_mode=ParseMode.HTML,
                     reply_markup=_menu_sessions(items, 0, sid),
@@ -2796,10 +2804,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 lines.append(f"{mark} <code>{uid}</code> @{uname} · x{cnt} · {ts}")
             body = "\n".join(lines)
         try:
-            await query.edit_message_text(
+            await menu_ui.edit_menu(query, 
                 body, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(
-                    [[InlineKeyboardButton("‹ Назад", callback_data="tg:menu:root")]]),
+                    [[menu_ui.back()]]),
             )
         except Exception:
             pass
@@ -2831,10 +2839,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pass
         await query.answer()
         try:
-            await query.edit_message_text(
+            await menu_ui.edit_menu(query, 
                 "Отправь timezone чата в формате IANA, например: <code>Europe/Moscow</code> или <code>Europe/Samara</code>",
                 parse_mode=ParseMode.HTML,
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("‹ К будильникам", callback_data="tg:menu:alarms")]]),
+                reply_markup=InlineKeyboardMarkup([[menu_ui.back("tg:menu:alarms", "К будильникам")]]),
             )
         except Exception:
             pass
@@ -2846,7 +2854,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         trig = await ensure_alarm_trigger(chat_id, uid, preset_key)
         await query.answer()
         try:
-            await query.edit_message_text(
+            await menu_ui.edit_menu(query, 
                 _settings_summary(await get_chat_settings(chat_id)),
                 parse_mode=ParseMode.HTML,
                 reply_markup=_menu_alarm_detail(preset_key, trig),
@@ -2865,10 +2873,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         log.info(f"[alarmedit SET] key={key} val={val!r}")   # пруф что записалось
         await query.answer()
         try:
-            await query.edit_message_text(
+            await menu_ui.edit_menu(query, 
                 f"Отправь новое время для {ALARM_TITLES.get(preset_key, preset_key)} в формате <code>HH:MM</code> по локальной timezone чата.",
                 parse_mode=ParseMode.HTML,
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("‹ Назад", callback_data=f"tg:alarm:open:{preset_key}")]]),
+                reply_markup=InlineKeyboardMarkup([[menu_ui.back(f"tg:alarm:open:{preset_key}")]]),
             )
         except Exception:
             pass
@@ -2884,10 +2892,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pass
         await query.answer()
         try:
-            await query.edit_message_text(
+            await menu_ui.edit_menu(query, 
                 f"Отправь новый промпт для {ALARM_TITLES.get(preset_key, preset_key)}. Он будет выполнен как custom_prompt триггера.",
                 parse_mode=ParseMode.HTML,
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("‹ Назад", callback_data=f"tg:alarm:open:{preset_key}")]]),
+                reply_markup=InlineKeyboardMarkup([[menu_ui.back(f"tg:alarm:open:{preset_key}")]]),
             )
         except Exception:
             pass
@@ -2902,7 +2910,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.answer("Сохранено" if ok else "Ошибка")
         trig = await ensure_alarm_trigger(chat_id, uid, preset_key)
         try:
-            await query.edit_message_text(
+            await menu_ui.edit_menu(query, 
                 _settings_summary(await get_chat_settings(chat_id)),
                 parse_mode=ParseMode.HTML,
                 reply_markup=_menu_alarm_detail(preset_key, trig),
@@ -2919,7 +2927,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.answer("Промпт очищен" if ok else "Ошибка")
         trig = await ensure_alarm_trigger(chat_id, uid, preset_key)
         try:
-            await query.edit_message_text(
+            await menu_ui.edit_menu(query, 
                 _settings_summary(await get_chat_settings(chat_id)),
                 parse_mode=ParseMode.HTML,
                 reply_markup=_menu_alarm_detail(preset_key, trig),
@@ -2938,7 +2946,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pass
         await query.answer()
         try:
-            await query.edit_message_text(
+            await menu_ui.edit_menu(query, 
                 "Отправьте следующим сообщением имя агента для этого чата.\n"
                 "Например: <code>Макс</code> или <code>Ассистент</code>.\n"
                 "Чтобы сбросить имя — отправьте <code>-</code>.",
@@ -3029,8 +3037,8 @@ async def _handle_apikey_input(update: Update, context: ContextTypes.DEFAULT_TYP
     note = "✅ Ключ сохранён." if ok else f"❌ Не сохранён: {html.escape(err or 'ошибка')}"
     if not deleted:
         note += "\n\nНе получилось удалить сообщение с ключом, удали его вручную."
-    await context.bot.send_message(
-        chat_id, apikeys_ui.keys_text(item, st_err) + "\n\n" + note,
+    await menu_ui.send_menu(
+        context.bot, chat_id, apikeys_ui.keys_text(item, st_err) + "\n\n" + note,
         parse_mode=ParseMode.HTML, reply_markup=_menu_keys(item, st_err))
 
 

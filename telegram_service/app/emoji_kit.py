@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Awaitable, Callable
 
 from telegram import (
@@ -47,9 +48,11 @@ TEXT_LIMIT = 3800  # запас до 4096 на HTML-теги
 SUGGESTED_SLOTS = (
     "header", "model.coder", "model.designer", "model.universal",
     "model.gemini", "model.gigachat", "model.deepseek",
-    "menu.model", "menu.tools", "menu.triggers", "menu.keys",
-    "status.ok", "status.wait", "status.error",
+    "menu.name", "menu.model", "menu.tools", "menu.triggers", "menu.alarms",
+    "menu.sessions", "menu.keys", "menu.startlog",
+    "ui.check", "ui.back", "ui.close",
 )
+SUSPEND_S = 600  # Telegram отверг custom emoji: столько секунд шлём без них
 
 ADMIN_COMMANDS = [
     BotCommand("start", "Запустить бота"),
@@ -121,6 +124,16 @@ class EmojiKit:
     def __init__(self, base: dict[str, str] | None = None):
         self.base = dict(base or {})
         self.map: dict[str, dict] = {s: {"id": i, "fb": ""} for s, i in self.base.items()}
+        self.suspended_until = 0.0
+
+    def suspend(self, seconds: float = SUSPEND_S) -> None:
+        """Telegram отверг custom emoji (Premium владельца кончился и т.п.):
+        на время отдаём обычные эмодзи, чтобы меню не ломались."""
+        self.suspended_until = time.monotonic() + seconds
+
+    @property
+    def active(self) -> bool:
+        return bool(self.map) and time.monotonic() >= self.suspended_until
 
     @classmethod
     def from_env(cls) -> "EmojiKit":
@@ -165,13 +178,19 @@ class EmojiKit:
         return bool(n) or existed
 
     def id(self, slot: str) -> str | None:
+        if time.monotonic() < self.suspended_until:
+            return None
         v = self.map.get(slot)
         return v["id"] if v else None
 
-    def tag(self, slot: str, fallback: str) -> str:
-        """HTML для текста сообщения: custom emoji, если слот задан, иначе fallback."""
+    def tag(self, slot: str, fallback: str = "") -> str:
+        """HTML для текста: custom emoji, если слот задан, иначе fallback (может быть "").
+        Внутри tg-emoji Telegram требует обычный эмодзи: берём fallback, сохранённый
+        при /emoji_set символ или ⭐."""
         eid = self.id(slot)
-        return tg_emoji(eid, fallback) if eid else html.escape(fallback)
+        if not eid:
+            return html.escape(fallback)
+        return tg_emoji(eid, fallback or self.map[slot].get("fb") or "\u2b50")
 
     def button_icon(self, slot: str) -> dict:
         """kwargs для InlineKeyboardButton: {'icon_custom_emoji_id': ...} или {}."""

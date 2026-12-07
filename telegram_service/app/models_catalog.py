@@ -139,8 +139,13 @@ class ModelsCatalog:
         return tag in self.ids()
 
 
+def item_label(item: ModelItem) -> str:
+    """«GPT» или «GPT · недоступна» для упавшей."""
+    tail = " \u00b7 недоступна" if item.up is False else ""
+    return f"{item.label}{tail}"
+
+
 def button_text(item: ModelItem, current: str | None) -> str:
     """«✓ GPT» для выбранной, «GPT · недоступна» для упавшей."""
     mark = "\u2713 " if item.id == current else ""
-    tail = " \u00b7 недоступна" if item.up is False else ""
-    return f"{mark}{item.label}{tail}"
+    return f"{mark}{item_label(item)}"

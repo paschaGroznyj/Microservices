@@ -110,3 +110,26 @@ def test_all_payloads_fit_max_limit(attachments):
     for b in buttons(attachments):
         assert len(b["payload"].encode("utf-8")) <= 64
 
+
+
+# ---------- раскладка по 2 в ряд ----------
+
+def _rows(attachments):
+    return attachments[0]["payload"]["buttons"]
+
+
+def test_menu_root_pairs():
+    texts = [[b["text"] for b in r] for r in _rows(menu_root(is_admin=False))]
+    assert texts == [["Модель", "Инструменты"], ["Триггер", "Имя агента"],
+                     ["\U0001f4ac Сессии", "\U0001f511 Ключи API"], ["Будильники"], ["Закрыть"]]
+
+
+def test_menu_model_two_per_row():
+    rows = _rows(menu_model("coder"))
+    assert all(len(r) <= 2 for r in rows[:-1]) and len(rows[-1]) == 1
+    assert rows[-1][0]["payload"] == "max:menu:root"
+
+
+def test_menu_trigger_one_row():
+    rows = _rows(menu_trigger("mention"))
+    assert [[b["text"] for b in r] for r in rows] == [["✓ mention", "orchestrator"], ["‹ Назад"]]

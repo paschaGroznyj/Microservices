@@ -33,6 +33,11 @@ def _btn(text: str, payload: str) -> dict:
     return {"type": "callback", "text": text, "payload": payload}
 
 
+def grid(buttons: list[dict], cols: int = 2) -> list[list[dict]]:
+    """Раскладка по cols кнопок в ряд, как в Telegram-меню."""
+    return [buttons[i:i + cols] for i in range(0, len(buttons), cols)]
+
+
 def keyboard(rows: list[list[dict]]) -> list[dict]:
     """Оборачивает матрицу кнопок в attachments для send/edit."""
     return [{"type": "inline_keyboard", "payload": {"buttons": rows}}]
@@ -56,13 +61,10 @@ def settings_summary(settings: dict) -> str:
 
 def menu_root(is_admin: bool = False) -> list[dict]:
     rows = [
-        [_btn("Имя агента", "max:menu:name")],
-        [_btn("Модель", "max:menu:model")],
-        [_btn("Инструменты", "max:menu:tools")],
-        [_btn("Триггер", "max:menu:trigger")],
+        [_btn("Модель", "max:menu:model"), _btn("Инструменты", "max:menu:tools")],
+        [_btn("Триггер", "max:menu:trigger"), _btn("Имя агента", "max:menu:name")],
+        [_btn("\U0001f4ac Сессии", "max:sess:list:0"), _btn("\U0001f511 Ключи API", "max:menu:keys")],
         [_btn("Будильники", "max:menu:alarms")],
-        [_btn("\U0001f4ac Сессии", "max:sess:list:0")],
-        [_btn("\U0001f511 Ключи API", "max:menu:keys")],
     ]
     if is_admin:
         rows.append([_btn("\U0001f512 Кто жал /start", "max:admin:startlog")])
@@ -132,7 +134,7 @@ def menu_alarm_detail(preset_key: str, trig: dict | None) -> list[dict]:
 
 def menu_model(current) -> list[dict]:
     cur = current or MODELS.default
-    rows = [[_btn(button_text(m, cur), f"max:set:model:{m.id}")] for m in MODELS.snapshot()]
+    rows = grid([_btn(button_text(m, cur), f"max:set:model:{m.id}") for m in MODELS.snapshot()], 2)
     rows.append([_btn("‹ Назад", "max:menu:root")])
     return keyboard(rows)
 
@@ -146,15 +148,16 @@ def menu_tools(selected, is_admin: bool = False) -> list[dict]:
     for c in cats:
         box = "☑ " if c in sel else "☐ "
         label = f"{box}🔒 {c}" if c in MAX_ADMIN_TOOL_CATEGORIES else f"{box}{c}"
-        rows.append([_btn(label, f"max:tool:{c}")])
+        rows.append(_btn(label, f"max:tool:{c}"))
+    rows = grid(rows, 2)
     rows.append([_btn("‹ Назад", "max:menu:root")])
     return keyboard(rows)
 
 
 def menu_trigger(current) -> list[dict]:
     cur = current or "orchestrator"
-    rows = [[_btn(f"{'✓ ' if t == cur else ''}{t}", f"max:set:trigger:{t}")]
-            for t in MAX_TRIGGERS]
+    rows = grid([_btn(f"{'✓ ' if t == cur else ''}{t}", f"max:set:trigger:{t}")
+                 for t in MAX_TRIGGERS], 2)
     rows.append([_btn("‹ Назад", "max:menu:root")])
     return keyboard(rows)
 

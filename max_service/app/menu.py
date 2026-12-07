@@ -11,8 +11,17 @@ callback_data у MAX зовётся payload (<=64 байта по контрак
 """
 from __future__ import annotations
 
-MAX_MODELS = ["coder", "designer", "universal", "gemini"]
-MAX_MODEL_LABELS = {"coder": "GPT", "designer": "Claude", "universal": "GLM", "gemini": "Gemini"}
+import os
+
+try:  # прод: from app.menu; тесты: pythonpath=app
+    from app.models_catalog import ModelsCatalog, button_text
+except ImportError:  # pragma: no cover
+    from models_catalog import ModelsCatalog, button_text
+
+# Модели агента: список и подписи из agent_service (/internal/models),
+# доступность из /internal/providers_status. Перед menu_model() вызывай
+# await MODELS.refresh(); до первого ответа агента в снимке DEFAULT_MODELS.
+MODELS = ModelsCatalog(os.getenv("AGENT_SERVICE_URL", "http://127.0.0.1:9001"))
 MAX_TRIGGERS = ["mention", "orchestrator"]
 # media_gen доступна всем: генерация идёт на личном ключе RouterAPI (раздел «Ключи API» в /start).
 MAX_TOOL_CATEGORIES = ["internet", "content", "sessions", "media_gen"]
@@ -30,8 +39,7 @@ def keyboard(rows: list[list[dict]]) -> list[dict]:
 
 
 def settings_summary(settings: dict) -> str:
-    model = settings.get("agent_model") or "coder"
-    model_label = MAX_MODEL_LABELS.get(model, model)
+    model_label = MODELS.label(settings.get("agent_model"))
     mode = settings.get("trigger_mode") or "orchestrator"
     tools = settings.get("selected_tools") or []
     tools_str = ", ".join(tools) if tools else "нет (только базовые)"
@@ -123,9 +131,8 @@ def menu_alarm_detail(preset_key: str, trig: dict | None) -> list[dict]:
 
 
 def menu_model(current) -> list[dict]:
-    cur = current or "coder"
-    rows = [[_btn(f"{'✓ ' if m == cur else ''}{MAX_MODEL_LABELS.get(m, m)}", f"max:set:model:{m}")]
-            for m in MAX_MODELS]
+    cur = current or MODELS.default
+    rows = [[_btn(button_text(m, cur), f"max:set:model:{m.id}")] for m in MODELS.snapshot()]
     rows.append([_btn("‹ Назад", "max:menu:root")])
     return keyboard(rows)
 

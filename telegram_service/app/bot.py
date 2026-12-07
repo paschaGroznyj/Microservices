@@ -65,8 +65,9 @@ from pydantic import BaseModel
 
 try:  # прод: python app/bot.py (app/ в sys.path); тесты: import app.bot
     import apikeys_ui
+    import models_catalog
 except ImportError:  # pragma: no cover
-    from app import apikeys_ui
+    from app import apikeys_ui, models_catalog
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 
@@ -2267,9 +2268,9 @@ def extract_urls_from_message(msg: Message) -> list[str]:
 
 CATCHPM_URL = os.environ.get("CATCHPM_URL", "https://catchpm.cds.uva-advanced.ru")
 
-# Доступные модели агента (без админских). Ключ = agent_model в БД.
-TG_MODELS = ["coder", "designer", "universal", "gemini"]
-TG_MODEL_LABELS = {"coder": "GPT", "designer": "Claude", "universal": "GLM", "gemini": "Gemini"}
+# Модели агента: список и подписи из agent_service (/internal/models),
+# доступность из /internal/providers_status. Ключ = agent_model в БД.
+MODELS = models_catalog.ModelsCatalog(AGENT_SERVICE_URL)
 
 # Тул-категории, которые можно включать из телеги. Админская категория
 # намеренно ОТСУТСТВУЕТ — из телеги её включить нельзя.
@@ -2319,7 +2320,7 @@ TG_TRIGGERS = ["mention", "orchestrator"]
 
 
 def _settings_summary(settings: dict) -> str:
-    model = TG_MODEL_LABELS.get(settings.get("agent_model")) or "coder"
+    model = MODELS.label(settings.get("agent_model"))
     mode = settings.get("trigger_mode") or "orchestrator"
     tools = settings.get("selected_tools") or []
     tools_str = ", ".join(tools) if tools else "нет (только базовые)"
@@ -2392,12 +2393,9 @@ def _menu_keys(item: dict | None, error: str | None = None) -> InlineKeyboardMar
 
 
 def _menu_model(current) -> InlineKeyboardMarkup:
-    cur = current or "coder"
-    rows = []
-    for m in TG_MODELS:
-        mark = "\u2713 " if m == cur else ""
-        label = TG_MODEL_LABELS.get(m, m)
-        rows.append([InlineKeyboardButton(f"{mark}{label}", callback_data=f"tg:set:model:{m}")])
+    cur = current or MODELS.default
+    rows = [[InlineKeyboardButton(models_catalog.button_text(m, cur), callback_data=f"tg:set:model:{m.id}")]
+            for m in MODELS.snapshot()]
     rows.append([InlineKeyboardButton("‹ Назад", callback_data="tg:menu:root")])
     return InlineKeyboardMarkup(rows)
 
@@ -2951,6 +2949,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data == "tg:menu:model":
         await query.answer()
+        await MODELS.refresh()
         await _refresh(lambda s: _menu_model(s.get("agent_model")))
         return
     if data == "tg:menu:tools":
@@ -2966,7 +2965,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data.startswith("tg:set:model:"):
         model = data.split(":", 3)[3]
-        if model not in TG_MODELS:
+        if not await MODELS.is_known(model):
             await query.answer("Неизвестная модель", show_alert=True)
             return
         ok = await save_chat_settings(chat_id, {"agent_model": model})

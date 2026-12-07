@@ -1,8 +1,9 @@
 import pytest
 
+from models_catalog import DEFAULT_MODELS
+
 from menu import (
     MAX_ADMIN_TOOL_CATEGORIES,
-    MAX_MODELS,
     MAX_TOOL_CATEGORIES,
     MAX_TRIGGERS,
     _btn,
@@ -69,8 +70,8 @@ def test_menu_model_none_falls_back_to_coder():
 
 def test_menu_model_has_all_models_and_back_button():
     payloads = [b["payload"] for b in buttons(menu_model("coder"))]
-    for m in MAX_MODELS:
-        assert f"max:set:model:{m}" in payloads
+    for m in DEFAULT_MODELS:
+        assert f"max:set:model:{m.id}" in payloads
     assert payloads[-1] == "max:menu:root"
 
 

@@ -164,7 +164,9 @@
     return '<span class="chat-av tgx-av' + (cls ? ' ' + cls : '') + '" data-tone="' + toneOf(cid) + '" aria-hidden="true">' +
       (ini ? esc(ini) : (type === 'group' ? IC.group : IC.user)) + '</span>';
   }
-  function chatName(c) { var s = (c && c.settings) || {}; return s.agent_name || ''; }
+  // В списке и шапке окна — название чата, если задано, иначе имя агента.
+  function titleOf(s) { return ((s && s.chat_title) || '').trim() || (s && s.agent_name) || ''; }
+  function chatName(c) { return titleOf(c && c.settings); }
   function mdlSvg(m) { return String(m.svg || '').replace(/\swidth="\d+"\s+height="\d+"/, ''); }
   function isSheet() { return window.innerWidth <= 600; }
   function cnt(t) { var n = (t || '').length; return n >= 1000 ? (n / 1000).toFixed(1).replace('.', ',') + 'K зн.' : n + ' зн.'; }
@@ -308,8 +310,8 @@
     var head = '<div class="tgx-hd"><div class="tgx-ttl">' + (ed ? 'Настройки чата' : 'Встроить чат') + '</div>' +
       '<button type="button" class="tgx-x" id="tgc-modal-close" aria-label="Закрыть">' + IC.close + '</button></div>';
     var who = ed
-      ? '<div class="tgx-who">' + avHtml(ed, t, f.agent_name, 'tgx-av--lg') +
-          '<div class="tgx-who-tx"><div class="tgx-who-nm" data-who-nm>' + (f.agent_name ? esc(f.agent_name) : '<span class="is-empty">Без имени</span>') + '</div>' +
+      ? '<div class="tgx-who">' + avHtml(ed, t, titleOf(f), 'tgx-av--lg') +
+          '<div class="tgx-who-tx"><div class="tgx-who-nm" data-who-nm>' + (titleOf(f) ? esc(titleOf(f)) : '<span class="is-empty">Без имени</span>') + '</div>' +
           '<div class="tgx-who-l2"><button type="button" class="tgx-idc" data-copy="' + esc(ed) + '" title="Скопировать ID"><span>' + esc(ed) + '</span>' + IC.copy + '</button>' +
           '<span class="tgx-ty">' + typeRu(t) + '</span></div></div></div>'
       : howHtml(o.platform) +
@@ -330,8 +332,12 @@
       : '<div class="tgx-ln is-off"><div class="tgx-ln-tx"><span>' + IC.cal + 'Расписание</span><span class="tgx-hint">Доступно после сохранения чата</span></div></div>';
     var body =
       who +
-      (ed ? '<label class="tgx-fl"><span class="tgx-lb">Имя агента</span>' : '<label class="tgx-fl"><span class="tgx-lb">Имя агента</span>') +
-        '<input class="tgc-input" id="tgc-agentname" type="text" placeholder="AuGent по умолчанию" value="' + esc(f.agent_name || '') + '"/></label>' +
+      '<label class="tgx-fl"><span class="tgx-lb">Название чата</span>' +
+        '<input class="tgc-input" id="tgc-chattitle" type="text" maxlength="64" autocomplete="off" placeholder="Например: Отдел аудита" value="' + esc(f.chat_title || '') + '"/>' +
+        '<span class="tgx-hint">Видно только в этом списке, боту не передаётся</span></label>' +
+      '<label class="tgx-fl"><span class="tgx-lb">Имя агента</span>' +
+        '<input class="tgc-input" id="tgc-agentname" type="text" placeholder="AuGent по умолчанию" value="' + esc(f.agent_name || '') + '"/>' +
+        '<span class="tgx-hint">Так агент представляется в чате</span></label>' +
       '<div class="tgx-fl"><span class="tgx-lb">Модель</span><div class="tgx-seg" role="radiogroup" aria-label="Модель">' + seg + '</div></div>' +
       '<div class="tgx-fl"><span class="tgx-lb">Инструменты</span>' +
         '<div class="tgc-dd tgx-dd" id="tgc-dd-tools"><button class="tgc-dd-toggle tgx-ddt" type="button" aria-haspopup="menu">' +
@@ -383,8 +389,12 @@
     if (pr) pr.addEventListener('input', function () { var c = ov.querySelector('[data-cnt]'); if (c) c.textContent = cnt(pr.value); fitPrompt(ov); });
     var cid = ov.querySelector('#tgc-chatid');
     if (cid) cid.addEventListener('input', function () { var el = ov.querySelector('[data-cid-type]'); if (el) el.textContent = cid.value.trim() ? typeRu(chatType(cid.value)) : ''; });
-    var an = ov.querySelector('#tgc-agentname'), nm = ov.querySelector('[data-who-nm]');
-    if (an && nm) an.addEventListener('input', function () { nm.innerHTML = an.value ? esc(an.value) : '<span class="is-empty">Без имени</span>'; });
+    var an = ov.querySelector('#tgc-agentname'), ct = ov.querySelector('#tgc-chattitle'), nm = ov.querySelector('[data-who-nm]');
+    function syncWho() {
+      var v = titleOf({ chat_title: ct ? ct.value : '', agent_name: an ? an.value : '' });
+      nm.innerHTML = v ? esc(v) : '<span class="is-empty">Без имени</span>';
+    }
+    if (nm) [an, ct].forEach(function (el) { if (el) el.addEventListener('input', syncWho); });
     var del = ov.querySelector('[data-del]'); if (del) del.addEventListener('click', h.del);
     ov.querySelectorAll('[data-sub]').forEach(function (b) { b.addEventListener('click', function () { h.sub(true); }); });
     ov.querySelectorAll('[data-subx]').forEach(function (b) { b.addEventListener('click', function () { h.sub(false); }); });

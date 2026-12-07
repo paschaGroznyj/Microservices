@@ -26,7 +26,7 @@ from typing import Optional
 import httpx
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import messenger_limits
 
@@ -50,6 +50,7 @@ class MaxChatUpsert(BaseModel):
     chat_id: str
     system_prompt: Optional[str] = None
     agent_name: Optional[str] = None
+    chat_title: Optional[str] = Field(None, max_length=64)  # только для веб-UI
     agent_model: Optional[str] = None
     selected_tools: Optional[list] = None
     trigger_mode: Optional[str] = None
@@ -61,6 +62,7 @@ class MaxChatUpsert(BaseModel):
 class MaxSettingsUpdate(BaseModel):
     system_prompt: Optional[str] = None
     agent_name: Optional[str] = None
+    chat_title: Optional[str] = Field(None, max_length=64)  # только для веб-UI
     agent_model: Optional[str] = None
     selected_tools: Optional[list] = None
     trigger_mode: Optional[str] = None

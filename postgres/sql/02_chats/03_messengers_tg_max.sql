@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS telegram_chat_settings (
                            REFERENCES telegram_chats(chat_id) ON DELETE CASCADE,
     system_prompt          TEXT,
     agent_name             TEXT,
+    chat_title             TEXT,  -- подпись чата только для веб-UI, боту не передаётся
     agent_model            TEXT,
     selected_tools         JSONB,
     trigger_mode           TEXT NOT NULL DEFAULT 'orchestrator', -- 'mention' | 'orchestrator' | 'every'
@@ -35,6 +36,8 @@ CREATE TABLE IF NOT EXISTS telegram_chat_settings (
 -- CREATE TABLE IF NOT EXISTS does not upgrade existing deployments.
 ALTER TABLE telegram_chat_settings
     ADD COLUMN IF NOT EXISTS current_session_id TEXT;
+ALTER TABLE telegram_chat_settings
+    ADD COLUMN IF NOT EXISTS chat_title TEXT;
 
 -- UUID or the group's own physical ID (pre-session history); upgrade the UUID column.
 DO $$
@@ -134,6 +137,7 @@ CREATE TABLE IF NOT EXISTS max_chat_settings (
                            REFERENCES max_chats(chat_id) ON DELETE CASCADE,
     system_prompt          TEXT,
     agent_name             TEXT,
+    chat_title             TEXT,  -- подпись чата только для веб-UI, боту не передаётся
     agent_model            TEXT,
     selected_tools         JSONB,
     trigger_mode           TEXT DEFAULT 'mention',
@@ -147,6 +151,8 @@ CREATE TABLE IF NOT EXISTS max_chat_settings (
 -- CREATE TABLE IF NOT EXISTS does not upgrade existing deployments.
 ALTER TABLE max_chat_settings
     ADD COLUMN IF NOT EXISTS current_session_id TEXT;
+ALTER TABLE max_chat_settings
+    ADD COLUMN IF NOT EXISTS chat_title TEXT;
 
 -- UUID or the group's own physical ID (pre-session history); upgrade the UUID column.
 DO $$

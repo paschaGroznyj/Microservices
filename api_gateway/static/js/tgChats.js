@@ -60,6 +60,7 @@
   var DEFAULTS = {
     system_prompt: '',
     agent_name: '',
+    chat_title: '',
     agent_model: 'coder',
     selected_tools: ['internet', 'content', 'sessions'],
     trigger_mode: 'mention',
@@ -117,6 +118,7 @@
       chat_id: chat.chat_id,
       system_prompt: s.system_prompt || '',
       agent_name: s.agent_name || '',
+      chat_title: s.chat_title || '',
       agent_model: s.agent_model || DEFAULTS.agent_model,
       selected_tools: Array.isArray(s.selected_tools) ? s.selected_tools.slice() : DEFAULTS.selected_tools.slice(),
       trigger_mode: s.trigger_mode || DEFAULTS.trigger_mode,
@@ -476,6 +478,8 @@
     if (prEl) prEl.addEventListener('input', function (e) { _form.system_prompt = e.target.value; });
     var anEl = _modalOverlay.querySelector('#tgc-agentname');
     if (anEl) anEl.addEventListener('input', function (e) { _form.agent_name = e.target.value; });
+    var ctEl = _modalOverlay.querySelector('#tgc-chattitle');
+    if (ctEl) ctEl.addEventListener('input', function (e) { _form.chat_title = e.target.value; });
 
     var saveBtn = _modalOverlay.querySelector('#tgc-save');
     if (saveBtn) saveBtn.addEventListener('click', onSave);
@@ -643,6 +647,7 @@
     var payload = {
       system_prompt: _form.system_prompt,
       agent_name: _form.agent_name,
+      chat_title: (_form.chat_title || '').trim(),
       agent_model: _form.agent_model,
       selected_tools: _form.selected_tools,
       trigger_mode: _form.trigger_mode,

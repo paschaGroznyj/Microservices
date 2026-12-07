@@ -58,7 +58,8 @@ def test_startup_adds_column_idempotently(database):
     # Автор триггера: источник id (web | tg | max) для прав автотриггера.
     triggers = "telegram_triggers" if provider == "telegram" else "max_triggers"
     assert calls[2] == f"ALTER TABLE {triggers} ADD COLUMN IF NOT EXISTS added_by_source TEXT"
-    assert len(calls) == 3
+    # Последним — название чата для веб-UI.
+    assert calls[-1] == f"ALTER TABLE {provider}_chat_settings ADD COLUMN IF NOT EXISTS chat_title TEXT"
 
 
 def test_settings_whitelist_does_not_allow_session_bypass(database):

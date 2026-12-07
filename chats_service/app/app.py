@@ -644,6 +644,7 @@ class TgChatIn(BaseModel):
     # Опционально: настройки, применяемые сразу при встраивании (из CatchPM UI).
     system_prompt: str | None = None
     agent_name: str | None = None
+    chat_title: str | None = None
     agent_model: str | None = None
     selected_tools: list | None = None
     trigger_mode: str | None = None
@@ -656,6 +657,7 @@ class TgChatIn(BaseModel):
 class TgSettingsIn(BaseModel):
     system_prompt: str | None = None
     agent_name: str | None = None
+    chat_title: str | None = None
     agent_model: str | None = None
     selected_tools: list | None = None
     trigger_mode: str | None = None
@@ -714,6 +716,7 @@ async def tg_add_chat(body: TgChatIn):
         k: v for k, v in {
             "system_prompt": body.system_prompt,
             "agent_name": body.agent_name,
+            "chat_title": body.chat_title,
             "agent_model": body.agent_model,
             "selected_tools": body.selected_tools,
             "trigger_mode": body.trigger_mode,
@@ -1036,6 +1039,7 @@ class MaxChatIn(BaseModel):
     added_by_user_id: int | None = None
     system_prompt: str | None = None
     agent_name: str | None = None
+    chat_title: str | None = None
     agent_model: str | None = None
     selected_tools: list | None = None
     trigger_mode: str | None = None
@@ -1047,6 +1051,7 @@ class MaxChatIn(BaseModel):
 class MaxSettingsIn(BaseModel):
     system_prompt: str | None = None
     agent_name: str | None = None
+    chat_title: str | None = None
     agent_model: str | None = None
     selected_tools: list | None = None
     trigger_mode: str | None = None
@@ -1070,6 +1075,7 @@ async def max_add_chat(body: MaxChatIn):
         k: v for k, v in {
             "system_prompt": body.system_prompt,
             "agent_name": body.agent_name,
+            "chat_title": body.chat_title,
             "agent_model": body.agent_model,
             "selected_tools": body.selected_tools,
             "trigger_mode": body.trigger_mode,

@@ -58,7 +58,7 @@ END $$""",
 )
 
 _SETTINGS_FIELDS = {
-    "system_prompt", "agent_name", "agent_model", "selected_tools",
+    "system_prompt", "agent_name", "chat_title", "agent_model", "selected_tools",
     "trigger_mode", "orchestrator_context_n", "proactive_enabled", "timezone_name",
 }
 
@@ -106,6 +106,11 @@ class MaxDB:
             )
             for q in MAX_MEMBERS_SCHEMA_SQL:
                 await conn.execute(q)
+            # Название чата для веб-UI (в /start бота не показывается).
+            await conn.execute(
+                "ALTER TABLE max_chat_settings "
+                "ADD COLUMN IF NOT EXISTS chat_title TEXT"
+            )
 
     async def upsert_chat(self, chat_id: str, added_by_user_id: int | None) -> dict:
         chat_id = str(chat_id).strip()
@@ -157,7 +162,7 @@ class MaxDB:
             base = """
                 SELECT c.chat_id, c.chat_type, c.is_active, c.added_by_user_id,
                        c.created_at, c.updated_at,
-                       s.system_prompt, s.agent_name, s.agent_model,
+                       s.system_prompt, s.agent_name, s.chat_title, s.agent_model,
                        s.selected_tools, s.trigger_mode,
                        s.orchestrator_context_n, s.proactive_enabled, s.timezone_name
                 FROM max_chats c
@@ -179,6 +184,7 @@ class MaxDB:
             d["settings"] = {
                 "system_prompt": d.pop("system_prompt", None),
                 "agent_name": d.pop("agent_name", None),
+                "chat_title": d.pop("chat_title", None),
                 "agent_model": d.pop("agent_model", None),
                 "selected_tools": d.pop("selected_tools", None),
                 "trigger_mode": d.pop("trigger_mode", None),

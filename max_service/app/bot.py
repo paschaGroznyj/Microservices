@@ -21,6 +21,7 @@ ENV:
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import os
@@ -147,7 +148,7 @@ _bot_id: int | None = None
 _bot_name: str | None = None
 _bot_username: str | None = None
 
-api = FastAPI(title="MAX Bot Push API")
+api = FastAPI(title="MAX Bot Push API", telemetry={"logs": False})
 
 
 # ══════════════════════════════════════════════════════════════
@@ -1496,6 +1497,183 @@ async def max_reasoning(req: ReasoningRequest):
         return {"ok": True}
     except Exception as e:
         log.debug(f"[max-reasoning] edit fail chat={req.chat_id}: {e}")
+        return {"ok": False, "error": str(e)}
+
+
+# ── Фоновые задачи агента (submit_task): статус в чате и побудка ──────────────
+# Как в telegram_service: chats-consumer (task_consumer) шлёт сюда события задачи.
+# Одна задача = одно сообщение: первое событие его создаёт, следующие редактируют.
+# Связка task_id -> mid лежит в Redis (переживает рестарт бота).
+MAX_TASK_EDIT_S = float(os.getenv("MAX_TASK_EDIT_S", "5"))      # не чаще одной правки прогресса
+MAX_TASK_TTL = int(os.getenv("MAX_TASK_TTL", str(6 * 3600)))
+TASK_DONE = ("completed", "failed", "cancelled")
+_task_locks: dict[str, asyncio.Lock] = {}
+_task_last: dict[str, tuple[float, str]] = {}   # key -> (время правки, текст)
+
+
+class TaskStatusRequest(BaseModel):
+    chat_id: int
+    task_id: str
+    label: str | None = None
+    status: str = "pending"
+    progress: dict | None = None
+    stages: list | None = None
+    elapsed_ms: int | None = None
+    error: str | None = None
+    awaiting_user: bool = False
+
+
+class TaskWakeRequest(BaseModel):
+    chat_id: int
+    request_id: str | None = None
+    labels: list[str] = []
+
+
+def _k_task(chat_id, task_id) -> str:
+    return f"max:task:{chat_id}:{task_id}"
+
+
+def _fmt_duration(ms) -> str:
+    try:
+        sec = max(0, int(ms) // 1000)
+    except (TypeError, ValueError):
+        return ""
+    if sec < 60:
+        return f"{sec} с"
+    m, sec = divmod(sec, 60)
+    if m < 60:
+        return f"{m} мин {sec} с" if sec else f"{m} мин"
+    h, m = divmod(m, 60)
+    return f"{h} ч {m} мин" if m else f"{h} ч"
+
+
+def render_task_status(req: TaskStatusRequest) -> str:
+    """HTML-текст сообщения о задаче для текущего статуса (тот же, что в TG)."""
+    label = html.escape((req.label or req.task_id or "задача")[:120])
+    st = (req.status or "pending").lower()
+    took = _fmt_duration(req.elapsed_ms) if req.elapsed_ms else ""
+    if st == "completed":
+        lines = [f"✅ Задача «{label}» выполнена" + (f" за {took}" if took else "")]
+        if req.awaiting_user:
+            lines.append("Напишите мне, чтобы я разобрал результат.")
+        return "\n".join(lines)
+    if st == "failed":
+        lines = [f"❌ Задача «{label}» завершилась с ошибкой" + (f" через {took}" if took else "")]
+        err = (req.error or "").strip()
+        if err:
+            lines.append(f"<i>{html.escape(err[:300])}</i>")
+        if req.awaiting_user:
+            lines.append("Напишите мне, чтобы я разобрал результат.")
+        return "\n".join(lines)
+    if st == "cancelled":
+        return f"⏹ Задача «{label}» отменена"
+    if st == "pending":
+        return f"⏳ Задача «{label}» поставлена на исполнение"
+    lines = [f"▶️ Задача «{label}» выполняется"]
+    stages = [x for x in (req.stages or []) if isinstance(x, dict)]
+    if stages:
+        cur = next((i for i, x in enumerate(stages) if x.get("status") in ("active", "running")), None)
+        if cur is None:
+            cur = sum(1 for x in stages if x.get("status") in ("done", "completed", "skipped")) - 1
+        if 0 <= cur < len(stages):
+            title = html.escape(str(stages[cur].get("title") or "")[:80])
+            lines.append(f"Этап {cur + 1}/{len(stages)}" + (f": {title}" if title else ""))
+    prog = req.progress or {}
+    pct, ptext = prog.get("percent"), (prog.get("text") or "").strip()
+    tail = []
+    if isinstance(pct, (int, float)):
+        tail.append(f"{int(pct)}%")
+    if ptext:
+        tail.append(html.escape(ptext[:80]))
+    if tail:
+        lines.append(" · ".join(tail))
+    if took:
+        lines.append(f"⏱ {took}")
+    return "\n".join(lines)
+
+
+@api.post("/max/task_status")
+async def max_task_status(req: TaskStatusRequest):
+    """Создать или обновить сообщение о фоновой задаче. Ошибки не критичны — гасим."""
+    if client is None:
+        return {"ok": False, "error": "bot not ready"}
+    key = _k_task(req.chat_id, req.task_id)
+    final = (req.status or "").lower() in TASK_DONE
+    text = render_task_status(req)
+    lock = _task_locks.setdefault(key, asyncio.Lock())
+    async with lock:
+        try:
+            last = _task_last.get(key)
+            now = time.monotonic()
+            if last and last[1] == text:
+                return {"ok": True, "skipped": "same"}
+            if last and not final and now - last[0] < MAX_TASK_EDIT_S:
+                return {"ok": True, "skipped": "throttle"}
+            r = await get_redis()
+            mid = None
+            try:
+                mid = await r.get(key)
+            except Exception as e:
+                log.warning(f"[max-task] redis get fail {key}: {e}")
+            if mid:
+                try:
+                    await client.edit_message(mid, text, fmt="html")
+                    _task_last[key] = (now, text)
+                    return {"ok": True, "message_id": mid}
+                except Exception as e:
+                    if "not modified" in str(e).lower():
+                        _task_last[key] = (now, text)
+                        return {"ok": True, "skipped": "same"}
+                    log.warning(f"[max-task] edit fail chat={req.chat_id} task={req.task_id}: {e}")
+                    if not final:
+                        return {"ok": False, "error": str(e)}
+                    # сообщение удалили / не редактируется — итог шлём новым
+            resp = await client.send_message(text=text, chat_id=req.chat_id, fmt="html", notify=False)
+            mid = _extract_mid(resp)
+            _task_last[key] = (now, text)
+            if mid:
+                try:
+                    await r.set(key, str(mid), ex=MAX_TASK_TTL)
+                except Exception as e:
+                    log.warning(f"[max-task] redis set fail {key}: {e}")
+            log.info(f"[max-task] chat={req.chat_id} task={req.task_id} status={req.status} mid={mid}")
+            return {"ok": True, "message_id": mid}
+        except Exception as e:
+            log.warning(f"[max-task] status fail chat={req.chat_id} task={req.task_id}: {e}")
+            return {"ok": False, "error": str(e)}
+        finally:
+            if final:
+                _task_locks.pop(key, None)
+                _task_last.pop(key, None)
+
+
+@api.post("/max/task_wake")
+async def max_task_wake(req: TaskWakeRequest):
+    """Агента разбудили результатом задачи: плашка «Проверяю результат…».
+
+    Плашка регистрируется как «Думаю...» (_thinking_messages), поэтому /max/reasoning
+    и финальный push_message работают как при обычном вопросе: ответ агента заменит её.
+    """
+    if client is None:
+        return {"ok": False, "error": "bot not ready"}
+    if req.chat_id in _thinking_messages:
+        return {"ok": True, "skipped": "thinking exists"}
+    labels = [html.escape(str(x)[:80]) for x in (req.labels or []) if x][:5]
+    if len(labels) > 1:
+        what = "задач " + ", ".join(f"«{x}»" for x in labels)
+    elif labels:
+        what = f"задачи «{labels[0]}»"
+    else:
+        what = "задачи"
+    try:
+        resp = await client.send_message(text=f"🔎 Проверяю результат {what}…",
+                                         chat_id=req.chat_id, fmt="html")
+        mid = _extract_mid(resp)
+        if mid:
+            _thinking_messages[req.chat_id] = mid
+        return {"ok": True, "message_id": mid}
+    except Exception as e:
+        log.warning(f"[max-task] wake fail chat={req.chat_id}: {e}")
         return {"ok": False, "error": str(e)}
 
 

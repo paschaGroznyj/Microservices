@@ -14,6 +14,7 @@ import os
 import uuid
 
 import httpx
+from app.agent.common.sandbox_auth import sandbox_headers
 from langchain.tools import tool
 
 log = logging.getLogger(__name__)
@@ -35,6 +36,8 @@ def _owner(ctx: dict) -> dict:
         "context_size": ctx.get("context_size") or "medium",
         "gateway_target": ctx.get("gateway_target") or "main",
         "request_id": ctx.get("request_id"),
+        # мессенджеры: физический чат для статуса и побудки (chat_id там — session_id)
+        "tg_chat_id": str(ctx["tg_chat_id"]) if ctx.get("tg_chat_id") else None,
     }
 
 
@@ -130,7 +133,7 @@ def make_submit_tools(agent):
             "changed_files": changed_files or "",
         }
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(headers=sandbox_headers(), timeout=30) as client:
                 resp = await client.post(f"{SANDBOX_URL}/submit", json=body)
                 resp.raise_for_status()
                 data = resp.json()
@@ -160,7 +163,7 @@ def make_submit_tools(agent):
         Use it only when the user asks how the task is going.
         """
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(headers=sandbox_headers(), timeout=30) as client:
                 if task_id:
                     resp = await client.get(f"{SANDBOX_URL}/status/{task_id}")
                     resp.raise_for_status()
@@ -190,7 +193,7 @@ def make_submit_tools(agent):
         it closes the card (orphan=true in the answer).
         """
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(headers=sandbox_headers(), timeout=30) as client:
                 resp = await client.post(f"{SANDBOX_URL}/tasks/{task_id}/cancel")
                 resp.raise_for_status()
                 return {"ok": True, **resp.json()}

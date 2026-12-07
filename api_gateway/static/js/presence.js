@@ -254,14 +254,34 @@
       const top = Array.isArray(d.top_users) ? d.top_users : [];
       if (topEl) {
         topEl.innerHTML = top.length
-          ? top.map((u, i) =>
-              `<li><span class="rank">${i + 1}</span>` +
-              `<span class="uname">${escapeHtml(u.username)}</span>` +
-              `<span class="msgs">${Number(u.messages || 0)}</span></li>`
-            ).join('')
+          ? top.map(renderTopItem).join('')
           : '<li class="empty">За сутки сообщений нет</li>';
       }
     } catch (e) { renderOverlayError(); }
+  }
+
+  // Логины в оверлей не приходят: пользователь обозначен значком, цвет — оттенок с сервера.
+  const PERSON_SVG = '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">' +
+    '<circle cx="10" cy="7.2" r="3.2" stroke="currentColor" stroke-width="1.6"/>' +
+    '<path d="M3.9 16.4c.9-2.9 3.3-4.5 6.1-4.5s5.2 1.6 6.1 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+  function msgWord(n) {
+    const m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return 'сообщение';
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return 'сообщения';
+    return 'сообщений';
+  }
+
+  function renderTopItem(u, i) {
+    const n = Math.max(0, Number(u && u.messages) || 0);
+    const tone = Number.isInteger(u && u.tone) ? Math.abs(u.tone) % 8 : i % 8;
+    const me = Boolean(u && u.is_me === true);
+    const tip = `${i + 1} место · ${n} ${msgWord(n)}${me ? ' · это вы' : ''}`;
+    return `<li class="pt-item${me ? ' is-me' : ''}" title="${tip}" aria-label="${tip}">` +
+      (me ? '<span class="pt-me" aria-hidden="true">вы</span>' : '') +
+      `<span class="pt-av" data-tone="${tone}">${PERSON_SVG}<span class="pt-rank">${i + 1}</span></span>` +
+      `<span class="pt-msgs">${n}</span>` +
+      `<span class="pt-cap">${msgWord(n)}</span></li>`;
   }
 
   function renderOverlayError() {

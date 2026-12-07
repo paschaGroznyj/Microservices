@@ -62,9 +62,10 @@ SKIP_DIRS = {
     ".mypy_cache", ".pytest_cache", ".ruff_cache", ".cache", ".tasks", ".next",
 }
 # Служебные файлы в корне области.
-ROOT_SERVICE_FILES = {".ws_hold", ".last_active", ".created_at"}
+ROOT_SERVICE_FILES = {".ws_hold", ".last_active", ".created_at", ".ws_secrets"}
 STATIC_EXCLUDE = [
     "/.ws_meta/", "/.ws_hold", "/.last_active", "/.created_at", "/.tasks/",
+    "/.ws_secrets", "/.ws_secrets.*",  # секреты области: в теневой git не попадают никогда
     "/output/.scripts/",
     "node_modules/", ".venv/", "venv/", ".venvt/", "__pycache__/", "*.pyc",
     ".mypy_cache/", ".pytest_cache/", ".ruff_cache/", ".cache/", ".next/",

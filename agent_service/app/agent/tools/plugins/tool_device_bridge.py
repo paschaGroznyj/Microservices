@@ -324,7 +324,8 @@ async def _source_bytes(local_path, workspace_id, workspace_path, image_key, age
                     raise _FileError('Workspace ownership could not be verified for this user.')
             except (httpx.HTTPError, ValueError):
                 raise _FileError('Workspace ownership could not be verified for this user.') from None
-            async with client.stream('GET', url, headers={'Accept-Encoding': 'identity'}) as response:
+            from app.agent.common.sandbox_auth import sandbox_headers
+            async with client.stream('GET', url, headers=sandbox_headers({'Accept-Encoding': 'identity'})) as response:
                 if response.status_code != 200:
                     raise _FileError(f'Workspace download failed (HTTP {response.status_code}).')
                 return await _bounded_body(response, MAX_FILE_BYTES)

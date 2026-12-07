@@ -18,6 +18,8 @@ agent_sandbox/app.py  —  v3: Async Submit + Kafka + Persistent Workspace
   GET  /workspace/{wid}/file/{path} — скачать файл
   DELETE /workspace/{wid} — удалить workspace
   POST /workspace/{wid}/keep — закрепить workspace бессрочно (keep-маркер, иммунитет к TTL)
+  GET/PUT /workspace/{wid}/secrets, DELETE /workspace/{wid}/secrets/{name} — секреты области
+       (env процессов по имени, GET отдаёт только последние 4 символа)
   DELETE /workspace/{wid}/keep — снять keep-маркер
   POST /workspace/cleanup — принудительная очистка просроченных
   Теневые git-снимки (ws_diff.py) для карточки «Изменённые файлы»:
@@ -33,6 +35,7 @@ agent_sandbox/app.py  —  v3: Async Submit + Kafka + Persistent Workspace
 """
 
 import asyncio
+import contextvars
 import base64
 import fcntl
 import hashlib
@@ -43,6 +46,7 @@ import re
 import resource
 import shlex
 import shutil
+import stat
 import subprocess
 import time
 import urllib.request
@@ -55,8 +59,9 @@ import threading
 import sandbox_tasks
 import ws_diff
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
+from fastapi.responses import FileResponse, JSONResponse
+import hmac
 from pydantic import BaseModel, Field
 
 import zipfile
@@ -65,6 +70,47 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("sandbox")
 
 app = FastAPI(title="Agent Code Sandbox v3")
+
+# Общий секрет между песочницей и её клиентами (agent_service, gateway, gateway_sigma).
+# Пустой — проверка выключена (обратная совместимость), в лог пишется предупреждение.
+# Код пользователей его не получает: env подпроцессов собирается явным списком.
+SANDBOX_API_TOKEN = os.environ.get("SANDBOX_API_TOKEN", "")
+SANDBOX_OPEN_PATHS = {"/health"}
+
+# Почта и git-токены попадают в env подпроцесса только для доверенных запусков
+# (agent_service ставит trusted=true для админов). Фоновые задачи их не получают.
+_SECRET_ENV_KEYS = ("MAIL_HOST", "MAIL_PORT", "MAIL_LOGIN", "MAIL_PASSWORD", "MAIL_SMTP_PORT",
+                    "GITVERSE_TOKEN", "GITHUB_TOKEN")
+_TRUSTED_RUN = contextvars.ContextVar("sandbox_trusted_run", default=False)
+
+
+def _make_non_dumpable() -> bool:
+    """PR_SET_DUMPABLE=0: /proc/<pid>/environ сервера становится root-owned,
+    подпроцессы с тем же uid не прочитают из него токены. После execve дети
+    снова dumpable, на их работу это не влияет."""
+    try:
+        import ctypes
+        return ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) == 0  # PR_SET_DUMPABLE
+    except Exception:
+        return False
+
+
+_NON_DUMPABLE = _make_non_dumpable()
+
+
+def _secret_env() -> dict:
+    if not _TRUSTED_RUN.get():
+        return {}
+    return {k: os.getenv(k, "") for k in _SECRET_ENV_KEYS}
+
+
+@app.middleware("http")
+async def _require_sandbox_token(request: Request, call_next):
+    if SANDBOX_API_TOKEN and request.url.path not in SANDBOX_OPEN_PATHS:
+        got = request.headers.get("x-sandbox-token", "")
+        if not hmac.compare_digest(got.encode(), SANDBOX_API_TOKEN.encode()):
+            return JSONResponse({"detail": "sandbox token required"}, status_code=401)
+    return await call_next(request)
 
 # ── Конфиг ─────────────────────────────────────────────────────────
 MAX_CODE_SIZE = 500_000
@@ -82,7 +128,9 @@ OUTPUT_DIR_NAME = "output"
 MAX_FILE_SIZE_FOR_RETURN = 50 * 1024 * 1024
 MAX_FILES_RETURNED = 50
 
-WORKSPACE_TTL_SECONDS = 36000  # 10 часов
+# Срок жизни области без активности (часы); любое изменение файла продлевает его заново.
+WORKSPACE_TTL_HOURS = max(1, int(os.getenv("WORKSPACE_TTL_HOURS", "24")))
+WORKSPACE_TTL_SECONDS = WORKSPACE_TTL_HOURS * 3600
 WORKSPACE_MAX_COUNT = 500
 WORKSPACE_CLEANUP_INTERVAL = 3600
 
@@ -95,7 +143,12 @@ WS_META_DIR = ".ws_meta"
 WS_META_EVENTS_MAX = 500           # кольцевой журнал событий
 WS_META_HASH_MAX_BYTES = 2 * 1024 * 1024  # sha1 только для файлов до 2 МБ
 # Служебные имена, которые не показываются в редакторе и не считаются изменениями
-WS_SERVICE_NAMES = {WS_META_DIR, ".ws_hold", ".last_active", ".created_at", ".tasks"}
+WS_HOME_DIR = ".home"   # HOME процессов пользователя при изоляции по UID
+# Секреты области: JSON {ИМЯ: значение} в корне, root:root 0600. Код пользователя
+# получает их только как переменные окружения, файл не виден в редакторе и API.
+WS_SECRETS_FILE = ".ws_secrets"
+WS_SERVICE_NAMES = {WS_META_DIR, ".ws_hold", ".last_active", ".created_at", ".tasks", WS_HOME_DIR,
+                    WS_SECRETS_FILE}
 
 _raw_chats_port = os.getenv("PORT_CHATS_SERVICE", "8001")
 CHATS_SERVICE_URL = os.getenv(
@@ -128,6 +181,7 @@ class ExecuteRequest(BaseModel):
     stdin: str = ""
     workspace_id: str | None = None
     persist_script: bool = Field(True, description="Сохранять ли исполнённый Python-скрипт в workspace (output/.scripts/<run_id>.py) для переиспользования. Работает только при заданном workspace_id")
+    trusted: bool = Field(False, description="Доверенный (админский) запуск: в env подпроцесса добавляются почта и git-токены")
     changed_files: str | list[str] = Field("", description="Что поменялось в workspace для live-редактора: '' — ничего (без уведомления), '*' — неизвестно что (полный ресинк), иначе пути через запятую или списком. Уведомление уходит только после завершения запуска")
 
 
@@ -173,6 +227,123 @@ def _limit_resources():
         resource.setrlimit(resource.RLIMIT_FSIZE, (100 * 1024 * 1024, 100 * 1024 * 1024))
     except Exception as e:
         os.write(2, f"[sandbox] resource limit warning: {e}\n".encode())
+
+
+
+# ── Изоляция по UID ────────────────────────────────────────────────
+# Сервер работает от root (caps CHOWN/DAC_OVERRIDE/FOWNER/SETUID/SETGID/KILL),
+# пользовательский код — от UID владельца папки воркспейса. Источник правды —
+# владелец каталога на диске: его выставляет /workspace/create (uid передаёт
+# agent_service из sandbox_users) или scripts/migrate_ws_uid.py. Из запроса
+# /execute UID не принимается.
+# Сервер не root — старое поведение: всё от uid сервера, chown не делается.
+UID_MIN, UID_MAX = 10001, 59999
+SANDBOX_LEGACY_UID = int(os.getenv("SANDBOX_LEGACY_UID", "1500"))
+SANDBOX_ANON_UID = int(os.getenv("SANDBOX_ANON_UID", "60000"))
+# STRICT=1: код в воркспейсе без владельца не запускается, запуски без
+# workspace_id идут от SANDBOX_ANON_UID. STRICT=0 (переходный режим):
+# такие запуски идут от SANDBOX_LEGACY_UID, как до миграции.
+SANDBOX_UID_STRICT = os.getenv("SANDBOX_UID_STRICT", "0") == "1"
+_IS_ROOT = os.geteuid() == 0
+
+
+class WorkspaceUidError(Exception):
+    """Воркспейс без валидного владельца в строгом режиме."""
+
+
+def _is_user_uid(uid) -> bool:
+    return isinstance(uid, int) and not isinstance(uid, bool) and UID_MIN <= uid <= UID_MAX
+
+
+def _run_uid(ws_path: str | None) -> int | None:
+    """UID процесса пользовательского кода. None — не менять (сервер не root)."""
+    if not _IS_ROOT:
+        return None
+    if not ws_path:
+        return SANDBOX_ANON_UID if SANDBOX_UID_STRICT else SANDBOX_LEGACY_UID
+    owner = os.stat(ws_path).st_uid
+    if _is_user_uid(owner):
+        return owner
+    if SANDBOX_UID_STRICT:
+        raise WorkspaceUidError(
+            f"У воркспейса нет владельца (uid {owner}): запуск кода запрещён, "
+            "назначьте владельца через scripts/migrate_ws_uid.py")
+    return SANDBOX_LEGACY_UID
+
+
+def _ws_owner_uid(ws_path: str | None) -> int | None:
+    """UID, которому отдаются файлы, созданные API внутри воркспейса."""
+    try:
+        return _run_uid(ws_path)
+    except (WorkspaceUidError, OSError):
+        return None
+
+
+def _own(uid: int | None, *paths) -> None:
+    """chown без перехода по симлинкам: пользователь не подсунет чужой файл."""
+    if uid is None:
+        return
+    for p in paths:
+        try:
+            os.chown(p, uid, uid, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+
+
+def _own_tree(uid: int | None, root) -> None:
+    if uid is None:
+        return
+    _own(uid, root)
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for name in dirnames + filenames:
+            _own(uid, os.path.join(dirpath, name))
+
+
+def _own_up(uid: int | None, ws_path: str, target: str) -> None:
+    """Отдать target и созданные над ним root-папки (до корня ws) владельцу."""
+    if uid is None:
+        return
+    base = os.path.realpath(ws_path)
+    p = str(target)
+    first = True
+    while True:
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            break
+        if first or st.st_uid == 0:
+            _own(uid, p)
+        first = False
+        parent = os.path.dirname(p)
+        if parent == p or os.path.realpath(parent) == base or not os.path.realpath(parent).startswith(base + os.sep):
+            break
+        p = parent
+
+
+def _drop_kwargs(uid: int | None) -> dict:
+    """Аргументы subprocess для смены UID. setgroups/setgid/setuid CPython делает
+    в дочернем процессе до preexec_fn (_limit_resources), без гонок потоков."""
+    if uid is None:
+        return {}
+    return {"user": uid, "group": uid, "extra_groups": []}
+
+
+def _user_env_paths(uid: int | None, ws_path: str | None, run_dir: str) -> dict:
+    """HOME и кэши: при изоляции свои у каждого UID, иначе общий /tmp как раньше."""
+    if uid is None or uid == SANDBOX_LEGACY_UID:
+        return {"HOME": "/tmp", "MPLCONFIGDIR": "/tmp"}
+    home = os.path.join(ws_path, WS_HOME_DIR) if ws_path else run_dir
+    os.makedirs(home, exist_ok=True)
+    _own(uid, home)
+    if ws_path:
+        os.chmod(home, 0o700)
+    return {
+        "HOME": home,
+        "MPLCONFIGDIR": os.path.join(home, ".config", "matplotlib"),
+        "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+        "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+        "XDG_DATA_HOME": os.path.join(home, ".local", "share"),
+    }
 
 
 def _snapshot_output(output_dir: str) -> dict[str, tuple[int, int]]:
@@ -246,6 +417,8 @@ def _list_workspace_files(workspace_id: str) -> list[dict]:
     for root, dirs, files in os.walk(ws_path):
         dirs[:] = [d for d in dirs if d != WS_META_DIR]
         for fname in files:
+            if root == ws_path and _is_secrets_name(fname):
+                continue
             fpath = os.path.join(root, fname)
             rel_path = os.path.relpath(fpath, ws_path)
             try:
@@ -266,12 +439,26 @@ def _safe_join(base: str, *paths: str) -> str:
     base_real = os.path.realpath(base)
     if not (target == base_real or target.startswith(base_real + os.sep)):
         raise ValueError(f"Path traversal detected: {paths}")
+    if _is_secrets_target(target):
+        raise ValueError("Файл секретов области недоступен через API")
     return target
+
+
+def _is_secrets_name(name: str) -> bool:
+    return name == WS_SECRETS_FILE or name.startswith(WS_SECRETS_FILE + ".")
+
+
+def _is_secrets_target(real_path: str) -> bool:
+    """Абсолютный (realpath) путь указывает на файл секретов какой-либо области."""
+    parent = os.path.dirname(real_path)
+    return (_is_secrets_name(os.path.basename(real_path))
+            and os.path.dirname(parent) == os.path.realpath(WORKSPACES_DIR))
+
 
 def _is_service_path(rel: str) -> bool:
     """Путь внутри служебной папки/файла области (.ws_meta, .last_active, ...)."""
     parts = [p for p in rel.replace("\\", "/").split("/") if p and p != "."]
-    return bool(parts) and parts[0] in WS_SERVICE_NAMES
+    return bool(parts) and (parts[0] in WS_SERVICE_NAMES or _is_secrets_name(parts[0]))
 
 
 def _get_workspace_path(workspace_id: str) -> str | None:
@@ -279,6 +466,126 @@ def _get_workspace_path(workspace_id: str) -> str | None:
     if os.path.isdir(ws_path):
         return ws_path
     return None
+
+
+# ── Секреты области ────────────────────────────────────────────────
+# Хранятся только на диске области (<ws>/.ws_secrets, root:root 0600), в БД не пишутся
+# и удаляются вместе с областью. В /execute и /submit подставляются в env процесса
+# по имени переменной, в stdout/stderr значения заменяются на [secret ИМЯ].
+# GET отдаёт только последние 4 символа значения длиннее 4 символов.
+SECRET_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+SECRETS_MAX = 50
+SECRET_VALUE_MAX = 16_384
+SECRETS_FILE_MAX = 1_048_576
+SECRET_TAIL = 4
+SECRET_REDACT_MIN = 4  # короче не маскируем в выводе: слишком много ложных совпадений
+# Имена, которые сломают окружение песочницы или подменят служебные переменные.
+_SECRET_RESERVED = {
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "TERM", "TMPDIR", "IFS",
+    "ENV", "BASH_ENV", "PS4", "PROMPT_COMMAND", "MPLCONFIGDIR", "PLAYWRIGHT_BROWSERS_PATH",
+    "PYTHONUNBUFFERED", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "DOCKER_HOST",
+    "KAFKA_BROKER_DIND", "GATEWAY_IP", "CAPTION_API_PORT",
+}
+_SECRET_RESERVED_PREFIX = ("LD_", "PYTHON", "XDG_", "SANDBOX_", "BASH_FUNC_")
+_WS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_secrets_lock = threading.Lock()
+
+
+def _secret_name_error(name: str) -> str | None:
+    if not isinstance(name, str) or not SECRET_NAME_RE.match(name):
+        return "Имя переменной: латиница, цифры и _, не с цифры, до 64 символов"
+    up = name.upper()
+    if up in _SECRET_RESERVED or up.startswith(_SECRET_RESERVED_PREFIX):
+        return f"Имя {name} зарезервировано песочницей"
+    return None
+
+
+def _secret_tail(value: str) -> str:
+    return value[-SECRET_TAIL:] if len(value) > SECRET_TAIL else ""
+
+
+def _secrets_path(ws_path: str) -> str:
+    return os.path.join(ws_path, WS_SECRETS_FILE)
+
+
+def _load_secrets(ws_path: str | None) -> dict[str, str]:
+    """Читает секреты области. Файл должен быть обычным, без симлинка и хардлинков,
+    а при работе от root — принадлежать root: подложенный пользователем файл игнорируется."""
+    if not ws_path:
+        return {}
+    path = _secrets_path(ws_path)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}
+    except OSError as e:
+        log.warning("[secrets] %s: не открыть: %s", ws_path, e)
+        return {}
+    try:
+        st = os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > SECRETS_FILE_MAX
+                or (_IS_ROOT and st.st_uid != 0)):
+            log.warning("[secrets] %s: файл секретов не прошёл проверку, игнорирую", ws_path)
+            return {}
+        raw = b""
+        while len(raw) <= SECRETS_FILE_MAX:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            raw += chunk
+    finally:
+        os.close(fd)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        log.warning("[secrets] %s: битый JSON, игнорирую", ws_path)
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items()
+            if isinstance(v, str) and _secret_name_error(k) is None and "\x00" not in v}
+
+
+def _save_secrets(ws_path: str, data: dict[str, str]) -> None:
+    """Атомарная запись: временный файл с O_EXCL|O_NOFOLLOW и случайным именем, затем rename."""
+    path = _secrets_path(ws_path)
+    if not data:
+        try:
+            if stat.S_ISDIR(os.lstat(path).st_mode):
+                raise IsADirectoryError(path)
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        return
+    tmp = os.path.join(ws_path, f"{WS_SECRETS_FILE}.{uuid.uuid4().hex}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _secrets_public(data: dict[str, str]) -> list[dict]:
+    return [{"name": k, "last4": _secret_tail(v)} for k, v in sorted(data.items())]
+
+
+def _redact_secrets(text: str, secrets: dict[str, str]) -> str:
+    """Заменяет значения секретов в выводе процесса на [secret ИМЯ]."""
+    if not text or not secrets:
+        return text
+    for name, value in sorted(secrets.items(), key=lambda kv: -len(kv[1])):
+        if len(value) >= SECRET_REDACT_MIN and value in text:
+            text = text.replace(value, f"[secret {name}]")
+    return text
 
 
 def _truncate(text: str, limit: int | None = None) -> tuple[str, bool]:
@@ -293,7 +600,7 @@ def _truncate(text: str, limit: int | None = None) -> tuple[str, bool]:
 
 
 def _exec_process(args, *, stdin: str, timeout: int, cwd: str, env: dict,
-                  on_line=None, on_start=None) -> subprocess.CompletedProcess:
+                  on_line=None, on_start=None, uid: int | None = None) -> subprocess.CompletedProcess:
     """Запуск процесса в своей группе (start_new_session) с лимитами ресурсов.
 
     Без on_line — обычный subprocess.run (как /execute). С on_line — Popen:
@@ -304,12 +611,12 @@ def _exec_process(args, *, stdin: str, timeout: int, cwd: str, env: dict,
     if on_line is None and on_start is None:
         return subprocess.run(
             args, input=stdin, capture_output=True, text=True, timeout=timeout,
-            cwd=cwd, preexec_fn=_limit_resources, env=env,
+            cwd=cwd, preexec_fn=_limit_resources, env=env, **_drop_kwargs(uid),
         )
     proc = subprocess.Popen(
         args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, bufsize=1, cwd=cwd, env=env,
-        preexec_fn=_limit_resources, start_new_session=True,
+        preexec_fn=_limit_resources, start_new_session=True, **_drop_kwargs(uid),
     )
     if on_start is not None:
         on_start(proc)
@@ -363,6 +670,10 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
     Используется и в /execute, и в /submit (через run_in_executor).
     """
     base_run_dir = Path(run_dir)
+    try:
+        uid = _run_uid(ws_path)
+    except WorkspaceUidError as e:
+        return {"ok": False, "error": str(e)}
 
     # 1. Если task_id нет, генерируем временный ID для изолированного выполнения
     exec_task_id = task_id or f"exec_{uuid.uuid4().hex[:8]}"
@@ -392,11 +703,12 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
     # чтобы Python-код видел не только output/, но и src/, assets/ и прочие папки
     # (убирает класс ошибок "файл есть в воркспейсе, но из кода не виден").
     # output/ уже смонтирован выше; служебные каталоги пропускаем.
-    _WS_MOUNT_SKIP = {".tasks", OUTPUT_DIR_NAME, ".git", ".ws_hold", "__pycache__", WS_META_DIR}
+    _WS_MOUNT_SKIP = {".tasks", OUTPUT_DIR_NAME, ".git", ".ws_hold", "__pycache__", WS_META_DIR, WS_HOME_DIR,
+                      WS_SECRETS_FILE}
     ws_root = Path(ws_path) if ws_path else base_run_dir
     try:
         for entry in ws_root.iterdir():
-            if entry.name in _WS_MOUNT_SKIP:
+            if entry.name in _WS_MOUNT_SKIP or _is_secrets_name(entry.name):
                 continue
             link = task_dir / entry.name
             if link.exists() or link.is_symlink():
@@ -431,6 +743,23 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
         except OSError as e:
             log.warning("[persist_script] не удалось сохранить скрипт в workspace: %s", e)
 
+    # Всё, что сервер (root) создал для запуска, отдаём UID запуска
+    if ws_path:
+        _own_up(uid, ws_path, str(task_dir))
+        _own_tree(uid, task_dir)
+        _own_up(uid, ws_path, str(workspace_output))
+        if saved_script_rel:
+            sd = Path(ws_path) / OUTPUT_DIR_NAME / ".scripts"
+            _own_up(uid, ws_path, str(sd / Path(saved_script_rel).name))
+            _own(uid, sd / "last_script.py")
+    else:
+        _own_tree(uid, base_run_dir)
+    env_paths = _user_env_paths(uid, ws_path, str(base_run_dir))
+    ws_secrets = _load_secrets(ws_path)
+    if on_line is not None and ws_secrets:
+        _raw_on_line = on_line
+        on_line = lambda line: _raw_on_line(_redact_secrets(line, ws_secrets))  # noqa: E731
+
     out_before = _snapshot_output(str(workspace_output)) if ws_path else None
     start = time.monotonic()
     try:
@@ -441,21 +770,16 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
             cwd=str(cwd),
             on_line=on_line,
             on_start=on_start,
+            uid=uid,
             env={
                 "PATH": "/usr/local/bin:/usr/bin:/bin",
                 "PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright-browsers",
-                "MPLCONFIGDIR": "/tmp",
                 "PYTHONUNBUFFERED": "1",
                 "OPENBLAS_NUM_THREADS": os.getenv("OPENBLAS_NUM_THREADS"),
                 "OMP_NUM_THREADS": os.getenv("OMP_NUM_THREADS"),
-                "HOME": "/tmp",
-                "MAIL_HOST": os.getenv("MAIL_HOST", ""),
-                "MAIL_PORT": os.getenv("MAIL_PORT", ""),
-                "MAIL_LOGIN": os.getenv("MAIL_LOGIN", ""),
-                "MAIL_PASSWORD": os.getenv("MAIL_PASSWORD", ""),
-                "MAIL_SMTP_PORT": os.getenv("MAIL_SMTP_PORT", ""),
-                "GITVERSE_TOKEN": os.getenv("GITVERSE_TOKEN", ""),
-                "GITHUB_TOKEN": os.getenv("GITHUB_TOKEN", ""),
+                **env_paths,
+                **_secret_env(),
+                **ws_secrets,
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
                 "GATEWAY_IP": os.getenv("GATEWAY_IP", ""),
                 "CAPTION_API_PORT": os.getenv("CAPTION_API_PORT", ""),
@@ -465,8 +789,8 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
 
         # Здесь только аварийный потолок MAX_OUTPUT_SIZE (начало + конец);
         # обрезка для модели делается в agent_service (common/tool_output.py).
-        stdout, t_out = _truncate(proc.stdout or "")
-        stderr, t_err = _truncate(proc.stderr or "")
+        stdout, t_out = _truncate(_redact_secrets(proc.stdout or "", ws_secrets))
+        stderr, t_err = _truncate(_redact_secrets(proc.stderr or "", ws_secrets))
         truncated = t_out or t_err
 
         missing_module_hint = None
@@ -530,6 +854,10 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
         exec_arg = commands
 
     base_run_dir = Path(ws_path) if ws_path else Path(run_dir)
+    try:
+        uid = _run_uid(ws_path)
+    except WorkspaceUidError as e:
+        return {"ok": False, "error": str(e)}
 
     # 1. Если передана конкретная асинхронная таска — изолируем в .tasks/<task_id>
     if task_id:
@@ -553,6 +881,16 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
             except OSError:
                 pass
 
+    if ws_path:
+        _own_up(uid, ws_path, str(cwd))
+        if task_id:
+            _own_tree(uid, cwd)
+        _own_up(uid, ws_path, str(workspace_output))
+    else:
+        _own_tree(uid, base_run_dir)
+    env_paths = _user_env_paths(uid, ws_path, str(base_run_dir))
+    ws_secrets = _load_secrets(ws_path)
+
     out_before = _snapshot_output(str(workspace_output)) if ws_path else None
     start = time.monotonic()
     try:
@@ -564,21 +902,16 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
             timeout=timeout,
             cwd=str(cwd),
             preexec_fn=_limit_resources,
+            **_drop_kwargs(uid),
             shell=False,    
             env={
                 "PATH": "/usr/local/bin:/usr/bin:/bin",
                 "PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright-browsers",
-                "MPLCONFIGDIR": "/tmp",
                 "OPENBLAS_NUM_THREADS": os.getenv("OPENBLAS_NUM_THREADS"),
                 "OMP_NUM_THREADS": os.getenv("OMP_NUM_THREADS"),
-                "HOME": "/tmp",
-                "MAIL_HOST": os.getenv("MAIL_HOST", ""),
-                "MAIL_PORT": os.getenv("MAIL_PORT", ""),
-                "MAIL_LOGIN": os.getenv("MAIL_LOGIN", ""),
-                "MAIL_PASSWORD": os.getenv("MAIL_PASSWORD", ""),
-                "MAIL_SMTP_PORT": os.getenv("MAIL_SMTP_PORT", ""),
-                "GITVERSE_TOKEN": os.getenv("GITVERSE_TOKEN", ""),
-                "GITHUB_TOKEN": os.getenv("GITHUB_TOKEN", ""),
+                **env_paths,
+                **_secret_env(),
+                **ws_secrets,
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
                 "KAFKA_BROKER_DIND": os.getenv("KAFKA_BROKER_DIND", ""),
                 "GATEWAY_IP": os.getenv("GATEWAY_IP", ""),
@@ -589,8 +922,8 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
 
         # Здесь только аварийный потолок MAX_OUTPUT_SIZE (начало + конец);
         # обрезка для модели делается в agent_service (common/tool_output.py).
-        stdout, t_out = _truncate(proc.stdout or "")
-        stderr, t_err = _truncate(proc.stderr or "")
+        stdout, t_out = _truncate(_redact_secrets(proc.stdout or "", ws_secrets))
+        stderr, t_err = _truncate(_redact_secrets(proc.stderr or "", ws_secrets))
         truncated = t_out or t_err
 
         files, warnings = _collect_output_files(str(workspace_output), out_before)
@@ -665,7 +998,7 @@ def _has_keep_hold(ws_path: str) -> bool:
 def _notify_chats_workspace_ttl_sync(
     workspace_id: str,
     is_permanent: Optional[bool] = None,
-    ttl_hours: Optional[int] = 10,
+    ttl_hours: Optional[int] = WORKSPACE_TTL_HOURS,
     is_active: Optional[bool] = None,
 ) -> bool:
     if not workspace_id or not CHATS_SERVICE_URL:
@@ -808,6 +1141,7 @@ async def execute(req: ExecuteRequest):
         if ws_path is None:
             raise HTTPException(status_code=404, detail=f"Workspace {req.workspace_id} не найден")
 
+    _TRUSTED_RUN.set(bool(req.trusted))  # to_thread копирует контекст
     if req.is_shell:
         result = await asyncio.to_thread(
             _run_commands_sync, req.commands, req.timeout, run_dir, req.stdin, None, ws_path
@@ -873,6 +1207,8 @@ async def upload_to_workspace_endpoint(
     except ValueError as e:
         raise HTTPException(status_code=403, detail=str(e))
     os.makedirs(dest_dir, exist_ok=True)
+    owner_uid = _ws_owner_uid(ws_path)
+    _own_up(owner_uid, ws_path, dest_dir)
 
     written = []
     for uf in files:
@@ -898,6 +1234,8 @@ async def upload_to_workspace_endpoint(
                     zf.extractall(dest_dir)
                     extracted = zf.namelist()
                 os.remove(tmp_zip)
+                for member in extracted:
+                    _own_up(owner_uid, ws_path, _safe_join(dest_dir, member))
                 written.append({
                     "filename": safe_name,
                     "unpacked": True,
@@ -912,9 +1250,13 @@ async def upload_to_workspace_endpoint(
             continue
 
         # Обычный файл
-        target = _safe_join(dest_dir, safe_name)
+        try:
+            target = _safe_join(dest_dir, safe_name)
+        except ValueError as e:
+            raise HTTPException(status_code=403, detail=str(e))
         with open(target, "wb") as f:
             f.write(raw)
+        _own_up(owner_uid, ws_path, target)
         written.append({
             "filename": safe_name,
             "unpacked": False,
@@ -1091,8 +1433,17 @@ async def edit_workspace_file_endpoint(workspace_id: str, req: WorkspaceEditRequ
 
 # ── Workspace CRUD endpoints ───────────────────────────────────────
 
+class WorkspaceCreateRequest(BaseModel):
+    uid: int | None = Field(None, description="Unix UID владельца (sandbox_users.uid). Передаёт agent_service")
+
+
 @app.post("/workspace/create")
-async def create_workspace():
+async def create_workspace(req: WorkspaceCreateRequest | None = None):
+    uid = req.uid if req else None
+    if uid is not None and not _is_user_uid(uid):
+        raise HTTPException(status_code=400, detail=f"uid вне диапазона {UID_MIN}..{UID_MAX}")
+    if _IS_ROOT and SANDBOX_UID_STRICT and uid is None:
+        raise HTTPException(status_code=400, detail="uid владельца обязателен (SANDBOX_UID_STRICT=1)")
     # Проверяем лимит
     existing = 0
     if os.path.isdir(WORKSPACES_DIR):
@@ -1105,6 +1456,12 @@ async def create_workspace():
 
     workspace_id = _create_workspace_dir()
     ws_path = os.path.join(WORKSPACES_DIR, workspace_id)
+    if _IS_ROOT:
+        # Владелец каталога = UID, от которого потом пойдёт код этого воркспейса.
+        # .ws_meta создаётся ниже от root и остаётся служебным.
+        _own_tree(uid if uid is not None else SANDBOX_LEGACY_UID, ws_path)
+        if uid is not None:
+            os.chmod(ws_path, 0o700)
     # Теневой git для карточки «Изменённые файлы»: .ws_meta/shadow/root.git.
     # Ошибка снимков не должна мешать созданию области.
     try:
@@ -1221,11 +1578,14 @@ async def diff_attach_endpoint(req: DiffAttachRequest):
 async def list_workspace_files_endpoint(workspace_id: str):
     files = _list_workspace_files(workspace_id)
     total = sum(f["size_bytes"] for f in files)
+    ws_path = _get_workspace_path(workspace_id) if _WS_ID_RE.match(workspace_id or "") else None
     return {
         "workspace_id": workspace_id,
         "files": files,
         "total_size_bytes": total,
         "file_count": len(files),
+        # только имена: агент обращается к секретам через os.environ / $ИМЯ
+        "secret_names": sorted(_load_secrets(ws_path)) if ws_path else [],
     }
 
 
@@ -1258,7 +1618,8 @@ async def download_workspace_file_endpoint(workspace_id: str, filepath: str):
                 break
 
     # Защита от Path Traversal (обязательно после всех резолвов!)
-    if not os.path.realpath(target).startswith(real_ws_path) or not os.path.isfile(target):
+    if (not os.path.realpath(target).startswith(real_ws_path) or not os.path.isfile(target)
+            or _is_secrets_target(os.path.realpath(target))):
         raise HTTPException(
             status_code=404, 
             detail=f"Файл '{filepath}' не найден в workspace '{workspace_id}'"
@@ -1303,6 +1664,80 @@ async def workspace_raw_endpoint(workspace_id: str, path: str, download: int = 0
     )
 
 
+class SecretSetRequest(BaseModel):
+    name: str = Field(..., max_length=64)
+    value: str = Field(..., max_length=SECRET_VALUE_MAX)
+
+
+def _secrets_ws(workspace_id: str) -> str:
+    if not _WS_ID_RE.match(workspace_id or ""):
+        raise HTTPException(status_code=400, detail="Некорректный workspace_id")
+    ws_path = _get_workspace_path(workspace_id)
+    if ws_path is None:
+        raise HTTPException(status_code=404, detail="Workspace не найден")
+    return ws_path
+
+
+@app.get("/workspace/{workspace_id}/secrets")
+async def list_secrets_endpoint(workspace_id: str):
+    """Имена секретов и последние 4 символа значения (для значений длиннее 4 символов)."""
+    ws_path = _secrets_ws(workspace_id)
+    data = await asyncio.to_thread(_load_secrets, ws_path)
+    return {"workspace_id": workspace_id, "secrets": _secrets_public(data),
+            "max": SECRETS_MAX}
+
+
+@app.put("/workspace/{workspace_id}/secrets")
+async def set_secret_endpoint(workspace_id: str, body: SecretSetRequest):
+    """Создаёт или заменяет секрет. Значение в ответе не возвращается."""
+    ws_path = _secrets_ws(workspace_id)
+    err = _secret_name_error(body.name)
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+    if not body.value or "\x00" in body.value:
+        raise HTTPException(status_code=400, detail="Пустое значение или NUL-символ")
+
+    def _do():
+        with _secrets_lock:
+            data = _load_secrets(ws_path)
+            if body.name not in data and len(data) >= SECRETS_MAX:
+                return None
+            data[body.name] = body.value
+            _save_secrets(ws_path, data)
+            return data
+    try:
+        data = await asyncio.to_thread(_do)
+    except OSError as e:
+        log.warning("[secrets] %s: запись не удалась: %s", workspace_id, type(e).__name__)
+        raise HTTPException(status_code=409, detail="Не удалось сохранить секрет")
+    if data is None:
+        raise HTTPException(status_code=409, detail=f"Не больше {SECRETS_MAX} секретов на область")
+    return {"ok": True, "workspace_id": workspace_id, "name": body.name,
+            "last4": _secret_tail(body.value), "secrets": _secrets_public(data)}
+
+
+@app.delete("/workspace/{workspace_id}/secrets/{name}")
+async def delete_secret_endpoint(workspace_id: str, name: str):
+    ws_path = _secrets_ws(workspace_id)
+    if not SECRET_NAME_RE.match(name or ""):
+        raise HTTPException(status_code=400, detail="Некорректное имя")
+
+    def _do():
+        with _secrets_lock:
+            data = _load_secrets(ws_path)
+            existed = data.pop(name, None) is not None
+            if existed:
+                _save_secrets(ws_path, data)
+            return existed, data
+    try:
+        existed, data = await asyncio.to_thread(_do)
+    except OSError as e:
+        log.warning("[secrets] %s: удаление не удалось: %s", workspace_id, type(e).__name__)
+        raise HTTPException(status_code=409, detail="Не удалось удалить секрет")
+    return {"ok": True, "workspace_id": workspace_id, "deleted": existed,
+            "secrets": _secrets_public(data)}
+
+
 @app.delete("/workspace/{workspace_id}")
 async def delete_workspace_endpoint(workspace_id: str):
     ws_path = _get_workspace_path(workspace_id)
@@ -1328,6 +1763,7 @@ async def keep_workspace_endpoint(workspace_id: str):
     marker = os.path.join(ws_path, WORKSPACE_KEEP_MARKER)
     with open(marker, "w") as f:
         f.write(str(time.time()))
+    _own(_ws_owner_uid(ws_path), marker)
     if await asyncio.to_thread(_notify_chats_workspace_ttl_sync, workspace_id, True, None, True):
         _synced_hold_state[workspace_id] = True
     _editor_notify(workspace_id, "ttl", {"permanent": True})
@@ -1470,6 +1906,7 @@ async def editor_write_endpoint(workspace_id: str, body: EditorWriteRequest):
     try:
         with open(tmp, "wb") as f:
             f.write(data)
+        _own(_ws_owner_uid(ws_path), tmp)
         os.replace(tmp, target)
     except Exception as e:
         try:
@@ -1762,7 +2199,7 @@ def _editor_notify(workspace_id: str, event: str, data: dict) -> None:
 def _workspace_files_changed(workspace_id: str | None, changed, source: str,
                              tree_hint: bool = True) -> dict | None:
     """Точка входа после работы инструмента над файлами области:
-    1) продлевает TTL (любое изменение файла = снова 10 часов);
+    1) продлевает TTL (любое изменение файла = снова WORKSPACE_TTL_HOURS);
     2) сравнивает пути с .ws_meta/index.json и пишет журнал.
     Возвращает payload события для редактора или None, если менять нечего."""
     if not workspace_id:
@@ -1826,12 +2263,23 @@ async def health():
 async def startup():
     os.makedirs(WORKDIR, exist_ok=True)
     os.makedirs(WORKSPACES_DIR, exist_ok=True)
+    if _IS_ROOT:
+        # 711: в свою папку войти можно, список чужих не прочитать
+        for d in (WORKDIR, WORKSPACES_DIR):
+            try:
+                os.chown(d, 0, 0)
+                os.chmod(d, 0o711)
+            except OSError as e:
+                log.warning("[uid] не удалось выставить права %s: %s", d, e)
+    log.info("[uid] root=%s strict=%s legacy_uid=%s", _IS_ROOT, SANDBOX_UID_STRICT, SANDBOX_LEGACY_UID)
     # Kafka producer (ленивый — запустится при первом /submit)
     asyncio.create_task(sandbox_tasks.start_producer())
     # Фоновая очистка workspace и синхронизация .ws_hold
     asyncio.create_task(_workspace_cleanup_loop())
     asyncio.create_task(_workspace_hold_sync_loop())
     log.info("Sandbox v3 запущен. WORKDIR=%s KAFKA=%s", WORKDIR, KAFKA_BROKER)
+    if not SANDBOX_API_TOKEN:
+        log.warning("SANDBOX_API_TOKEN не задан: API песочницы открыто без авторизации")
     if not EDITOR_NOTIFY_TOKEN:
         log.warning("EDITOR_NOTIFY_TOKEN не задан: live-обновление веб-редактора выключено")
 

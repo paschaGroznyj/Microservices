@@ -307,7 +307,8 @@
       ttlTextEl.textContent = fmtTtl(rem);
       ttlEl.classList.toggle("crit", rem < 1800);
       ttlEl.classList.toggle("warn", rem >= 1800 && rem < 3600);
-      ttlEl.title = `TTL области 10ч, обновляется при активности. Осталось ~${fmtTtl(rem)}`;
+      const ttlH = Math.round((d.ttl_seconds || 86400) / 3600);
+      ttlEl.title = `TTL области ${ttlH}ч, обновляется при активности. Осталось ~${fmtTtl(rem)}`;
     } catch (e) {
       ttlEl.hidden = true;
     }

@@ -87,6 +87,12 @@ COPY . .
 
 USER sandboxrunner
 RUN python3 -c "import matplotlib.pyplot"
+# Сервер песочницы работает от root с урезанным набором caps (см. compose: cap_drop ALL +
+# CHOWN/DAC_OVERRIDE/FOWNER/SETUID/SETGID/KILL, no-new-privileges): ему нужно делать chown
+# папок воркспейсов и запускать код каждого воркспейса от UID его владельца
+# (app.py, _run_uid). Пользовательский код от root не запускается никогда:
+# без владельца папки — SANDBOX_LEGACY_UID (1500) или отказ при SANDBOX_UID_STRICT=1.
+USER root
 EXPOSE 8005
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8005"]
 

@@ -66,8 +66,9 @@ from pydantic import BaseModel
 try:  # прод: python app/bot.py (app/ в sys.path); тесты: import app.bot
     import apikeys_ui
     import models_catalog
+    import emoji_kit
 except ImportError:  # pragma: no cover
-    from app import apikeys_ui, models_catalog
+    from app import apikeys_ui, models_catalog, emoji_kit
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 
@@ -3750,6 +3751,8 @@ async def run_both():
     application.add_handler(MessageHandler(filters.PHOTO, on_photo))
     application.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, on_voice))
     application.add_handler(MessageReactionHandler(on_message_reaction))
+    # премиум-эмодзи: /emoji* для админов в личке (сбор ID, словарь слотов)
+    emoji_kit.register(application, is_admin=_is_tg_admin, get_redis=get_redis)
     application.add_error_handler(_on_error)
     _bot_app = application
 
@@ -3764,6 +3767,7 @@ async def run_both():
         await application.bot.set_my_commands([
             BotCommand("start", "Запустить бота")
         ])
+        await emoji_kit.setup(application.bot, get_redis, TG_ADMIN_IDS)
 
         await application.start()
         await application.updater.start_polling(allowed_updates=Update.ALL_TYPES)

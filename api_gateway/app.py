@@ -368,6 +368,24 @@ def sidebar_identity(user: dict, raw_name: Optional[str]) -> dict:
     return {**user, "display_name": display, "initials": initials.upper(), "av_tone": h % 8}
 
 
+def sender_identity(headers, user: dict) -> tuple:
+    """tb_name и имя отправителя для агента.
+
+    С Authentik берём X-Authentik-Username / X-Authentik-Name (имя приходит
+    в latin-1, перекодируем в utf-8). Без заголовков (вход по cookie) — логин
+    из сессии, как в gateway_sigma.
+    """
+    tb_name = headers.get("X-Authentik-Username") or user.get("username")
+    raw = headers.get("X-Authentik-Name")
+    name = ""
+    if raw:
+        try:
+            name = raw.encode("latin-1").decode("utf-8").strip()
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            name = raw.strip()
+    return tb_name, name or user.get("username")
+
+
 # Аутентификация через Gateway
 async def get_current_user(request: Request):
     """Получение текущего пользователя из cookie"""
@@ -1080,8 +1098,7 @@ async def send_message(request: Request):
             data["loop_tick"] = False
 
     data["user_id"] = user["user_id"]
-    data["tb_name"] = request.headers.get("X-Authentik-Username")
-    data["username"] = request.headers.get("X-Authentik-Name").encode('latin-1').decode('utf-8')
+    data["tb_name"], data["username"] = sender_identity(request.headers, user)
     # Режим запроса: agent (полный агент с тулами) | model (MauDel — модель без тулов)
     data["type_query"] = "model" if str(data.pop("type_query", "agent")).lower() == "model" else "agent"
     data.pop("type_agent", None)

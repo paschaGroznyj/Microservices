@@ -336,6 +336,10 @@ async def discover_services():
             logger.warning(f"Service {service_name} is down: {e}")
 
 
+# Срок cookie = сроку JWT в auth_service (ACCESS_TOKEN_EXPIRE_DAYS = 14), как в gateway_sigma.
+COOKIE_MAX_AGE_SECONDS = 14 * 24 * 60 * 60
+
+
 def sidebar_identity(user: dict, raw_name: Optional[str]) -> dict:
     """Имя для сайдбара из X-Authentik-Name (только на рендер, в БД не пишем).
 
@@ -442,10 +446,11 @@ async def homepage(request: Request):
     user = await get_current_user(request)
 
     if not user:
-        # Не авторизован - показываем приветственную страницу
-        return templates.TemplateResponse("welcome.html", {
+        # Не авторизован - показываем форму входа (welcome.html удалён в 9971009)
+        return templates.TemplateResponse("login.html", {
             "request": request,
-            "user": None
+            "error": None,
+            "message": None
         })
 
     # Авторизован - показываем SPA чата
@@ -500,15 +505,15 @@ async def without_register_web(request: Request):
                 key="users_access_token",
                 value=token,
                 httponly=True,
-                max_age=3600,
+                max_age=COOKIE_MAX_AGE_SECONDS,
                 secure=False
             )
             return resp
         else:
             error_detail = response.json().get("detail", "Ошибка гостевого входа")
             return templates.TemplateResponse(
-                "welcome.html",
-                {"request": request, "error": error_detail},
+                "login.html",
+                {"request": request, "error": error_detail, "message": None},
                 status_code=400
             )
     except httpx.RequestError as e:
@@ -542,7 +547,7 @@ async def login_web(
                 key="users_access_token",
                 value=token,
                 httponly=True,
-                max_age=3600,
+                max_age=COOKIE_MAX_AGE_SECONDS,
                 secure=False
             )
             return resp
@@ -593,7 +598,7 @@ async def register_web(
             key="users_access_token",
             value=token,
             httponly=True,
-            max_age=3600,
+            max_age=COOKIE_MAX_AGE_SECONDS,
             secure=False
         )
         return resp
@@ -2466,13 +2471,8 @@ async def startup_event():
 # ========== СТАТИЧЕСКИЕ ФАЙЛЫ ==========
 @app.get("/status")
 async def status_page(request: Request):
-    """Страница статуса сервисов"""
-    await discover_services()
-    return templates.TemplateResponse("status.html", {
-        "request": request,
-        "services": SERVICES,
-        "timestamp": datetime.now()
-    })
+    """Статус сервисов (status.html удалён в 9971009, отдаём то же, что /health)"""
+    return await gateway_health()
 
 
 # if __name__ == "__main__":

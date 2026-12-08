@@ -117,18 +117,18 @@
     ['--surface',       11.0, 12.0, 99.0,  7.8],
   ];
 
+  // H/S/L акцента, который реально попадёт в --accent для темы.
+  // Нужен и buildTokens, и карте пикера (paletteUI), чтобы карта
+  // показывала ровно те цвета, что получит интерфейс.
+  function effectiveHsl(h, s, l, theme) {
+    if (theme === 'dark') return { h, s: clamp(s, 25, 90), l: clamp(100 - l, 45, 78) };
+    return { h, s, l: clamp(l, 22, 55) };
+  }
+
   function buildTokens(accentHex, theme) {
     const hsl = hexToHsl(accentHex) || hexToHsl(DEFAULT_ACCENT);
-    let { h, s, l } = hsl;
-    const hue = h; // исходный тон юзера — от него строим всю нейтральную гамму.
-
-    if (theme === 'dark') {
-      l = 100 - l;
-      l = clamp(l, 45, 78);
-      s = clamp(s, 25, 90);
-    } else {
-      l = clamp(l, 22, 55);
-    }
+    const hue = hsl.h; // исходный тон юзера — от него строим всю нейтральную гамму.
+    const { h, s, l } = effectiveHsl(hsl.h, hsl.s, hsl.l, theme);
 
     const base = hslToHex(h, s, l);
     const hover = hslToHex(h, s, clamp(theme === 'dark' ? l - 8 : l - 6, 5, 92));
@@ -285,7 +285,8 @@
     reset,
     onThemeChange,
     DEFAULT_ACCENT,
-    _util: { hexToHsl, hslToHex, hexToRgb, rgbToHex },
+    currentTheme,
+    _util: { hexToHsl, hslToHex, hexToRgb, rgbToHex, effectiveHsl },
   };
 
   // Применяем из localStorage немедленно (скрипт в head, до body-рендера).

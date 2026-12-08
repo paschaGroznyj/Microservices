@@ -41,6 +41,8 @@ class _FakeDB:
         self.add_guest_user = AsyncMock()
         self.check_user_password = AsyncMock()
         self.get_login_kind = AsyncMock(return_value="password")
+        self.get_password_kind_by_id = AsyncMock(return_value=("ivanov-1234567", "password"))
+        self.change_password = AsyncMock(return_value="ok")
         self.get_user_stats = AsyncMock()
         self.list_user_secrets = AsyncMock()
         self.set_user_secret = AsyncMock()

@@ -25,6 +25,7 @@
     <link rel="stylesheet" href="/static/css/search.css">
     <link rel="stylesheet" href="/static/css/modals.css">
     <link rel="stylesheet" href="/static/css/user-secrets.css">
+    <link rel="stylesheet" href="/static/css/user-password.css">
     <link rel="stylesheet" href="/static/css/graph.css">
     <link rel="stylesheet" href="/static/css/tools-panel.css">
     <link rel="stylesheet" href="/static/css/query-mode.css">
@@ -507,6 +508,10 @@
                 <div class="section-label">Ключи API</div>
                 <div id="secrets-mount"></div>
             </div>
+            <div id="password-section" hidden>
+                <div class="section-label">Безопасность</div>
+                <div id="password-mount"></div>
+            </div>
 {% if not is_sigma %}
             <div id="notify-section">
                 <div class="section-label">Уведомления</div>
@@ -738,6 +743,7 @@
 <script src="/static/js/userLevel.js"></script>
 <script src="/static/js/profileModal.js"></script>
 <script src="/static/js/user-secrets.js"></script>
+<script src="/static/js/user-password.js"></script>
 <script src="/static/js/graph.js"></script>
 <script src="/static/js/animations.js"></script>
 <script src="/static/js/start-thread.js"></script>

@@ -256,6 +256,116 @@ async def me(request: Request):
     result = await db.get_user_stats(username=username)
     return result
 
+
+# ── Смена пароля из профиля. Вызывает только gateway, user_id — из его сессии.
+# Неверный текущий пароль считаем в Redis: украденная cookie не должна давать
+# перебор пароля (иначе вор получит постоянный доступ вместо 14-дневного).
+PWD_FAIL_LIMIT = 5
+PWD_FAIL_WINDOW = 15 * 60  # секунд
+
+
+def _pwd_fail_key(user_id: int) -> str:
+    return f"pwdchg:fail:{user_id}"
+
+
+async def _pwd_fails(user_id: int) -> int:
+    if _redis is None:
+        return 0
+    try:
+        return int(await _redis.get(_pwd_fail_key(user_id)) or 0)
+    except Exception as e:
+        logging.debug("pwd fail get failed: %s", e)
+        return 0
+
+
+async def _pwd_fail_hit(user_id: int) -> int:
+    if _redis is None:
+        return 0
+    try:
+        key = _pwd_fail_key(user_id)
+        n = int(await _redis.incr(key))
+        if n == 1:
+            await _redis.expire(key, PWD_FAIL_WINDOW)
+        return n
+    except Exception as e:
+        logging.debug("pwd fail incr failed: %s", e)
+        return 0
+
+
+async def _pwd_fail_reset(user_id: int) -> None:
+    if _redis is None:
+        return
+    try:
+        await _redis.delete(_pwd_fail_key(user_id))
+    except Exception as e:
+        logging.debug("pwd fail reset failed: %s", e)
+
+
+def _pwd_user_id(data) -> int:
+    user_id = data.get("user_id") if isinstance(data, dict) else None
+    if type(user_id) is not int or user_id <= 0:
+        raise HTTPException(status_code=400, detail="positive integer user_id required")
+    return user_id
+
+
+@app.post("/profile/password/status")
+async def password_status(request: Request):
+    """Есть ли у аккаунта пароль (Authentik-аккаунты входят без него)."""
+    try:
+        data = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    found = await db.get_password_kind_by_id(_pwd_user_id(data))
+    if found is None:
+        return _fail(404, "Пользователь не найден", "user_not_found")
+    return {"username": found[0], "has_password": found[1] == "password"}
+
+
+@app.post("/profile/password/change")
+async def password_change(request: Request):
+    try:
+        data = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    user_id = _pwd_user_id(data)
+    current = data.get("current_password")
+    new = data.get("new_password")
+    if not isinstance(current, str) or not current:
+        return _fail(400, "Введите текущий пароль", "current_required", "current_password")
+    if not isinstance(new, str) or not new:
+        return _fail(400, "Введите новый пароль", "new_required", "new_password")
+    if not new.isascii():
+        return _fail(400, "Пароль только латиницей: проверьте раскладку", "password_layout", "new_password")
+    n_bytes = len(new.encode("utf-8"))
+    if n_bytes < PASSWORD_MIN or n_bytes > PASSWORD_MAX:
+        return _fail(400, f"Пароль должен быть от {PASSWORD_MIN} до {PASSWORD_MAX} символов",
+                     "password_length", "new_password")
+    if new == current:
+        return _fail(400, "Новый пароль совпадает с текущим", "same_password", "new_password")
+    if await _pwd_fails(user_id) >= PWD_FAIL_LIMIT:
+        return _fail(429, "Слишком много неверных попыток. Попробуйте через 15 минут",
+                     "too_many_attempts", "current_password")
+
+    result = await db.change_password(user_id, current, new)
+    if result == "wrong_password":
+        left = PWD_FAIL_LIMIT - await _pwd_fail_hit(user_id)
+        logging.info(f"password_change: user_id={user_id} wrong current password")
+        text = "Текущий пароль неверный"
+        if 0 < left < PWD_FAIL_LIMIT - 1:
+            text += f". Осталось попыток: {left}"
+        return _fail(401, text, "wrong_password", "current_password")
+    if result == "external":
+        return _fail(409, "У аккаунта нет пароля: вход через Authentik (uva-advanced.ru)",
+                     "external_account")
+    if result == "not_found":
+        return _fail(404, "Пользователь не найден", "user_not_found")
+    if result == "changed_meanwhile":
+        return _fail(409, "Пароль только что изменили в другой вкладке. Обновите страницу",
+                     "changed_meanwhile")
+    await _pwd_fail_reset(user_id)
+    logging.info(f"password_change: user_id={user_id} ok")
+    return {"ok": True}
+
 # ── Ключи внешних сервисов (vault.user_secrets). Вызывает только gateway,
 # user_id берётся из проверенной сессии там. Значение ключа назад не отдаём.
 def _secret_args(data: dict) -> tuple[int, str, str]:

@@ -2824,6 +2824,12 @@ _secrets_gw.bind(get_client=lambda: app.state.http_client,
                  auth_url=SERVICES['auth']['url'], get_user=get_current_user)
 app.include_router(_secrets_gw.router)
 
+# ── СМЕНА ПАРОЛЯ (gw_shared/password_gw.py): профиль → auth_service /profile/password/* ──
+from gw_shared import password_gw as _password_gw
+_password_gw.bind(get_client=lambda: app.state.http_client,
+                  auth_url=SERVICES['auth']['url'], get_user=get_current_user)
+app.include_router(_password_gw.router)
+
 # ── ПАМЯТЬ ЧАТА (gw_shared/memory_gw.py): журнал, саммари, контекст для полоски под полем ввода ──
 from gw_shared import memory_gw as _memory_gw
 _memory_gw.bind(get_client=lambda: app.state.http_client,

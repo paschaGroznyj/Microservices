@@ -181,12 +181,12 @@
     {
       id: 'body',
       title: 'Всё под рукой',
-      text: 'Здесь ваш уровень, лимиты и настройки. В «Telegram-чаты» и «MAX-чаты» подключаются ваши чаты в мессенджерах, и агент отвечает там. Сколько чатов можно привязать, зависит от вашего уровня.',
+      text: 'Здесь ваш уровень и настройки, разбитые по разделам. В «Мессенджерах» подключаются ваши чаты Telegram и MAX, и агент отвечает там. Сколько чатов можно привязать, зависит от вашего уровня.',
       mode: 'next',
       last: true,
       enter() {
-        // блок мессенджеров ниже уровня: подкручиваем, чтобы он попал в кадр
-        setTimeout(() => $('#max-chats-section')?.scrollIntoView({ block: 'nearest', behavior: reduce() ? 'auto' : 'smooth' }), 350);
+        // показываем раздел «Мессенджеры» (в сигме его нет — остаётся «Профиль»)
+        if (typeof window.selectProfileSection === 'function') window.selectProfileSection('msg');
       },
       target: () => $('#profile-overlay.active .profile-body'),
     },

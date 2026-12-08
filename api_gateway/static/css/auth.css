@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════
-   AUTH — регистрация и вход (login.html, register.html)
+   AUTH — регистрация и вход на одной странице (auth.html)
    Стеклянная карточка на «Поле точек», шапка как .sidebar-header.
 ════════════════════════════════════════════════ */
 
@@ -163,7 +163,7 @@ body.auth-body {
   text-decoration: none;
   transition: background var(--transition), color var(--transition);
 }
-.auth-step:hover { color: var(--text-primary); }
+.auth-step:hover { color: var(--text-primary); text-decoration: none; }
 .auth-step-n {
   width: 18px;
   height: 18px;
@@ -427,3 +427,21 @@ body.auth-body {
 @media (prefers-reduced-motion: reduce) {
   .auth-blob, .auth-card, .auth-shake, .auth-spin { animation: none; }
 }
+
+/* ── ПАНЕЛИ: вход и регистрация на одной странице (auth.js) ── */
+.auth-pane[hidden] { display: none; }
+.auth-pane.is-entering { animation: auth-pane-in .22s ease both; }
+@keyframes auth-pane-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+.auth-card.is-resizing {
+  overflow: hidden;
+  transition: height .22s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-pane.is-entering { animation: none; }
+  .auth-card.is-resizing { transition: none; }
+}
+.auth-head .brand-link:hover { text-decoration: none; }
+.auth-input::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; }

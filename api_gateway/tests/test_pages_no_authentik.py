@@ -80,9 +80,29 @@ def test_home_without_cookie_shows_login(client):
     assert "without-register" not in r.text  # гостевого входа нет
 
 
-def test_login_and_register_pages(client):
-    assert 'action="/login-web"' in client.get("/login-page").text
-    assert 'action="/register-web"' in client.get("/register-page").text
+def _open_pane(html):
+    """Какая панель открыта: у закрытой стоит атрибут hidden."""
+    login = 'data-pane="login" hidden' not in html
+    reg = 'data-pane="register" hidden' not in html
+    assert login != reg
+    return "login" if login else "register"
+
+
+@pytest.mark.parametrize("path,mode", [("/login-page", "login"), ("/register-page", "register")])
+def test_one_page_with_both_forms(client, path, mode):
+    html = client.get(path + "?u=bob-123").text
+    assert 'action="/login-web"' in html and 'action="/register-web"' in html
+    assert _open_pane(html) == mode
+    assert 'id="login-username"' in html and 'id="reg-username"' in html
+    assert html.count('value="bob-123"') == 2  # логин подставлен в обе формы
+
+
+def test_error_marks_only_open_form(client):
+    client.fake.reply["login"] = (401, {"detail": "Неверный пароль",
+                                        "code": "wrong_password", "field": "password"})
+    html = client.post("/login-web", data={"username": "bob-123", "password": "x"}).text
+    assert _open_pane(html) == "login"
+    assert html.count('aria-invalid="true"') == 1
 
 
 def test_login_sets_cookie_for_14_days(client):

@@ -1,0 +1,92 @@
+{% extends "auth_base.html" %}
+{#- Вход и регистрация на одной странице: auth.js переключает панели без перезагрузки.
+    login.html / register.html задают только mode. Без JS вкладки — обычные ссылки. -#}
+{% block panes %}
+{%- set lf = field if mode == 'login' else None -%}
+{%- set rf = field if mode == 'register' else None -%}
+{%- set u_hint = 'Почта Омега до @ или до первой точки, дефис, табельный номер без первого нуля: <code>ivanov-1234567</code>' -%}
+
+<div class="auth-pane" data-pane="register" {% if mode != 'register' %}hidden{% endif %}>
+    <h1 class="auth-title" id="auth-title-register">Регистрация</h1>
+    <p class="auth-subtitle">Создайте аккаунт, затем войдите в AuGent</p>
+
+    <form class="auth-form" method="post" action="/register-web" id="register-form" data-mode="register" novalidate>
+        <div class="auth-field">
+            <label class="auth-label" for="reg-username">Логин</label>
+            <input class="auth-input" id="reg-username" name="username" type="text" value="{{ username or '' }}"
+                   placeholder="имя-табельный" autocomplete="username" required
+                   minlength="3" maxlength="50" autocapitalize="off" spellcheck="false"
+                   aria-describedby="reg-username-hint"
+                   {% if rf == 'username' %}aria-invalid="true"{% endif %}
+                   {% if mode == 'register' %}autofocus{% endif %}>
+            <div class="auth-hint" id="reg-username-hint" aria-live="polite">{{ u_hint | safe }}</div>
+        </div>
+
+        <div class="auth-field">
+            <label class="auth-label" for="reg-password">Пароль</label>
+            <div class="auth-input-wrap">
+                <input class="auth-input" id="reg-password" name="password" type="password"
+                       placeholder="Придумайте пароль" autocomplete="new-password" required minlength="6" maxlength="72"
+                       aria-describedby="reg-password-reqs reg-password-hint"
+                       {% if rf == 'password' %}aria-invalid="true"{% endif %}>
+                <button class="auth-eye" type="button" data-target="reg-password" aria-label="Показать пароль"></button>
+            </div>
+            <div class="auth-reqs" id="reg-password-reqs">
+                <span class="auth-req" data-req="len">6–72 символа</span>
+                <span class="auth-req" data-req="latin">латиница</span>
+            </div>
+            <div class="auth-hint" id="reg-password-hint" aria-live="polite"></div>
+        </div>
+
+        <div class="auth-field">
+            <label class="auth-label" for="reg-password2">Повторите пароль</label>
+            <div class="auth-input-wrap">
+                <input class="auth-input" id="reg-password2" type="password"
+                       placeholder="Ещё раз" autocomplete="new-password" required maxlength="72"
+                       aria-describedby="reg-password2-hint">
+                <button class="auth-eye" type="button" data-target="reg-password2" aria-label="Показать пароль"></button>
+            </div>
+            <div class="auth-hint" id="reg-password2-hint" aria-live="polite"></div>
+        </div>
+
+        <button class="auth-btn auth-btn-primary" type="submit" data-busy="Создаём аккаунт…"><span class="auth-spin" aria-hidden="true"></span><span class="auth-btn-label">Зарегистрироваться</span></button>
+    </form>
+
+    <div class="auth-foot">Уже есть аккаунт? <a href="/login-page" data-mode="login" class="switch-link">Войти</a></div>
+</div>
+
+<div class="auth-pane" data-pane="login" {% if mode != 'login' %}hidden{% endif %}>
+    <h1 class="auth-title" id="auth-title-login">Вход</h1>
+    <p class="auth-subtitle">Логин и пароль, указанные при регистрации</p>
+
+    <form class="auth-form" method="post" action="/login-web" id="login-form" data-mode="login" novalidate>
+        <div class="auth-field">
+            <label class="auth-label" for="login-username">Логин</label>
+            <input class="auth-input" id="login-username" name="username" type="text" value="{{ username or '' }}"
+                   placeholder="имя-табельный" autocomplete="username" required
+                   minlength="3" maxlength="50" autocapitalize="off" spellcheck="false"
+                   aria-describedby="login-username-hint"
+                   {% if lf == 'username' %}aria-invalid="true"{% endif %}
+                   {% if mode == 'login' and not username %}autofocus{% endif %}>
+            <div class="auth-hint" id="login-username-hint" aria-live="polite">{{ u_hint | safe }}</div>
+        </div>
+
+        <div class="auth-field">
+            <label class="auth-label" for="login-password">Пароль</label>
+            <div class="auth-input-wrap">
+                <input class="auth-input" id="login-password" name="password" type="password"
+                       placeholder="Ваш пароль" autocomplete="current-password" required maxlength="72"
+                       aria-describedby="login-password-hint"
+                       {% if lf == 'password' %}aria-invalid="true"{% endif %}
+                       {% if mode == 'login' and username %}autofocus{% endif %}>
+                <button class="auth-eye" type="button" data-target="login-password" aria-label="Показать пароль"></button>
+            </div>
+            <div class="auth-hint" id="login-password-hint" aria-live="polite"></div>
+        </div>
+
+        <button class="auth-btn auth-btn-primary" type="submit" data-busy="Входим…"><span class="auth-spin" aria-hidden="true"></span><span class="auth-btn-label">Войти</span></button>
+    </form>
+
+    <div class="auth-foot">Ещё нет аккаунта? <a href="/register-page" data-mode="register" class="switch-link">Зарегистрироваться</a></div>
+</div>
+{% endblock %}

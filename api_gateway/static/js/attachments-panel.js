@@ -184,6 +184,7 @@
 
   // ---------- открытие / закрытие ----------
   function open() {
+    window.MemoryPanel?.isModalOpen?.() && window.MemoryPanel.closeModal();
     const m = modeNow();
     if (!m) return;
     if (st.el && m !== st.mode) close();

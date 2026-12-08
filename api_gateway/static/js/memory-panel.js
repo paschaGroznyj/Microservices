@@ -18,6 +18,17 @@ const P = {
 const TYPE = { evolution: 'эволюция', summary: 'сводка', anomaly: 'аномалия', user_preference: 'предпочтение', identity: 'личность' };
 const PAGE = 20;
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// Markdown записи/саммари: marked + DOMPurify, как превью файлов (file-tiles.js). Без библиотек — экранированный текст.
+const md = s => {
+  const t = String(s ?? '');
+  if (!window.marked || !window.DOMPurify) return `<p class="mm-md-plain">${esc(t)}</p>`;
+  try {
+    const h = window.DOMPurify.sanitize(window.marked.parse(t, { gfm: true, breaks: true }));
+    // короткий inline-код (ветки, пути) не рвём по дефису/слэшу; длинный по-прежнему переносится
+    return h.replace(/(<pre>)?<code>([^<]{1,40})<\/code>/g, (m, pre, x) => pre ? m : `<code class="mm-nw">${x}</code>`);
+  }
+  catch (_) { return `<p class="mm-md-plain">${esc(t)}</p>`; }
+};
 const plain = s => String(s ?? '').replace(/^\s*\|?[-:| ]{3,}\|?\s*$/gm, '').replace(/^#+\s*/gm, '').replace(/\*\*|`/g, '')
   .replace(/\s*\|\s*/g, ' · ').replace(/^\s*-\s+/gm, '• ').replace(/\s+/g, ' ').replace(/(\s*·\s*){2,}/g, ' · ').replace(/^ ?· ?/, '').replace(/ ?· ?$/, '').trim();
 const plural = (n, a, b, c) => { n = Math.abs(n) % 100; const k = n % 10; return n > 10 && n < 20 ? c : k === 1 ? a : k > 1 && k < 5 ? b : c; };
@@ -213,7 +224,7 @@ function loadSteps() {
 }
 function jSlide(e) {
   return `<div class="mm-sl" data-id="${e.id}"><div class="mm-sl-h"><span class="mm-tag t-${esc(e.type)}">${esc(TYPE[e.type] || e.type)}</span><span class="mm-meta">#${e.id} · ${dt(e.created_at)} · ${nf(e.chars)} зн.</span></div>
-   <div class="mm-txt">${esc(plain(e.content))}</div>
+   <div class="mm-txt mm-md">${md(e.content)}</div>
    <div class="mm-sl-f"><button type="button" class="mm-lnk" data-full="${e.id}">${S(P.full)}Открыть полностью</button></div></div>`;
 }
 function sSlide() {
@@ -221,7 +232,7 @@ function sSlide() {
   if (!sm.text && st.sload && window.Skeleton) return window.Skeleton.mm('s');
   if (!sm.text) return `<div class="mm-sl"><div class="mm-empty">${st.sload ? 'Загрузка…' : 'Саммари ещё нет: история помещается в контекст целиком.'}</div></div>`;
   return `<div class="mm-sl"><div class="mm-sl-h"><span class="mm-tag t-summary">саммари</span><span class="mm-meta">до #${sm.upto_id} · ${nf(sm.covered)} из ${nf(sm.total_messages)} сообщ. · ${nf(sm.chars)} зн.</span></div>
-   <div class="mm-txt">${esc(plain(sm.text))}</div>
+   <div class="mm-txt mm-md">${md(sm.text)}</div>
    <div class="mm-sl-f"><button type="button" class="mm-lnk" data-full="summary">${S(P.full)}Открыть полностью</button></div></div>`;
 }
 function loadMore() {
@@ -291,7 +302,7 @@ function renderCard() {
     ? ''
     : st.tab === 'c'
     ? (cx.tokens ? `<span>последний шаг</span>${cx.cache_pct != null ? `<span>кэш ${cx.cache_pct}%</span>` : ''}` : '')
-    : (sm.text ? `<span>обновлено ${dt(sm.updated_at)}</span>${sm.total_messages > sm.covered ? `<span>вне саммари ${nf(sm.total_messages - sm.covered)} сообщ.</span>` : ''}` : '');
+    : (sm.text ? `${sm.updated_at ? `<span>обновлено ${dt(sm.updated_at)}</span>` : ''}${sm.total_messages > sm.covered ? `<span>вне саммари ${nf(sm.total_messages - sm.covered)} сообщ.</span>` : ''}` : '');
   q().area.querySelectorAll('.mm-sline [data-go]').forEach(b => { const on = b.dataset.go === st.tab; b.classList.toggle('is-on', on); b.setAttribute('aria-expanded', on); });
   const trk = c.querySelector('.mm-trk');
   trk.innerHTML = st.tab === 'j'
@@ -301,7 +312,7 @@ function renderCard() {
   // «Открыть полностью» только там, где текст не влез в превью
   requestAnimationFrame(() => st.tab === 't' && typeof tAutoScroll === 'function' && tAutoScroll(c));
   requestAnimationFrame(() => c.querySelectorAll('.mm-sl').forEach(sl => { const t = sl.querySelector('.mm-txt'), f = sl.querySelector('.mm-sl-f');
-    if (t && f) f.style.visibility = t.scrollHeight > t.clientHeight + 1 ? '' : 'hidden'; }));
+    if (!t) return; const cut = t.scrollHeight > t.clientHeight + 1; t.classList.toggle('is-cut', cut); if (f) f.style.visibility = cut ? '' : 'hidden'; }));
   c.querySelector('[data-all]').style.display = st.tab === 'c' || st.tab === 't' ? 'none' : '';
   const n = N(); c.querySelectorAll('[data-nav]').forEach(b => b.style.display = n > 1 ? '' : 'none');
   const pr = c.querySelector('.mm-prog'); pr.style.visibility = n > 1 ? '' : 'hidden';
@@ -351,7 +362,7 @@ function bindSwipe(vp) {
   vp.addEventListener('pointerup', end); vp.addEventListener('pointercancel', end);
 }
 document.addEventListener('keydown', e => {
-  if (document.querySelector('.mm-modal')) { if (e.key === 'Escape') { closeModal(); e.preventDefault(); } return; }
+  if (pnl()) { if (e.key === 'Escape') { closeModal(); e.preventDefault(); } return; }
   if (!st.open) return; const a = document.activeElement;
   const editable = a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
   if (e.key === 'Escape') { const t = st.tab; closeCard(); q().area?.querySelector(`[data-go="${t}"]`)?.focus(); return; }
@@ -359,41 +370,94 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight') { go(1); e.preventDefault(); } else if (e.key === 'ArrowLeft') { go(-1); e.preventDefault(); }
 });
 
-/* ── модалка: весь журнал и саммари ── */
+/* ── панель «Память чата»: журнал и саммари целиком, в стиле панели «Вложения»
+   (справа на ПК, шторка снизу на мобиле; разметка и стили att-*) ── */
+const mob = () => matchMedia('(max-width:600px)').matches;
 function rowsHtml(list, focus) {
-  return list.map(e => `<tr class="mm-row-x${String(e.id) === String(focus) ? ' is-open is-ed' : ''}" data-id="${e.id}"><td class="num">${e.id}</td><td><span class="mm-tag t-${esc(e.type)}">${esc(TYPE[e.type] || e.type)}</span></td>
-    <td><div class="mm-clamp">${esc(e.content)}</div></td><td class="num">${dt(e.created_at)}</td></tr>`).join('');
+  return list.map(e => `<article class="mm-je${String(e.id) === String(focus) ? ' is-open is-ed' : ''}" data-id="${e.id}">
+   <button type="button" class="mm-je__h" aria-expanded="${String(e.id) === String(focus)}"><span class="mm-tag t-${esc(e.type)}">${esc(TYPE[e.type] || e.type)}</span>
+    <span class="att-meta">#${e.id} · ${dt(e.created_at)} · ${nf(e.chars ?? String(e.content || '').length)} зн.</span>${S('<path d="M6 9l6 6 6-6"/>', 'mm-ic mm-je__c')}</button>
+   <div class="mm-je__b mm-md">${md(e.content)}</div></article>`).join('');
 }
-function closeModal() { document.querySelector('.mm-modal')?.remove(); }
+function pnlBody(tab, focus) {
+  const D = st.data || EMPTY, sm = D.summary || {};
+  if (tab === 's') return sm.text
+    ? `<div class="mm-pnl__i att-meta">до #${sm.upto_id} · ${nf(sm.covered)} из ${nf(sm.total_messages)} сообщ. · ${nf(sm.chars)} зн.</div>
+       <div class="mm-pnl__sum mm-md" tabindex="0">${md(sm.text)}</div>`
+    : '<div class="att-empty">Саммари ещё нет: история помещается в контекст целиком.</div>';
+  const J = D.journal || {};
+  if (!st.entries.length) return '<div class="att-empty">В журнале пока нет записей.</div>';
+  return `<div class="mm-pnl__i att-meta">${nf(J.active ?? st.total)} записей · ${nf(J.total_chars || 0)} зн.${J.archived ? ` · архив ${nf(J.archived)}` : ''}</div>
+   <div class="mm-jl">${rowsHtml(st.entries, focus)}</div>${st.entries.length < st.total ? '<div class="att-end mm-jl__more">Загрузка…</div>' : ''}`;
+}
+const pnl = () => document.querySelector('[data-mm-modal]');
+// блок кода шире панели: затухание справа, пока не докручен до конца
+const oxPre = p => p.classList.toggle('is-ox', p.scrollWidth - p.clientWidth - p.scrollLeft > 2);
+let mmOpener = null; // куда вернуть фокус после закрытия панели
+function closeModal() {
+  const el = pnl(); if (!el) return; const scrim = el._scrim;
+  if (el.contains(document.activeElement)) (mmOpener?.isConnected ? mmOpener : q().area?.querySelector('[data-go="j"]'))?.focus({ preventScroll: true });
+  mmOpener = null;
+  document.getElementById('view-agent')?.classList.remove('att-open', 'mm-pnl-open');
+  el.removeAttribute('data-mm-modal'); el.classList.remove('is-in'); scrim?.classList.remove('is-in');
+  let gone = false; const rm = () => { if (gone) return; gone = true; el.remove(); scrim?.remove(); };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) rm();
+  else { el.addEventListener('transitionend', rm, { once: true }); setTimeout(rm, 400); }
+}
 async function openModal(focus) {
-  closeModal(); const D = st.data, sm = D.summary;
+  const a = document.activeElement; if (a && a !== document.body && !a.closest('.mm-pnl')) mmOpener = a;
+  document.querySelectorAll('.mm-pnl').forEach(x => { x._scrim?.remove(); x.remove(); });
+  window.AttachmentsPanel?.isOpen?.() && window.AttachmentsPanel.close();
   if (!st.entries.length) await loadMore();
-  const m = H(`<div class="mm-modal" data-mm-modal>
-   <div class="modal-card" role="dialog" aria-modal="true" aria-label="Память чата"><div class="modal-header"><h3>Память чата</h3><button class="modal-close" type="button" data-mclose aria-label="Закрыть">${S(P.x, '', 2)}</button></div>
-   <div class="modal-body"><div class="mm-h4" style="margin-top:0">Журнал<span class="mm-sub">${D.journal.active} записей · ${nf(D.journal.total_chars)} зн. · архив ${D.journal.archived}</span></div>
-   <div class="mm-tblw"><table class="mm-tbl"><thead><tr><th class="c-id">ID</th><th class="c-t">Тип</th><th>Текст</th><th class="c-d">Создана</th></tr></thead><tbody>${rowsHtml(st.entries, focus)}</tbody></table></div>
-   <div class="mm-h4">Саммари<span class="mm-sub">${sm.text ? `${nf(sm.covered)} из ${nf(sm.total_messages)} сообщ. · до #${sm.upto_id} · ${nf(sm.chars)} зн.` : 'нет'}</span></div>
-   ${sm.text ? `<div class="mm-sumtxt" tabindex="0">${esc(sm.text)}</div>` : '<div class="mm-empty">Саммари ещё нет.</div>'}</div>
-   <div class="modal-footer"><button class="btn btn-secondary" type="button" data-mclose>Закрыть</button></div></div></div>`);
-  document.body.appendChild(m);
-  const card = m.querySelector('.modal-card');
-  const bg = getComputedStyle(card).backgroundColor; const opaque = !/rgba\(.*,\s*0?\.\d+\)|transparent/.test(bg);
-  m.style.setProperty('--mm-th', opaque ? bg : getComputedStyle(document.body).backgroundColor);
-  m.addEventListener('click', e => { if (e.target === m || e.target.closest('[data-mclose]')) { closeModal(); return; }
-    const tr = e.target.closest('tr.mm-row-x'); if (tr) tr.classList.toggle('is-open'); });
-  const wrap = m.querySelector('.mm-tblw'), tb = m.querySelector('tbody');
-  // Подгрузка при прокрутке. На ПК прокручивается таблица, на мобильном (max-height:none) — тело модалки.
-  const more = async ev => {
-    if (st.loading || st.entries.length >= st.total) return;
-    const last = tb.lastElementChild; if (!last) return;
-    if (last.getBoundingClientRect().top > ev.currentTarget.getBoundingClientRect().bottom + 80) return;
-    const from = st.entries.length; await loadMore(); tb.insertAdjacentHTML('beforeend', rowsHtml(st.entries.slice(from)));
-  };
-  wrap.addEventListener('scroll', more, { passive: true });
-  m.querySelector('.modal-body').addEventListener('scroll', more, { passive: true });
-  const tgt = focus === 'summary' ? m.querySelector('.mm-sumtxt') : m.querySelector('tr.is-ed');
-  if (tgt) tgt.scrollIntoView({ block: 'center' });
-  m.querySelector('.modal-close').focus({ preventScroll: true });
+  const D = st.data || EMPTY, sm = D.summary || {};
+  let tab = focus === 'summary' ? 's' : 'j';
+  const m = H(`<div class="att-panel mm-pnl" data-mm-modal role="dialog" aria-label="Память чата"><div class="att-grip" aria-hidden="true"></div>
+   <div class="att-h"><span class="att-h__t">Память чата</span><button type="button" class="mm-ib att-x" data-mclose aria-label="Закрыть">${S(P.x, '', 2)}</button></div>
+   <div class="att-tabs" role="tablist">
+    <button type="button" role="tab" class="att-tab" data-mt="j">Журнал<b>${st.total ? nf(st.total) : ''}</b></button>
+    <button type="button" role="tab" class="att-tab" data-mt="s">Саммари<b>${sm.text ? cov(sm) + '%' : ''}</b></button></div>
+   <div class="att-b mm-pnl__b"></div></div>`);
+  const body = m.querySelector('.mm-pnl__b');
+  const show = (t, f) => { tab = t;
+    m.querySelectorAll('.att-tab').forEach(b => { const on = b.dataset.mt === t; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', String(on)); });
+    body.innerHTML = pnlBody(t, f); body.scrollTop = 0; markCut(); };
+  // Затухание и шеврон — только у записей, которые не влезли в три строки.
+  const markCut = () => m.querySelectorAll('.mm-je:not([data-cut])').forEach(a => { const b = a.querySelector('.mm-je__b');
+    a.dataset.cut = ''; const was = a.classList.contains('is-open'); a.classList.remove('is-open');
+    a.classList.toggle('is-cut', b.scrollHeight > b.clientHeight + 1); a.classList.toggle('is-open', was); }) || m.querySelectorAll('.mm-md pre').forEach(oxPre);
+  m.addEventListener('scroll', e => { if (e.target.matches?.('.mm-md pre')) oxPre(e.target); }, true);
+  if (mob()) {
+    const scrim = document.createElement('div'); scrim.className = 'att-scrim'; scrim.addEventListener('click', closeModal);
+    m.classList.add('att-panel--sheet'); m._scrim = scrim; document.body.append(scrim, m);
+  } else {
+    const va = document.getElementById('view-agent');
+    (va || document.body).appendChild(m); va?.classList.add('att-open', 'mm-pnl-open');
+    if (!va) m.classList.add('mm-pnl--fixed');
+  }
+  show(tab, focus);
+  requestAnimationFrame(() => requestAnimationFrame(() => { m.classList.add('is-in'); m._scrim?.classList.add('is-in'); }));
+  m.addEventListener('click', e => {
+    if (e.target.closest('[data-mclose]')) { closeModal(); return; }
+    const t = e.target.closest('.att-tab'); if (t) { if (t.dataset.mt !== tab) show(t.dataset.mt); return; }
+    const h = e.target.closest('.mm-je.is-cut .mm-je__h'); if (h) { const a = h.parentElement; a.classList.toggle('is-open'); h.setAttribute('aria-expanded', String(a.classList.contains('is-open'))); }
+  });
+  m.querySelector('.att-tabs').addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const n = tab === 'j' ? 's' : 'j'; show(n); m.querySelector(`.att-tab[data-mt="${n}"]`).focus(); e.preventDefault();
+  });
+  // Подгрузка журнала при прокрутке тела панели.
+  body.addEventListener('scroll', async () => {
+    if (tab !== 'j' || st.loading || st.entries.length >= st.total) return;
+    if (body.scrollTop + body.clientHeight < body.scrollHeight - 160) return;
+    const from = st.entries.length; await loadMore(); if (!m.isConnected || tab !== 'j') return;
+    m.querySelector('.mm-jl')?.insertAdjacentHTML('beforeend', rowsHtml(st.entries.slice(from))); markCut();
+    if (st.entries.length >= st.total) m.querySelector('.mm-jl__more')?.remove();
+  }, { passive: true });
+  const tgt = tab === 'j' ? body.querySelector('.mm-je.is-ed') : null;
+  // Только scrollTop тела панели: scrollIntoView прокручивал и #view-agent (overflow:hidden) вбок,
+  // пока панель ещё за правым краем, — чат уезжал влево и вылезал пустой «Просмотр текста».
+  if (tgt) body.scrollTop += tgt.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  setTimeout(() => m.querySelector('.att-tab.is-on')?.focus({ preventScroll: true }), 30);
 }
 
 function align() {
@@ -435,6 +499,8 @@ async function load(seq = st.seq) {
   }
 }
 window.MemoryPanel = {
+  closeModal: () => closeModal(),
+  isModalOpen: () => !!pnl(),
   mount(chatId) {
     if (!chatId) { this.unmount(); return; }
     if (String(chatId) !== String(st.chat)) { reset(String(chatId)); render(); load(); }

@@ -4,7 +4,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from jose import JWTError, jwt
 from fastapi import FastAPI, Depends, HTTPException, Request, status, APIRouter
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from users_tables import DataBaseUser
 import user_secrets
@@ -73,6 +73,20 @@ PASSWORD_MIN = 6
 PASSWORD_MAX = 72
 
 
+class CredError(HTTPException):
+    """HTTPException с машинным кодом и полем формы — gateway подсвечивает поле."""
+
+    def __init__(self, status_code: int, detail: str, *, code: str, field: str | None = None):
+        super().__init__(status_code=status_code, detail=detail)
+        self.code = code
+        self.field = field
+
+
+def _fail(status_code: int, detail: str, code: str, field: str | None = None) -> JSONResponse:
+    # detail остаётся строкой: старые клиенты читают только его
+    return JSONResponse({"detail": detail, "code": code, "field": field}, status_code=status_code)
+
+
 def validate_credentials(username: str, password: str, *, check_password: bool = True):
     """Проверка длины логина/пароля. Кидает HTTPException 400 при нарушении.
 
@@ -81,22 +95,22 @@ def validate_credentials(username: str, password: str, *, check_password: bool =
     """
     uname = (username or "").strip()
     if not (USERNAME_MIN <= len(uname) <= USERNAME_MAX):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Логин должен быть от {USERNAME_MIN} до {USERNAME_MAX} символов"
+        raise CredError(
+            400, f"Логин должен быть от {USERNAME_MIN} до {USERNAME_MAX} символов",
+            code="username_length", field="username",
         )
     if check_password:
         # bcrypt считает в байтах — проверяем длину в байтах UTF-8.
         pwd_bytes = len((password or "").encode("utf-8"))
         if pwd_bytes < PASSWORD_MIN:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Пароль должен быть не короче {PASSWORD_MIN} символов"
+            raise CredError(
+                400, f"Пароль должен быть не короче {PASSWORD_MIN} символов",
+                code="password_short", field="password",
             )
         if pwd_bytes > PASSWORD_MAX:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Пароль должен быть не длиннее {PASSWORD_MAX} символов"
+            raise CredError(
+                400, f"Пароль должен быть не длиннее {PASSWORD_MAX} символов",
+                code="password_long", field="password",
             )
 
 
@@ -112,6 +126,14 @@ async def lifespan(app: FastAPI):
     await db.pool.close()
 
 app = FastAPI(title="Auth Service", lifespan=lifespan)
+
+
+@app.exception_handler(CredError)
+async def _cred_error_handler(request: Request, exc: CredError):
+    return _fail(exc.status_code, exc.detail, exc.code, exc.field)
+
+
+USER_EXISTS = "Логин уже зарегистрирован. Если это ваш аккаунт, войдите"
 # @app.on_event("startup")
 # async def startup():
 #     await db.init_db_pool()
@@ -148,7 +170,7 @@ async def register(form_data: OAuth2PasswordRequestForm = Depends()):
     user_id = await db.add_user(form_data.username, form_data.password)
     if user_id:
         return {"msg": f"Пользователь {form_data.username} зарегистрирован", "user_id": user_id}
-    raise HTTPException(status_code=400, detail="Пользователь уже существует")
+    return _fail(409, USER_EXISTS, "user_exists", "username")
 
 
 @app.post("/login")
@@ -156,10 +178,17 @@ async def login(response: Response, form_data: OAuth2PasswordRequestForm = Depen
     # На логине проверяем только длину логина (чтобы >50 символов не упёрлись
     # в VARCHAR(50) и не дали 500). Правила длины пароля на логин не навязываем.
     validate_credentials(form_data.username, form_data.password, check_password=False)
-    # Проверка пользователя
+    # Сначала смотрим, что за аккаунт: форме нужна точная причина отказа
+    kind = await db.get_login_kind(form_data.username)
+    if kind is None:
+        return _fail(401, "Такого логина нет. Проверьте написание или зарегистрируйтесь",
+                     "user_not_found", "username")
+    if kind == "external":
+        return _fail(401, "У этого аккаунта нет пароля: он входит через Authentik (uva-advanced.ru)",
+                     "external_account", "username")
     user_id = await db.check_user_password(form_data.username, form_data.password, back_user_id=True)
     if not user_id:
-        raise HTTPException(status_code=401, detail="Неверный логин или пароль")
+        return _fail(401, "Неверный пароль", "wrong_password", "password")
     access_token = create_access_token({
         "sub": form_data.username,
         "user_id": user_id["id"]
@@ -173,28 +202,8 @@ async def login(response: Response, form_data: OAuth2PasswordRequestForm = Depen
     return {"access_token": access_token, "token_type": "bearer"}
 
 
-@app.post("/guest-login")
-async def guest_login(response: Response):
-    """Вход без регистрации — создаём гостевой аккаунт"""
-    user_id, username = await db.add_guest_user()
-    if not user_id:
-        raise HTTPException(status_code=500, detail="Не удалось создать гостевого пользователя")
-
-    access_token = create_access_token({
-        "sub": username,
-        "user_id": user_id
-    })
-    response.set_cookie(
-        key="users_access_token",
-        value=access_token,
-        httponly=True,
-        max_age=COOKIE_MAX_AGE_SECONDS
-    )
-    return {"access_token": access_token, "token_type": "bearer", "user_id": user_id}
-
-
 @app.post("/authentik")
-async def guest_login(request: Request):
+async def authentik_login(request: Request):
     """Вход через никнейм authentik"""
     data = await request.json()
     # Внешняя аутентификация: пароля нет, пишем dummy-хеш.
@@ -209,7 +218,7 @@ async def register_and_login(response: Response, form_data: OAuth2PasswordReques
     validate_credentials(form_data.username, form_data.password)
     user_id = await db.add_user(form_data.username, form_data.password)
     if not user_id:
-        raise HTTPException(status_code=400, detail="Пользователь уже существует")
+        return _fail(409, USER_EXISTS, "user_exists", "username")
 
     access_token = create_access_token({
         "sub": form_data.username,
@@ -222,6 +231,17 @@ async def register_and_login(response: Response, form_data: OAuth2PasswordReques
         max_age=COOKIE_MAX_AGE_SECONDS
     )
     return {"access_token": access_token, "token_type": "bearer", "user_id": user_id}
+
+@app.post("/username/status")
+async def username_status(request: Request):
+    """Живая проверка логина в формах: занят ли, есть ли у аккаунта пароль."""
+    data = await request.json()
+    username = str((data or {}).get("username") or "").strip()
+    if not (USERNAME_MIN <= len(username) <= USERNAME_MAX):
+        return {"exists": False, "external": False}
+    kind = await db.get_login_kind(username)
+    return {"exists": kind is not None, "external": kind == "external"}
+
 
 @app.post("/logout")
 async def logout_user(response: Response):

@@ -79,6 +79,16 @@ class DataBaseUser:
         await conn.execute(DataBaseUser._VAULT_DDL)
         await conn.execute(DataBaseUser._PRIVILEGED_DDL)
 
+    async def get_login_kind(self, username: str) -> str | None:
+        """None — логина нет; "password" — вход по паролю; "external" — Authentik без пароля."""
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT password_hash FROM users WHERE username = $1", username)
+        if row is None:
+            return None
+        h = row["password_hash"]
+        return "password" if h and h.startswith("$2") else "external"
+
     async def check_user_password(self, username: str, password: str = None, back_user_id=False):
         async with self.pool.acquire() as conn:
             if password:

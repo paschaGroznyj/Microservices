@@ -40,6 +40,7 @@ class _FakeDB:
         self.add_user = AsyncMock()
         self.add_guest_user = AsyncMock()
         self.check_user_password = AsyncMock()
+        self.get_login_kind = AsyncMock(return_value="password")
         self.get_user_stats = AsyncMock()
         self.list_user_secrets = AsyncMock()
         self.set_user_secret = AsyncMock()

@@ -437,6 +437,7 @@ app.include_router(device_router)
 app.include_router(device_router.internal_router)
 # Раздел «Плагины»: JS-скрипты регистрации устройств из Redis (plugins:snippets).
 from gw_shared import plugins_gw as _plugins_gw
+from gw_shared import auth_forms as _auth_forms
 app.include_router(_plugins_gw.create_router(get_current_user, device_redis))
 
 
@@ -459,156 +460,16 @@ async def homepage(request: Request):
         "user": sidebar_identity(user, request.headers.get("X-Authentik-Name"))
     })
 
-@app.get("/login-page", response_class=HTMLResponse)
-async def login_page(request: Request):
-    """Страница логина"""
-    if request.headers.get("X-Authentik-Username") or await get_current_user(request):
-        return RedirectResponse(url="/", status_code=303)
-    return templates.TemplateResponse("login.html", {
-        "request": request,
-        "error": None,
-        "message": None
-    })
-
-@app.get("/register-page", response_class=HTMLResponse)
-async def register_page(request: Request):
-    """Страница регистрации"""
-    if request.headers.get("X-Authentik-Username") or await get_current_user(request):
-        return RedirectResponse(url="/", status_code=303)
-    return templates.TemplateResponse("register.html", {
-        "request": request,
-        "error": None
-    })
+# Вход и регистрация: общий модуль, шаблоны тоже общие (gw_shared/auth_forms.py)
+async def _page_authenticated(request: Request) -> bool:
+    return bool(request.headers.get("X-Authentik-Username") or await get_current_user(request))
 
 
-@app.get("/without-register-page", response_class=RedirectResponse)
-async def without_register_page(request: Request):
-    """Сразу перенаправляем на гостевой вход, форма не нужна"""
-    return RedirectResponse(url="/without-register-web", status_code=303)
-
-# ========== ОБРАБОТКА ФОРМ ==========
-
-@app.post("/without-register-web")
-async def without_register_web(request: Request):
-    """Вход без регистрации — создаём гостевой аккаунт"""
-    auth_url = SERVICES['auth']['url']
-    try:
-        response = await app.state.http_client.post(
-            f"{auth_url}/guest-login"
-        )
-        if response.status_code == 200:
-            data = response.json()
-            token = data.get("access_token")
-
-            resp = RedirectResponse(url="/", status_code=303)
-            resp.set_cookie(
-                key="users_access_token",
-                value=token,
-                httponly=True,
-                max_age=COOKIE_MAX_AGE_SECONDS,
-                secure=False
-            )
-            return resp
-        else:
-            error_detail = response.json().get("detail", "Ошибка гостевого входа")
-            return templates.TemplateResponse(
-                "login.html",
-                {"request": request, "error": error_detail, "message": None},
-                status_code=400
-            )
-    except httpx.RequestError as e:
-        raise HTTPException(status_code=502, detail=f"Auth service unreachable: {str(e)}")
-
-
-# ========== ОБРАБОТКА ФОРМ ==========
-@app.post("/login-web")
-async def login_web(
-        request: Request,
-        username: str = Form(...),
-        password: str = Form(...)
-):
-    auth_url = SERVICES['auth']['url']
-    """Обработка HTML формы логина"""
-    try:
-        start = time.perf_counter()
-        response = await app.state.http_client.post(
-            f"{auth_url}/login",
-            data={"username": username, "password": password},
-            timeout=30.0
-        )
-        elapsed = time.perf_counter() - start
-        if response.status_code == 200:
-            login_data = response.json()
-            token = login_data.get("access_token")
-
-            # Редирект на главную страницу
-            resp = RedirectResponse(url="/", status_code=303)
-            resp.set_cookie(
-                key="users_access_token",
-                value=token,
-                httponly=True,
-                max_age=COOKIE_MAX_AGE_SECONDS,
-                secure=False
-            )
-            return resp
-        else:
-            # Показываем ошибку
-            return templates.TemplateResponse(
-                "login.html",
-                {
-                    "request": request,
-                    "error": "Неверный логин или пароль",
-                    "message": None
-                },
-                status_code=401
-            )
-
-    except httpx.RequestError:
-        return templates.TemplateResponse(
-            "login.html",
-            {
-                "request": request,
-                "error": "Сервис авторизации недоступен",
-                "message": None
-            },
-            status_code=502
-        )
-
-
-@app.post("/register-web")
-async def register_web(
-        request: Request,
-        username: str = Form(...),
-        password: str = Form(...)
-):
-    auth_url = SERVICES['auth']['url']
-
-    # try:
-    response = await app.state.http_client.post(
-        f"{auth_url}/register-and-login",
-        data={"username": username, "password": password}
-    )
-
-    if response.status_code == 200:
-        data = response.json()
-        token = data.get("access_token")
-
-        resp = RedirectResponse(url="/", status_code=303)
-        resp.set_cookie(
-            key="users_access_token",
-            value=token,
-            httponly=True,
-            max_age=COOKIE_MAX_AGE_SECONDS,
-            secure=False
-        )
-        return resp
-    else:
-        error_detail = response.json().get("detail", "Ошибка регистрации")
-        return templates.TemplateResponse(
-            "register.html",
-            {"request": request, "error": error_detail},
-            status_code=400
-        )
+app.include_router(_auth_forms.create_router(
+    templates=templates,
+    auth_url=lambda: SERVICES["auth"]["url"],
+    is_authenticated=_page_authenticated,
+))
 
 
 # Health check с discovery

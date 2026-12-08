@@ -1,6 +1,8 @@
 // user-password.js — «Пароль» в профиле (#password-mount).
-// GET /api/profile/password — есть ли пароль (у Authentik-аккаунтов нет, раздел скрыт).
-// POST /api/profile/password {current_password, new_password} — ошибки {detail, code, field}.
+// GET /api/profile/password — {username, has_password, need_current, can_change}.
+// Режимы: change — локальный вход, нужен текущий пароль; sso — вошли через Authentik,
+// текущий не нужен; set — у Authentik-аккаунта пароля ещё нет, задаём впервые.
+// POST /api/profile/password {current_password?, new_password} — ошибки {detail, code, field}.
 (function () {
   'use strict';
   const section = document.getElementById('password-section');
@@ -17,6 +19,7 @@
   const isAscii = (s) => /^[\x00-\x7F]*$/.test(s);
 
   let username = '';
+  let mode = 'change';  // change | sso | set
   let open = false;
   let busy = false;
   let note = null;      // {text, kind} под строкой, когда форма закрыта
@@ -30,7 +33,8 @@
       const data = await r.json();
       if (seq !== loadSeq) return;
       username = data.username || '';
-      section.hidden = !data.has_password;
+      mode = data.need_current !== false ? 'change' : (data.has_password ? 'sso' : 'set');
+      section.hidden = !(data.can_change ?? data.has_password);
     } catch (e) {
       if (seq === loadSeq) section.hidden = true;
       return;
@@ -53,24 +57,29 @@
     const form = open ? `
       <form class="upw-form" novalidate>
         <input class="upw-user" type="text" name="username" autocomplete="username" value="${esc(username)}" tabindex="-1" aria-hidden="true">
-        ${field('cur', 'Текущий пароль', 'current-password')}
+        ${mode === 'change' ? field('cur', 'Текущий пароль', 'current-password')
+          : `<div class="upw-note">${mode === 'set'
+            ? 'Пароль нужен для входа по логину, когда корпоративного входа нет. Корпоративный вход продолжит работать.'
+            : 'Вы вошли через корпоративный вход, текущий пароль вводить не нужно.'}</div>`}
         ${field('new', 'Новый пароль', 'new-password', RULE)}
         ${field('rep', 'Повторите новый пароль', 'new-password')}
         <div class="upw-hint" id="upw-form-hint" aria-live="polite"></div>
         <div class="upw-acts">
-          <button type="submit" class="us-btn us-btn--accent upw-save"><span class="upw-spin" aria-hidden="true"></span><span>Сохранить</span></button>
+          <button type="submit" class="us-btn us-btn--accent upw-save"><span class="upw-spin" aria-hidden="true"></span><span>${mode === 'set' ? 'Задать пароль' : 'Сохранить'}</span></button>
           <button type="button" class="us-btn" data-act="cancel">Отмена</button>
         </div>
       </form>` : '';
-    const sub = username ? `Вход по логину <span class="upw-login">${esc(username)}</span>` : 'Вход по логину и паролю';
+    const login = username ? ` <span class="upw-login">${esc(username)}</span>` : '';
+    const sub = mode === 'set' ? `Не задан. Можно задать для входа по логину${login}`
+      : (username ? `Вход по логину${login}` : 'Вход по логину и паролю');
     mount.innerHTML = `<div class="us-row is-set upw-row${open ? ' is-edit' : ''}">
         <div class="us-head">${LOCK_IC}
           <span class="us-txt"><span class="us-title">Пароль</span><span class="us-sub us-sub--wrap">${sub}</span></span>
-          <span class="us-acts">${open ? '' : '<button type="button" class="us-btn" data-act="open">Изменить</button>'}</span>
+          <span class="us-acts">${open ? '' : `<button type="button" class="us-btn" data-act="open">${mode === 'set' ? 'Задать' : 'Изменить'}</button>`}</span>
         </div>${form}
         ${open ? '' : `<div class="us-hint${note ? ' is-' + note.kind : ''}" aria-live="polite">${note ? esc(note.text) : ''}</div>`}
       </div>`;
-    if (open) mount.querySelector('#upw-cur').focus();
+    if (open) mount.querySelector(mode === 'change' ? '#upw-cur' : '#upw-new').focus();
   }
 
   const $ = (id) => mount.querySelector('#upw-' + id);
@@ -85,8 +94,10 @@
   }
 
   // Живые подсказки: раскладка, Caps Lock, длина, совпадение повтора
+  const val = (id) => ($(id) || {}).value || '';
+
   function liveCheck(id, caps) {
-    const cur = $('cur').value, nw = $('new').value, rep = $('rep').value;
+    const cur = val('cur'), nw = val('new'), rep = val('rep');
     const v = $(id).value;
     if (v && !isAscii(v)) return setHint(id, 'Русская раскладка: пароль вводится латиницей', 'warn');
     if (caps) return setHint(id, 'Включён Caps Lock', 'warn');
@@ -94,7 +105,7 @@
     if (id === 'new') {
       if (!nw) return setHint('new', RULE);
       if (nw.length < MIN) return setHint('new', `Ещё ${MIN - nw.length} — минимум ${MIN} символов`);
-      if (nw === cur) return setHint('new', 'Совпадает с текущим паролем', 'warn');
+      if (cur && nw === cur) return setHint('new', 'Совпадает с текущим паролем', 'warn');
       setHint('new', RULE, 'ok');
       if (rep) liveCheck('rep');
       return;
@@ -106,18 +117,20 @@
   }
 
   function validate() {
-    const cur = $('cur').value, nw = $('new').value, rep = $('rep').value;
-    if (!cur) return ['cur', 'Введите текущий пароль'];
+    const cur = val('cur'), nw = val('new'), rep = val('rep');
+    if (mode === 'change' && !cur) return ['cur', 'Введите текущий пароль'];
     if (!nw) return ['new', 'Введите новый пароль'];
     if (!isAscii(nw)) return ['new', 'Пароль только латиницей: проверьте раскладку'];
     if (nw.length < MIN || nw.length > MAX) return ['new', `Пароль должен быть от ${MIN} до ${MAX} символов`];
-    if (nw === cur) return ['new', 'Новый пароль совпадает с текущим'];
+    if (mode === 'change' && nw === cur) return ['new', 'Новый пароль совпадает с текущим'];
     if (rep !== nw) return ['rep', rep ? 'Пароли не совпадают' : 'Повторите новый пароль'];
     return null;
   }
 
   function fail(id, text) {
     if (id) {
+      // «Пароли совпадают» рядом с ошибкой нового пароля путает
+      if (id === 'new') setHint('rep', '');
       setHint(id, text, 'err');
       $(id).focus();
       setHint('form', '');
@@ -139,7 +152,10 @@
     if (busy) return;
     const bad = validate();
     if (bad) return fail(bad[0], bad[1]);
-    const body = JSON.stringify({ current_password: $('cur').value, new_password: $('new').value });
+    const wasSet = mode === 'set';
+    const body = JSON.stringify(mode === 'change'
+      ? { current_password: val('cur'), new_password: val('new') }
+      : { new_password: val('new') });
     setHint('form', '');
     setBusy(true);
     let r, data = {};
@@ -156,7 +172,10 @@
     setBusy(false);
     if (r.ok && data.ok) {
       open = false;
-      note = { text: 'Пароль изменён. Используйте его при следующем входе', kind: 'ok' };
+      note = wasSet
+        ? { text: 'Пароль задан. Теперь можно входить и по логину с паролем', kind: 'ok' }
+        : { text: 'Пароль изменён. Используйте его при следующем входе', kind: 'ok' };
+      if (wasSet) mode = 'sso';
       render();
       mount.querySelector('[data-act="open"]')?.focus();
       return;
@@ -164,7 +183,8 @@
     if (r.status === 401 && data.code !== 'wrong_password') {
       return fail(null, 'Сессия истекла. Обновите страницу и войдите снова');
     }
-    const text = typeof data.detail === 'string' ? data.detail : 'Не удалось изменить пароль';
+    const text = typeof data.detail === 'string' ? data.detail
+      : (mode === 'set' ? 'Не удалось задать пароль' : 'Не удалось изменить пароль');
     fail(FIELDS[data.field] || null, text);
   }
 
@@ -199,7 +219,7 @@
     if (!inp) return;
     const id = inp.id.slice(4);
     liveCheck(id);
-    if (id === 'cur' && $('new').value) liveCheck('new');
+    if (id === 'cur' && val('new')) liveCheck('new');
     setHint('form', '');
   });
   const capsWatch = (e) => {

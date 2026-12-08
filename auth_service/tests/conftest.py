@@ -56,6 +56,7 @@ class _FakeDB:
         self.mark_update_seen = AsyncMock()
 
 
+_ut.RealDataBaseUser = _ut.DataBaseUser  # для тестов на настоящем Postgres
 _ut.DataBaseUser = _FakeDB
 
 # redis.asyncio.from_url не должен лезть в сеть на импорте app

@@ -143,32 +143,41 @@ class DataBaseUser:
         h = row["password_hash"]
         return row["username"], ("password" if h and h.startswith("$2") else "external")
 
-    async def change_password(self, user_id: int, current: str, new: str) -> str:
+    async def change_password(self, user_id: int, current: str | None, new: str) -> str:
         """Смена пароля по user_id из сессии.
 
-        Возвращает "ok" | "not_found" | "external" | "wrong_password" | "changed_meanwhile".
-        UPDATE сверяет старый хеш: если пароль успели сменить параллельно, не перетираем.
+        current=None — личность уже подтвердил Authentik (gateway видел его заголовки):
+        текущий пароль не нужен, у Authentik-аккаунта с dummy-хешем пароль задаётся впервые.
+        Возвращает "ok" | "not_found" | "external" | "wrong_password" | "same_password"
+        | "changed_meanwhile". UPDATE сверяет старый хеш: параллельную смену не перетираем.
         """
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT password_hash FROM users WHERE id = $1", user_id)
         if row is None:
             return "not_found"
-        stored = row["password_hash"]
-        if not stored or not stored.startswith("$2"):
-            return "external"
-        try:
-            ok = await asyncio.to_thread(bcrypt.checkpw, current.encode("utf-8"), stored.encode("utf-8"))
-        except ValueError:
-            ok = False
-        if not ok:
-            return "wrong_password"
+        stored = row["password_hash"] or ""
+        has_password = stored.startswith("$2")
+        if current is not None:
+            if not has_password:
+                return "external"
+            if not await self._check(current, stored):
+                return "wrong_password"
+        elif has_password and await self._check(new, stored):
+            return "same_password"
         new_hash = await asyncio.to_thread(self._hash_password, new)
         async with self.pool.acquire() as conn:
             res = await conn.execute(
                 "UPDATE users SET password_hash = $1 WHERE id = $2 AND password_hash = $3",
-                new_hash, user_id, stored)
+                new_hash, user_id, row["password_hash"])
         return "ok" if res.endswith(" 1") else "changed_meanwhile"
+
+    @staticmethod
+    async def _check(password: str, stored: str) -> bool:
+        try:
+            return await asyncio.to_thread(bcrypt.checkpw, password.encode("utf-8"), stored.encode("utf-8"))
+        except ValueError:
+            return False
 
     # async def add_user(self, username: str, password: str):
     #     # Хэшируем пароль (bcrypt)

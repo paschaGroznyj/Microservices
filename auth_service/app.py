@@ -184,7 +184,7 @@ async def login(response: Response, form_data: OAuth2PasswordRequestForm = Depen
         return _fail(401, "Такого логина нет. Проверьте написание или зарегистрируйтесь",
                      "user_not_found", "username")
     if kind == "external":
-        return _fail(401, "У этого аккаунта нет пароля: он входит через Authentik (uva-advanced.ru)",
+        return _fail(401, "У аккаунта пока нет пароля. Войдите через Authentik (uva-advanced.ru) и задайте пароль в профиле",
                      "external_account", "username")
     user_id = await db.check_user_password(form_data.username, form_data.password, back_user_id=True)
     if not user_id:
@@ -308,9 +308,19 @@ def _pwd_user_id(data) -> int:
     return user_id
 
 
+def _pwd_sso(data) -> bool:
+    """gateway шлёт sso=true, только если запрос пришёл с заголовками Authentik."""
+    return isinstance(data, dict) and data.get("sso") is True
+
+
 @app.post("/profile/password/status")
 async def password_status(request: Request):
-    """Есть ли у аккаунта пароль (Authentik-аккаунты входят без него)."""
+    """Есть ли пароль и нужен ли текущий для смены.
+
+    has_password=False — Authentik-аккаунт с dummy-хешем, пароль можно только задать.
+    need_current=False — вход подтвердил Authentik, текущий пароль не спрашиваем.
+    can_change=False — Authentik-аккаунт без заголовков Authentik: раздел скрыт.
+    """
     try:
         data = await request.json()
     except ValueError:
@@ -318,7 +328,10 @@ async def password_status(request: Request):
     found = await db.get_password_kind_by_id(_pwd_user_id(data))
     if found is None:
         return _fail(404, "Пользователь не найден", "user_not_found")
-    return {"username": found[0], "has_password": found[1] == "password"}
+    has_password = found[1] == "password"
+    sso = _pwd_sso(data)
+    return {"username": found[0], "has_password": has_password,
+            "need_current": not sso, "can_change": has_password or sso}
 
 
 @app.post("/profile/password/change")
@@ -328,9 +341,10 @@ async def password_change(request: Request):
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid JSON")
     user_id = _pwd_user_id(data)
-    current = data.get("current_password")
+    sso = _pwd_sso(data)
+    current = None if sso else data.get("current_password")
     new = data.get("new_password")
-    if not isinstance(current, str) or not current:
+    if not sso and (not isinstance(current, str) or not current):
         return _fail(400, "Введите текущий пароль", "current_required", "current_password")
     if not isinstance(new, str) or not new:
         return _fail(400, "Введите новый пароль", "new_required", "new_password")
@@ -342,7 +356,8 @@ async def password_change(request: Request):
                      "password_length", "new_password")
     if new == current:
         return _fail(400, "Новый пароль совпадает с текущим", "same_password", "new_password")
-    if await _pwd_fails(user_id) >= PWD_FAIL_LIMIT:
+    # Счётчик неверных попыток нужен только там, где проверяем текущий пароль
+    if not sso and await _pwd_fails(user_id) >= PWD_FAIL_LIMIT:
         return _fail(429, "Слишком много неверных попыток. Попробуйте через 15 минут",
                      "too_many_attempts", "current_password")
 
@@ -354,8 +369,10 @@ async def password_change(request: Request):
         if 0 < left < PWD_FAIL_LIMIT - 1:
             text += f". Осталось попыток: {left}"
         return _fail(401, text, "wrong_password", "current_password")
+    if result == "same_password":
+        return _fail(400, "Новый пароль совпадает с текущим", "same_password", "new_password")
     if result == "external":
-        return _fail(409, "У аккаунта нет пароля: вход через Authentik (uva-advanced.ru)",
+        return _fail(409, "У аккаунта нет пароля. Задайте его в профиле, открыв AuGent через корпоративный вход",
                      "external_account")
     if result == "not_found":
         return _fail(404, "Пользователь не найден", "user_not_found")
@@ -363,7 +380,7 @@ async def password_change(request: Request):
         return _fail(409, "Пароль только что изменили в другой вкладке. Обновите страницу",
                      "changed_meanwhile")
     await _pwd_fail_reset(user_id)
-    logging.info(f"password_change: user_id={user_id} ok")
+    logging.info(f"password_change: user_id={user_id} ok sso={sso}")
     return {"ok": True}
 
 # ── Ключи внешних сервисов (vault.user_secrets). Вызывает только gateway,

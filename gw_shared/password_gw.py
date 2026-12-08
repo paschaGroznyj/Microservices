@@ -1,7 +1,8 @@
 """Смена пароля в профиле: прокси к auth_service /profile/password/*.
 
 Общий модуль api_gateway и api_gateway_sigma. user_id берётся только из сессии
-(get_user), из тела — текущий и новый пароль. Пароли gateway не логирует.
+(get_user), из тела — текущий и новый пароль. С заголовками Authentik
+текущий пароль не нужен, а Authentik-аккаунт может задать пароль впервые. Пароли gateway не логирует.
 Ответ ошибки — {detail, code, field}: user-password.js подсвечивает поле.
 """
 import json
@@ -30,11 +31,13 @@ def bind(*, get_client: Callable, auth_url: str, get_user: Callable) -> None:
     _get_user = get_user
 
 
-async def _user_id(request: Request) -> int:
+async def _session(request: Request) -> tuple[int, bool]:
+    """(user_id, sso). sso — пользователь пришёл с заголовками Authentik
+    (get_user вернул source="authentik"): личность подтвердил SSO, текущий пароль не нужен."""
     user = await _get_user(request)
     if not user or not user.get("user_id"):
         raise HTTPException(status_code=401, detail="Not authenticated")
-    return int(user["user_id"])
+    return int(user["user_id"]), user.get("source") == "authentik"
 
 
 def _err(status: int, detail: str, code: str, field: str | None = None) -> JSONResponse:
@@ -59,12 +62,13 @@ async def _call(path: str, payload: dict) -> JSONResponse:
 
 @router.get("/api/profile/password")
 async def password_status(request: Request):
-    return await _call("status", {"user_id": await _user_id(request)})
+    uid, sso = await _session(request)
+    return await _call("status", {"user_id": uid, "sso": sso})
 
 
 @router.post("/api/profile/password")
 async def password_change(request: Request):
-    uid = await _user_id(request)
+    uid, sso = await _session(request)
     # Только JSON: чужой сайт не пришлёт application/json с cookie без CORS-preflight
     if not request.headers.get("content-type", "").lower().startswith("application/json"):
         return _err(415, "Нужен JSON", "bad_content_type")
@@ -77,9 +81,13 @@ async def password_change(request: Request):
         data = None
     if not isinstance(data, dict):
         return _err(400, "bad json", "bad_json")
-    current, new = data.get("current_password"), data.get("new_password")
-    if not isinstance(current, str) or not current:
-        return _err(400, "Введите текущий пароль", "current_required", "current_password")
+    new = data.get("new_password")
     if not isinstance(new, str) or not new:
         return _err(400, "Введите новый пароль", "new_required", "new_password")
+    if sso:
+        # Текущий пароль не пересылаем и не проверяем: вход подтвердил Authentik
+        return await _call("change", {"user_id": uid, "sso": True, "new_password": new})
+    current = data.get("current_password")
+    if not isinstance(current, str) or not current:
+        return _err(400, "Введите текущий пароль", "current_required", "current_password")
     return await _call("change", {"user_id": uid, "current_password": current, "new_password": new})

@@ -135,7 +135,7 @@
           html = 'Такого логина нет. Проверьте написание или ' + link('register', v, 'зарегистрируйтесь');
         } else if (mode === 'login' && remote.external) {
           state = 'warn';
-          html = 'У этого аккаунта нет пароля: он входит через Authentik';
+          html = 'У аккаунта пока нет пароля. Войдите через Authentik и задайте пароль в профиле';
         } else if (mode === 'login') {
           state = 'ok'; html = 'Аккаунт найден';
         }

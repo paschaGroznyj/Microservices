@@ -35,7 +35,8 @@ def _chg(client, cur="oldpass1", new="newpass2", uid=7):
 def test_status_password_account(client, fake_db):
     r = client.post("/profile/password/status", json={"user_id": 7})
     assert r.status_code == 200
-    assert r.json() == {"username": "ivanov-1234567", "has_password": True}
+    assert r.json() == {"username": "ivanov-1234567", "has_password": True,
+                        "need_current": True, "can_change": True}
     fake_db.get_password_kind_by_id.assert_awaited_once_with(7)
 
 
@@ -105,3 +106,48 @@ def test_passwords_not_logged(client, fake_db, caplog):
     fake_db.change_password.return_value = "wrong_password"
     _chg(client, "oldSecret9", "newSecret9")
     assert "oldSecret9" not in caplog.text and "newSecret9" not in caplog.text
+
+
+# ── Вход через Authentik (sso=true от gateway): текущий пароль не нужен
+@pytest.mark.parametrize("kind,sso,expect", [
+    ("password", False, {"has_password": True, "need_current": True, "can_change": True}),
+    ("password", True, {"has_password": True, "need_current": False, "can_change": True}),
+    ("external", True, {"has_password": False, "need_current": False, "can_change": True}),
+    ("external", False, {"has_password": False, "need_current": True, "can_change": False}),
+])
+def test_status_sso(client, fake_db, kind, sso, expect):
+    fake_db.get_password_kind_by_id.return_value = ("ivanov", kind)
+    r = client.post("/profile/password/status", json={"user_id": 7, "sso": sso})
+    assert r.json() == {"username": "ivanov", **expect}
+
+
+@pytest.mark.parametrize("sso", ["true", 1, None])
+def test_status_sso_only_strict_true(client, fake_db, sso):
+    r = client.post("/profile/password/status", json={"user_id": 7, "sso": sso})
+    assert r.json()["need_current"] is True
+
+
+def test_change_sso_without_current(client, fake_db, redis):
+    redis.d["pwdchg:fail:7"] = 9  # лимит неверных попыток к SSO не относится
+    r = client.post("/profile/password/change",
+                    json={"user_id": 7, "sso": True, "current_password": "ignored1", "new_password": "newpass2"})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    fake_db.change_password.assert_awaited_once_with(7, None, "newpass2")
+
+
+def test_change_sso_validates_new(client, fake_db):
+    r = client.post("/profile/password/change", json={"user_id": 7, "sso": True, "new_password": "123"})
+    assert r.status_code == 400 and r.json()["code"] == "password_length"
+    fake_db.change_password.assert_not_awaited()
+
+
+def test_change_sso_same_password(client, fake_db):
+    fake_db.change_password.return_value = "same_password"
+    r = client.post("/profile/password/change", json={"user_id": 7, "sso": True, "new_password": "newpass2"})
+    assert r.status_code == 400 and (r.json()["code"], r.json()["field"]) == ("same_password", "new_password")
+
+
+def test_change_without_sso_still_needs_current(client, fake_db):
+    r = client.post("/profile/password/change", json={"user_id": 7, "sso": "yes", "new_password": "newpass2"})
+    assert r.status_code == 400 and r.json()["code"] == "current_required"
+    fake_db.change_password.assert_not_awaited()

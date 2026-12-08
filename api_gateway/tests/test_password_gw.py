@@ -42,7 +42,7 @@ def test_status(env):
     up.post.return_value = httpx.Response(200, json={"username": "ivanov-1", "has_password": True})
     r = c.get("/api/profile/password")
     assert r.json()["has_password"] is True
-    assert up.post.await_args.kwargs["json"] == {"user_id": 5}
+    assert up.post.await_args.kwargs["json"] == {"user_id": 5, "sso": False}
 
 
 def test_unauthenticated(env):
@@ -97,3 +97,35 @@ def test_auth_down(env, resp):
         up.post.return_value = httpx.Response(200, text="<html>")
     r = c.post("/api/profile/password", json=BODY)
     assert r.status_code == 502 and r.json()["code"] == "auth_down"
+
+
+# ── Заголовки Authentik: get_user вернул source="authentik"
+def test_status_passes_sso(env):
+    c, up, state = env
+    up.post.return_value = httpx.Response(200, json={"username": "ivanov", "has_password": False,
+                                                     "need_current": False, "can_change": True})
+    c.get("/api/profile/password")
+    assert up.post.await_args.kwargs["json"] == {"user_id": 5, "sso": False}
+    state["user"] = {"user_id": 5, "username": "ivanov", "source": "authentik"}
+    c.get("/api/profile/password")
+    assert up.post.await_args.kwargs["json"] == {"user_id": 5, "sso": True}
+
+
+def test_change_sso_drops_current(env, caplog):
+    c, up, state = env
+    caplog.set_level(logging.DEBUG)
+    state["user"] = {"user_id": 5, "username": "ivanov", "source": "authentik"}
+    r = c.post("/api/profile/password", json={"new_password": "newSecret9"})
+    assert r.status_code == 200
+    assert up.post.await_args.kwargs["json"] == {"user_id": 5, "sso": True, "new_password": "newSecret9"}
+    c.post("/api/profile/password", json=BODY)
+    assert up.post.await_args.kwargs["json"] == {"user_id": 5, "sso": True, "new_password": "newSecret9"}
+    assert "newSecret9" not in caplog.text
+
+
+def test_change_cookie_session_needs_current(env):
+    c, up, state = env
+    state["user"] = {"user_id": 5, "username": "ivanov", "source": "internal"}
+    r = c.post("/api/profile/password", json={"new_password": "newSecret9", "sso": True})
+    assert r.status_code == 400 and r.json()["code"] == "current_required"
+    up.post.assert_not_called()

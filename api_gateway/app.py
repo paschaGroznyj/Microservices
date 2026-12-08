@@ -455,6 +455,7 @@ app.include_router(device_router)
 app.include_router(device_router.internal_router)
 # Раздел «Плагины»: JS-скрипты регистрации устройств из Redis (plugins:snippets).
 from gw_shared import plugins_gw as _plugins_gw
+from gw_shared import prefs_gw as _prefs_gw
 from gw_shared import auth_forms as _auth_forms
 app.include_router(_plugins_gw.create_router(get_current_user, device_redis))
 
@@ -472,10 +473,14 @@ async def homepage(request: Request):
             "message": None
         })
 
-    # Авторизован - показываем SPA чата
+    # Авторизован - показываем SPA чата. Палитру кладём в шаблон, чтобы
+    # страница сразу открылась в цвете пользователя на любом браузере.
+    user_palette = await _prefs_gw.fetch_palette(
+        app.state.http_client, SERVICES['auth']['url'], user.get("user_id"))
     return templates.TemplateResponse("chat.html", {
         "request": request,
-        "user": sidebar_identity(user, request.headers.get("X-Authentik-Name"))
+        "user": sidebar_identity(user, request.headers.get("X-Authentik-Name")),
+        "user_palette": user_palette,
     })
 
 # Вход и регистрация: общий модуль, шаблоны тоже общие (gw_shared/auth_forms.py)
@@ -975,7 +980,10 @@ async def put_preferences(request: Request):
     data = await request.json()
     payload = {"user_id": user["user_id"]}
     if "palette" in data:
-        payload["palette"] = data["palette"]
+        try:
+            payload["palette"] = _prefs_gw.validate_palette_input(data["palette"])
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     if "extra" in data:
         payload["extra"] = data["extra"]
 

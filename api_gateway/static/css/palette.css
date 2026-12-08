@@ -218,3 +218,13 @@
   .palette-section.open .palette-pop { max-height: 380px; }
   .palette-preview-chip { width: 40px; height: 40px; }
 }
+
+/* Палитра закрылась после сохранения: свотч коротко пульсирует. */
+.palette-swatch--saved { animation: palette-saved .6s ease-out; }
+@keyframes palette-saved {
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); transform: scale(1); }
+  40%  { transform: scale(1.18); }
+  100% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 0%, transparent); transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) { .palette-swatch--saved { animation: none; } }
+.palette-btn-save:disabled { opacity: .45; cursor: default; }

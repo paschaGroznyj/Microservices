@@ -147,11 +147,50 @@
   new MutationObserver(() => { drawMap(); syncVisual(); })
     .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-  toggle.addEventListener('click', () => {
-    const open = section.classList.toggle('open');
+  function setOpen(open) {
+    section.classList.toggle('open', open);
     toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) requestAnimationFrame(placeKnob);
+  }
+
+  // Закрыли палитру, не нажав «Сохранить», — возвращаем сохранённый цвет,
+  // чтобы не казалось, что цвет применился (после перезагрузки его бы не было).
+  function closePalette() {
+    if (!section.classList.contains('open')) return;
+    setOpen(false);
+    P.revert();
+  }
+
+  toggle.addEventListener('click', () => {
+    if (section.classList.contains('open')) closePalette();
+    else setOpen(true);
   });
+
+  // Закрытие профиля (крестик, фон, Esc) закрывает и палитру.
+  const overlay = document.getElementById('profile-overlay');
+  if (overlay) {
+    new MutationObserver(() => {
+      if (!overlay.classList.contains('active')) closePalette();
+    }).observe(overlay, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  function notify(msg) {
+    if (typeof window.showToast === 'function') window.showToast(msg);
+  }
+
+  // «Сохранить» активна, только когда есть что сохранять.
+  function syncButtons() {
+    if (saveBtn.dataset.busy) return;
+    saveBtn.disabled = !P.isDirty();
+  }
+
+  // Свотч в шапке коротко «отвечает», когда палитра закрылась после сохранения.
+  function pulseSwatch() {
+    swatch.classList.remove('palette-swatch--saved');
+    void swatch.offsetWidth;
+    swatch.classList.add('palette-swatch--saved');
+  }
+  swatch.addEventListener('animationend', () => swatch.classList.remove('palette-swatch--saved'));
 
   // ── 2D-драг точки ────────────────────────────────────────────────
   let dragging = false;
@@ -194,7 +233,7 @@
     const hex = hexFromXY(nx, ny);
     P.setAccent(hex, { preview: true });
     placeKnob();
-    syncVisual();
+    syncVisual();    syncButtons();
   }
 
   function onDown(e) {
@@ -227,16 +266,37 @@
   window.addEventListener('touchcancel', onUp);
 
   saveBtn.addEventListener('click', async () => {
+    saveBtn.dataset.busy = '1';
     saveBtn.disabled = true;
+    saveBtn.textContent = 'Сохраняю…';
     const ok = await P.save();
-    saveBtn.textContent = ok ? 'Сохранено' : 'Ошибка';
-    setTimeout(() => { saveBtn.textContent = 'Сохранить'; saveBtn.disabled = false; }, 1400);
+    delete saveBtn.dataset.busy;
+    saveBtn.textContent = 'Сохранить';
+    if (ok) {
+      setOpen(false);
+      pulseSwatch();
+      notify('Цвет сохранён');
+    } else {
+      notify('Не удалось сохранить цвет');
+    }
+    syncButtons();
   });
 
   resetBtn.addEventListener('click', async () => {
-    await P.reset();
+    resetBtn.disabled = true;
+    const ok = await P.reset();
+    resetBtn.disabled = false;
     pullFromPalette();
+    if (ok) {
+      setOpen(false);
+      pulseSwatch();
+      notify('Цвет сброшен');
+    } else {
+      notify('Не удалось сбросить цвет');
+    }
+    syncButtons();
   });
 
-  document.addEventListener('palette:changed', pullFromPalette);
+  document.addEventListener('palette:changed', () => { pullFromPalette(); syncButtons(); });
+  syncButtons();
 })();

@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 
 SANDBOX_URL = os.environ.get("SANDBOX_SERVICE_URL", "http://agent_sandbox:8005")
 DEFAULT_TIMEOUT = 120
-MAX_TIMEOUT = 3600
+MAX_TIMEOUT = 10 * 3600
 TASK_KINDS = ("script", "media")
 MAX_STAGES = 12
 
@@ -107,7 +107,8 @@ def make_submit_tools(agent):
                   "media" — rendering/processing images, audio, video (media-style card).
             stages: planned stage titles in order, 2-6 items, e.g.
                     ["Сбор ссылок", "Парсинг страниц", "Сохранение CSV"].
-            timeout: seconds, 1-3600 (default 120).
+            timeout: seconds, 1-36000 (up to 10 hours; default 120).
+                     Set explicitly for long tasks; the default is still 2 minutes.
             notify_agent: wake you up after the task ends (default True).
             changed_files: files the task will change, for the user's live editor
                            ("*" if unknown).

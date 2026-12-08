@@ -78,3 +78,13 @@ def test_run_commands_caps_output(appmod, tmp_path):
     assert res["truncated"] is True
     assert len(res["stdout"]) <= appmod.MAX_OUTPUT_SIZE + 100
     assert res["stdout"].rstrip().endswith("LAST")
+
+
+def test_sync_cpu_limit_stays_one_hour(appmod, tmp_path):
+    import json
+    res = appmod._run_code_sync(
+        "import resource,json; print(json.dumps(resource.getrlimit(resource.RLIMIT_CPU)))",
+        timeout=30, run_dir=str(tmp_path / "sync"),
+    )
+    assert res["ok"], res
+    assert json.loads(res["stdout"].strip()) == [3600, 3600]

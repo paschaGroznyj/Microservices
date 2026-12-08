@@ -36,7 +36,7 @@ KAFKA_BROKER = os.getenv("KAFKA_BROKER")
 TASK_EVENTS_TOPIC = "task-events"
 
 DEFAULT_TIMEOUT = 120
-MAX_TIMEOUT = 3600
+MAX_TIMEOUT = 10 * 3600  # максимум времени выполнения фоновой задачи: 10 часов
 MAX_CODE_SIZE = 500_000
 
 TASK_KINDS = ("script", "media")

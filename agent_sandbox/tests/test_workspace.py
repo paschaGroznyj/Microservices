@@ -2,6 +2,8 @@
 import os
 import time
 
+import pytest
+
 
 def test_create_workspace_dir_makes_output_and_marker(appmod, ws_root):
     wid = appmod._create_workspace_dir()
@@ -70,3 +72,16 @@ def test_cleanup_keeps_only_hold(appmod, ws_root, monkeypatch):
     assert removed == 1
     assert not (ws_root / wg).exists()
     assert (ws_root / wk).exists()
+
+
+@pytest.mark.parametrize("status", ["pending", "running"])
+def test_cleanup_keeps_active_task_workspace(appmod, ws_root, monkeypatch, status):
+    monkeypatch.setattr(appmod, "WORKSPACE_TTL_SECONDS", 1)
+    wid = appmod._create_workspace_dir()
+    (ws_root / wid / ".last_active").write_text(str(time.time() - 99999))
+    tasks = appmod.sandbox_tasks._tasks
+    monkeypatch.setitem(tasks, "long-task", {"workspace_id": wid, "status": status})
+    assert appmod._cleanup_expired_workspaces() == 0
+    assert (ws_root / wid).exists()
+    tasks["long-task"]["status"] = "completed"
+    assert appmod._cleanup_expired_workspaces() == 1

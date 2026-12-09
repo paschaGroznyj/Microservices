@@ -63,6 +63,7 @@ TOOL_STATUS_PHRASES: dict[str, list[str]] = {
         "Собираю видеоряд…",
         "Рендерю ролик…",
     ],
+    "check_router_balance": ["Проверяю баланс RouterAI…"],
     "check_video_status": [
         "Проверяю статус видео…",
         "Жду готовый ролик…",

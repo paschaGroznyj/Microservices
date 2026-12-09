@@ -35,6 +35,7 @@ TOOL_FLOW: dict[str, tuple] = {
     "generate_veo_video": ("media", "Рендерю видео Veo"),
     "generate_omni_video": ("media", "Рендерю Omni видео"),
     "check_omni_video_status": ("media", "Проверяю статус Omni видео"),
+    "check_router_balance": ("media", "Проверяю баланс RouterAI"),
     "check_video_status": ("media", "Проверяю видео"),
     "fetch_from_obs": ("sandbox", "Достаю файл из хранилища"),
     "transcribe_media": ("media", "Расшифровываю запись"),

@@ -1324,6 +1324,7 @@ class HarnessAgent:
         # Admin-only paid media generation via RouterAPI (routerai.ru):
         # text-to-video (async task + polling) and text-to-speech. Gated by
         # the admin-only "media_gen" category in TOOLS_SETTINGS.
+        from .tools.content.tool_router_balance import make_check_router_balance_tool
         from .tools.content.tool_video_heygen import make_generate_heygen_video_tool
         from .tools.content.tool_video_veo import make_generate_veo_video_tool
         from .tools.content._video_common import make_check_video_status_tool
@@ -1334,6 +1335,7 @@ class HarnessAgent:
         from .tools.content.tool_generate_audio import make_generate_audio_tool
         from .tools.content.tool_generate_audio import make_generate_music_tool
         from .tools.storage.tool_obs_fetch import make_obs_fetch_tool
+        check_router_balance = make_check_router_balance_tool(agent)
         generate_heygen_video = make_generate_heygen_video_tool(agent, images)
         generate_veo_video = make_generate_veo_video_tool(agent, images)
         check_video_status = make_check_video_status_tool(agent)
@@ -1349,6 +1351,7 @@ class HarnessAgent:
             transcribe_media,
             generate_image,
             find_generated_image,
+            check_router_balance,
             generate_heygen_video,
             generate_veo_video,
             check_video_status,

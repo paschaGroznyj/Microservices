@@ -4,7 +4,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from jose import JWTError, jwt
 from fastapi import FastAPI, Depends, HTTPException, Request, status, APIRouter
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from users_tables import DataBaseUser
 import user_secrets
@@ -73,6 +73,20 @@ PASSWORD_MIN = 6
 PASSWORD_MAX = 72
 
 
+class CredError(HTTPException):
+    """HTTPException с машинным кодом и полем формы — gateway подсвечивает поле."""
+
+    def __init__(self, status_code: int, detail: str, *, code: str, field: str | None = None):
+        super().__init__(status_code=status_code, detail=detail)
+        self.code = code
+        self.field = field
+
+
+def _fail(status_code: int, detail: str, code: str, field: str | None = None) -> JSONResponse:
+    # detail остаётся строкой: старые клиенты читают только его
+    return JSONResponse({"detail": detail, "code": code, "field": field}, status_code=status_code)
+
+
 def validate_credentials(username: str, password: str, *, check_password: bool = True):
     """Проверка длины логина/пароля. Кидает HTTPException 400 при нарушении.
 
@@ -81,22 +95,22 @@ def validate_credentials(username: str, password: str, *, check_password: bool =
     """
     uname = (username or "").strip()
     if not (USERNAME_MIN <= len(uname) <= USERNAME_MAX):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Логин должен быть от {USERNAME_MIN} до {USERNAME_MAX} символов"
+        raise CredError(
+            400, f"Логин должен быть от {USERNAME_MIN} до {USERNAME_MAX} символов",
+            code="username_length", field="username",
         )
     if check_password:
         # bcrypt считает в байтах — проверяем длину в байтах UTF-8.
         pwd_bytes = len((password or "").encode("utf-8"))
         if pwd_bytes < PASSWORD_MIN:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Пароль должен быть не короче {PASSWORD_MIN} символов"
+            raise CredError(
+                400, f"Пароль должен быть не короче {PASSWORD_MIN} символов",
+                code="password_short", field="password",
             )
         if pwd_bytes > PASSWORD_MAX:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Пароль должен быть не длиннее {PASSWORD_MAX} символов"
+            raise CredError(
+                400, f"Пароль должен быть не длиннее {PASSWORD_MAX} символов",
+                code="password_long", field="password",
             )
 
 
@@ -112,6 +126,14 @@ async def lifespan(app: FastAPI):
     await db.pool.close()
 
 app = FastAPI(title="Auth Service", lifespan=lifespan)
+
+
+@app.exception_handler(CredError)
+async def _cred_error_handler(request: Request, exc: CredError):
+    return _fail(exc.status_code, exc.detail, exc.code, exc.field)
+
+
+USER_EXISTS = "Логин уже зарегистрирован. Если это ваш аккаунт, войдите"
 # @app.on_event("startup")
 # async def startup():
 #     await db.init_db_pool()
@@ -148,7 +170,7 @@ async def register(form_data: OAuth2PasswordRequestForm = Depends()):
     user_id = await db.add_user(form_data.username, form_data.password)
     if user_id:
         return {"msg": f"Пользователь {form_data.username} зарегистрирован", "user_id": user_id}
-    raise HTTPException(status_code=400, detail="Пользователь уже существует")
+    return _fail(409, USER_EXISTS, "user_exists", "username")
 
 
 @app.post("/login")
@@ -156,10 +178,17 @@ async def login(response: Response, form_data: OAuth2PasswordRequestForm = Depen
     # На логине проверяем только длину логина (чтобы >50 символов не упёрлись
     # в VARCHAR(50) и не дали 500). Правила длины пароля на логин не навязываем.
     validate_credentials(form_data.username, form_data.password, check_password=False)
-    # Проверка пользователя
+    # Сначала смотрим, что за аккаунт: форме нужна точная причина отказа
+    kind = await db.get_login_kind(form_data.username)
+    if kind is None:
+        return _fail(401, "Такого логина нет. Проверьте написание или зарегистрируйтесь",
+                     "user_not_found", "username")
+    if kind == "external":
+        return _fail(401, "У аккаунта пока нет пароля. Войдите через Authentik (uva-advanced.ru) и задайте пароль в профиле",
+                     "external_account", "username")
     user_id = await db.check_user_password(form_data.username, form_data.password, back_user_id=True)
     if not user_id:
-        raise HTTPException(status_code=401, detail="Неверный логин или пароль")
+        return _fail(401, "Неверный пароль", "wrong_password", "password")
     access_token = create_access_token({
         "sub": form_data.username,
         "user_id": user_id["id"]
@@ -173,28 +202,8 @@ async def login(response: Response, form_data: OAuth2PasswordRequestForm = Depen
     return {"access_token": access_token, "token_type": "bearer"}
 
 
-@app.post("/guest-login")
-async def guest_login(response: Response):
-    """Вход без регистрации — создаём гостевой аккаунт"""
-    user_id, username = await db.add_guest_user()
-    if not user_id:
-        raise HTTPException(status_code=500, detail="Не удалось создать гостевого пользователя")
-
-    access_token = create_access_token({
-        "sub": username,
-        "user_id": user_id
-    })
-    response.set_cookie(
-        key="users_access_token",
-        value=access_token,
-        httponly=True,
-        max_age=COOKIE_MAX_AGE_SECONDS
-    )
-    return {"access_token": access_token, "token_type": "bearer", "user_id": user_id}
-
-
 @app.post("/authentik")
-async def guest_login(request: Request):
+async def authentik_login(request: Request):
     """Вход через никнейм authentik"""
     data = await request.json()
     # Внешняя аутентификация: пароля нет, пишем dummy-хеш.
@@ -209,7 +218,7 @@ async def register_and_login(response: Response, form_data: OAuth2PasswordReques
     validate_credentials(form_data.username, form_data.password)
     user_id = await db.add_user(form_data.username, form_data.password)
     if not user_id:
-        raise HTTPException(status_code=400, detail="Пользователь уже существует")
+        return _fail(409, USER_EXISTS, "user_exists", "username")
 
     access_token = create_access_token({
         "sub": form_data.username,
@@ -223,6 +232,17 @@ async def register_and_login(response: Response, form_data: OAuth2PasswordReques
     )
     return {"access_token": access_token, "token_type": "bearer", "user_id": user_id}
 
+@app.post("/username/status")
+async def username_status(request: Request):
+    """Живая проверка логина в формах: занят ли, есть ли у аккаунта пароль."""
+    data = await request.json()
+    username = str((data or {}).get("username") or "").strip()
+    if not (USERNAME_MIN <= len(username) <= USERNAME_MAX):
+        return {"exists": False, "external": False}
+    kind = await db.get_login_kind(username)
+    return {"exists": kind is not None, "external": kind == "external"}
+
+
 @app.post("/logout")
 async def logout_user(response: Response):
     response.delete_cookie(key="users_access_token")
@@ -235,6 +255,133 @@ async def me(request: Request):
     logging.info(f"profile_me: {username}")
     result = await db.get_user_stats(username=username)
     return result
+
+
+# ── Смена пароля из профиля. Вызывает только gateway, user_id — из его сессии.
+# Неверный текущий пароль считаем в Redis: украденная cookie не должна давать
+# перебор пароля (иначе вор получит постоянный доступ вместо 14-дневного).
+PWD_FAIL_LIMIT = 5
+PWD_FAIL_WINDOW = 15 * 60  # секунд
+
+
+def _pwd_fail_key(user_id: int) -> str:
+    return f"pwdchg:fail:{user_id}"
+
+
+async def _pwd_fails(user_id: int) -> int:
+    if _redis is None:
+        return 0
+    try:
+        return int(await _redis.get(_pwd_fail_key(user_id)) or 0)
+    except Exception as e:
+        logging.debug("pwd fail get failed: %s", e)
+        return 0
+
+
+async def _pwd_fail_hit(user_id: int) -> int:
+    if _redis is None:
+        return 0
+    try:
+        key = _pwd_fail_key(user_id)
+        n = int(await _redis.incr(key))
+        if n == 1:
+            await _redis.expire(key, PWD_FAIL_WINDOW)
+        return n
+    except Exception as e:
+        logging.debug("pwd fail incr failed: %s", e)
+        return 0
+
+
+async def _pwd_fail_reset(user_id: int) -> None:
+    if _redis is None:
+        return
+    try:
+        await _redis.delete(_pwd_fail_key(user_id))
+    except Exception as e:
+        logging.debug("pwd fail reset failed: %s", e)
+
+
+def _pwd_user_id(data) -> int:
+    user_id = data.get("user_id") if isinstance(data, dict) else None
+    if type(user_id) is not int or user_id <= 0:
+        raise HTTPException(status_code=400, detail="positive integer user_id required")
+    return user_id
+
+
+def _pwd_sso(data) -> bool:
+    """gateway шлёт sso=true, только если запрос пришёл с заголовками Authentik."""
+    return isinstance(data, dict) and data.get("sso") is True
+
+
+@app.post("/profile/password/status")
+async def password_status(request: Request):
+    """Есть ли пароль и нужен ли текущий для смены.
+
+    has_password=False — Authentik-аккаунт с dummy-хешем, пароль можно только задать.
+    need_current=False — вход подтвердил Authentik, текущий пароль не спрашиваем.
+    can_change=False — Authentik-аккаунт без заголовков Authentik: раздел скрыт.
+    """
+    try:
+        data = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    found = await db.get_password_kind_by_id(_pwd_user_id(data))
+    if found is None:
+        return _fail(404, "Пользователь не найден", "user_not_found")
+    has_password = found[1] == "password"
+    sso = _pwd_sso(data)
+    return {"username": found[0], "has_password": has_password,
+            "need_current": not sso, "can_change": has_password or sso}
+
+
+@app.post("/profile/password/change")
+async def password_change(request: Request):
+    try:
+        data = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    user_id = _pwd_user_id(data)
+    sso = _pwd_sso(data)
+    current = None if sso else data.get("current_password")
+    new = data.get("new_password")
+    if not sso and (not isinstance(current, str) or not current):
+        return _fail(400, "Введите текущий пароль", "current_required", "current_password")
+    if not isinstance(new, str) or not new:
+        return _fail(400, "Введите новый пароль", "new_required", "new_password")
+    if not new.isascii():
+        return _fail(400, "Пароль только латиницей: проверьте раскладку", "password_layout", "new_password")
+    n_bytes = len(new.encode("utf-8"))
+    if n_bytes < PASSWORD_MIN or n_bytes > PASSWORD_MAX:
+        return _fail(400, f"Пароль должен быть от {PASSWORD_MIN} до {PASSWORD_MAX} символов",
+                     "password_length", "new_password")
+    if new == current:
+        return _fail(400, "Новый пароль совпадает с текущим", "same_password", "new_password")
+    # Счётчик неверных попыток нужен только там, где проверяем текущий пароль
+    if not sso and await _pwd_fails(user_id) >= PWD_FAIL_LIMIT:
+        return _fail(429, "Слишком много неверных попыток. Попробуйте через 15 минут",
+                     "too_many_attempts", "current_password")
+
+    result = await db.change_password(user_id, current, new)
+    if result == "wrong_password":
+        left = PWD_FAIL_LIMIT - await _pwd_fail_hit(user_id)
+        logging.info(f"password_change: user_id={user_id} wrong current password")
+        text = "Текущий пароль неверный"
+        if 0 < left < PWD_FAIL_LIMIT - 1:
+            text += f". Осталось попыток: {left}"
+        return _fail(401, text, "wrong_password", "current_password")
+    if result == "same_password":
+        return _fail(400, "Новый пароль совпадает с текущим", "same_password", "new_password")
+    if result == "external":
+        return _fail(409, "У аккаунта нет пароля. Задайте его в профиле, открыв AuGent через корпоративный вход",
+                     "external_account")
+    if result == "not_found":
+        return _fail(404, "Пользователь не найден", "user_not_found")
+    if result == "changed_meanwhile":
+        return _fail(409, "Пароль только что изменили в другой вкладке. Обновите страницу",
+                     "changed_meanwhile")
+    await _pwd_fail_reset(user_id)
+    logging.info(f"password_change: user_id={user_id} ok sso={sso}")
+    return {"ok": True}
 
 # ── Ключи внешних сервисов (vault.user_secrets). Вызывает только gateway,
 # user_id берётся из проверенной сессии там. Значение ключа назад не отдаём.

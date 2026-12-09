@@ -336,6 +336,10 @@ async def discover_services():
             logger.warning(f"Service {service_name} is down: {e}")
 
 
+# Срок cookie = сроку JWT в auth_service (ACCESS_TOKEN_EXPIRE_DAYS = 14), как в gateway_sigma.
+COOKIE_MAX_AGE_SECONDS = 14 * 24 * 60 * 60
+
+
 def sidebar_identity(user: dict, raw_name: Optional[str]) -> dict:
     """Имя для сайдбара из X-Authentik-Name (только на рендер, в БД не пишем).
 
@@ -362,6 +366,24 @@ def sidebar_identity(user: dict, raw_name: Optional[str]) -> dict:
     for ch in (username or display):
         h = (h * 31 + ord(ch)) & 0xFFFFFFFF
     return {**user, "display_name": display, "initials": initials.upper(), "av_tone": h % 8}
+
+
+def sender_identity(headers, user: dict) -> tuple:
+    """tb_name и имя отправителя для агента.
+
+    С Authentik берём X-Authentik-Username / X-Authentik-Name (имя приходит
+    в latin-1, перекодируем в utf-8). Без заголовков (вход по cookie) — логин
+    из сессии, как в gateway_sigma.
+    """
+    tb_name = headers.get("X-Authentik-Username") or user.get("username")
+    raw = headers.get("X-Authentik-Name")
+    name = ""
+    if raw:
+        try:
+            name = raw.encode("latin-1").decode("utf-8").strip()
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            name = raw.strip()
+    return tb_name, name or user.get("username")
 
 
 # Аутентификация через Gateway
@@ -433,6 +455,8 @@ app.include_router(device_router)
 app.include_router(device_router.internal_router)
 # Раздел «Плагины»: JS-скрипты регистрации устройств из Redis (plugins:snippets).
 from gw_shared import plugins_gw as _plugins_gw
+from gw_shared import prefs_gw as _prefs_gw
+from gw_shared import auth_forms as _auth_forms
 app.include_router(_plugins_gw.create_router(get_current_user, device_redis))
 
 
@@ -442,168 +466,33 @@ async def homepage(request: Request):
     user = await get_current_user(request)
 
     if not user:
-        # Не авторизован - показываем приветственную страницу
-        return templates.TemplateResponse("welcome.html", {
+        # Не авторизован - показываем форму входа (welcome.html удалён в 9971009)
+        return templates.TemplateResponse("login.html", {
             "request": request,
-            "user": None
+            "error": None,
+            "message": None
         })
 
-    # Авторизован - показываем SPA чата
+    # Авторизован - показываем SPA чата. Палитру кладём в шаблон, чтобы
+    # страница сразу открылась в цвете пользователя на любом браузере.
+    user_palette = await _prefs_gw.fetch_palette(
+        app.state.http_client, SERVICES['auth']['url'], user.get("user_id"))
     return templates.TemplateResponse("chat.html", {
         "request": request,
-        "user": sidebar_identity(user, request.headers.get("X-Authentik-Name"))
+        "user": sidebar_identity(user, request.headers.get("X-Authentik-Name")),
+        "user_palette": user_palette,
     })
 
-@app.get("/login-page", response_class=HTMLResponse)
-async def login_page(request: Request):
-    """Страница логина"""
-    if request.headers.get("X-Authentik-Username") or await get_current_user(request):
-        return RedirectResponse(url="/", status_code=303)
-    return templates.TemplateResponse("login.html", {
-        "request": request,
-        "error": None,
-        "message": None
-    })
-
-@app.get("/register-page", response_class=HTMLResponse)
-async def register_page(request: Request):
-    """Страница регистрации"""
-    if request.headers.get("X-Authentik-Username") or await get_current_user(request):
-        return RedirectResponse(url="/", status_code=303)
-    return templates.TemplateResponse("register.html", {
-        "request": request,
-        "error": None
-    })
+# Вход и регистрация: общий модуль, шаблоны тоже общие (gw_shared/auth_forms.py)
+async def _page_authenticated(request: Request) -> bool:
+    return bool(request.headers.get("X-Authentik-Username") or await get_current_user(request))
 
 
-@app.get("/without-register-page", response_class=RedirectResponse)
-async def without_register_page(request: Request):
-    """Сразу перенаправляем на гостевой вход, форма не нужна"""
-    return RedirectResponse(url="/without-register-web", status_code=303)
-
-# ========== ОБРАБОТКА ФОРМ ==========
-
-@app.post("/without-register-web")
-async def without_register_web(request: Request):
-    """Вход без регистрации — создаём гостевой аккаунт"""
-    auth_url = SERVICES['auth']['url']
-    try:
-        response = await app.state.http_client.post(
-            f"{auth_url}/guest-login"
-        )
-        if response.status_code == 200:
-            data = response.json()
-            token = data.get("access_token")
-
-            resp = RedirectResponse(url="/", status_code=303)
-            resp.set_cookie(
-                key="users_access_token",
-                value=token,
-                httponly=True,
-                max_age=3600,
-                secure=False
-            )
-            return resp
-        else:
-            error_detail = response.json().get("detail", "Ошибка гостевого входа")
-            return templates.TemplateResponse(
-                "welcome.html",
-                {"request": request, "error": error_detail},
-                status_code=400
-            )
-    except httpx.RequestError as e:
-        raise HTTPException(status_code=502, detail=f"Auth service unreachable: {str(e)}")
-
-
-# ========== ОБРАБОТКА ФОРМ ==========
-@app.post("/login-web")
-async def login_web(
-        request: Request,
-        username: str = Form(...),
-        password: str = Form(...)
-):
-    auth_url = SERVICES['auth']['url']
-    """Обработка HTML формы логина"""
-    try:
-        start = time.perf_counter()
-        response = await app.state.http_client.post(
-            f"{auth_url}/login",
-            data={"username": username, "password": password},
-            timeout=30.0
-        )
-        elapsed = time.perf_counter() - start
-        if response.status_code == 200:
-            login_data = response.json()
-            token = login_data.get("access_token")
-
-            # Редирект на главную страницу
-            resp = RedirectResponse(url="/", status_code=303)
-            resp.set_cookie(
-                key="users_access_token",
-                value=token,
-                httponly=True,
-                max_age=3600,
-                secure=False
-            )
-            return resp
-        else:
-            # Показываем ошибку
-            return templates.TemplateResponse(
-                "login.html",
-                {
-                    "request": request,
-                    "error": "Неверный логин или пароль",
-                    "message": None
-                },
-                status_code=401
-            )
-
-    except httpx.RequestError:
-        return templates.TemplateResponse(
-            "login.html",
-            {
-                "request": request,
-                "error": "Сервис авторизации недоступен",
-                "message": None
-            },
-            status_code=502
-        )
-
-
-@app.post("/register-web")
-async def register_web(
-        request: Request,
-        username: str = Form(...),
-        password: str = Form(...)
-):
-    auth_url = SERVICES['auth']['url']
-
-    # try:
-    response = await app.state.http_client.post(
-        f"{auth_url}/register-and-login",
-        data={"username": username, "password": password}
-    )
-
-    if response.status_code == 200:
-        data = response.json()
-        token = data.get("access_token")
-
-        resp = RedirectResponse(url="/", status_code=303)
-        resp.set_cookie(
-            key="users_access_token",
-            value=token,
-            httponly=True,
-            max_age=3600,
-            secure=False
-        )
-        return resp
-    else:
-        error_detail = response.json().get("detail", "Ошибка регистрации")
-        return templates.TemplateResponse(
-            "register.html",
-            {"request": request, "error": error_detail},
-            status_code=400
-        )
+app.include_router(_auth_forms.create_router(
+    templates=templates,
+    auth_url=lambda: SERVICES["auth"]["url"],
+    is_authenticated=_page_authenticated,
+))
 
 
 # Health check с discovery
@@ -1091,7 +980,10 @@ async def put_preferences(request: Request):
     data = await request.json()
     payload = {"user_id": user["user_id"]}
     if "palette" in data:
-        payload["palette"] = data["palette"]
+        try:
+            payload["palette"] = _prefs_gw.validate_palette_input(data["palette"])
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     if "extra" in data:
         payload["extra"] = data["extra"]
 
@@ -1214,8 +1106,7 @@ async def send_message(request: Request):
             data["loop_tick"] = False
 
     data["user_id"] = user["user_id"]
-    data["tb_name"] = request.headers.get("X-Authentik-Username")
-    data["username"] = request.headers.get("X-Authentik-Name").encode('latin-1').decode('utf-8')
+    data["tb_name"], data["username"] = sender_identity(request.headers, user)
     # Режим запроса: agent (полный агент с тулами) | model (MauDel — модель без тулов)
     data["type_query"] = "model" if str(data.pop("type_query", "agent")).lower() == "model" else "agent"
     data.pop("type_agent", None)
@@ -2466,13 +2357,8 @@ async def startup_event():
 # ========== СТАТИЧЕСКИЕ ФАЙЛЫ ==========
 @app.get("/status")
 async def status_page(request: Request):
-    """Страница статуса сервисов"""
-    await discover_services()
-    return templates.TemplateResponse("status.html", {
-        "request": request,
-        "services": SERVICES,
-        "timestamp": datetime.now()
-    })
+    """Статус сервисов (status.html удалён в 9971009, отдаём то же, что /health)"""
+    return await gateway_health()
 
 
 # if __name__ == "__main__":
@@ -2506,6 +2392,12 @@ from gw_shared import secrets_gw as _secrets_gw
 _secrets_gw.bind(get_client=lambda: app.state.http_client,
                  auth_url=SERVICES['auth']['url'], get_user=get_current_user)
 app.include_router(_secrets_gw.router)
+
+# ── СМЕНА ПАРОЛЯ (gw_shared/password_gw.py): профиль → auth_service /profile/password/* ──
+from gw_shared import password_gw as _password_gw
+_password_gw.bind(get_client=lambda: app.state.http_client,
+                  auth_url=SERVICES['auth']['url'], get_user=get_current_user)
+app.include_router(_password_gw.router)
 
 # ── ПАМЯТЬ ЧАТА (gw_shared/memory_gw.py): журнал, саммари, контекст для полоски под полем ввода ──
 from gw_shared import memory_gw as _memory_gw

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ 'Вход' if mode == 'login' else 'Регистрация' }} · AuGent</title>
+    <script>try{document.documentElement.setAttribute('data-theme',localStorage.getItem('theme')||'light')}catch(e){}</script>
+    <link rel="icon" id="app-favicon" type="image/png" href="{{ '/static/img/icon_sigma.png' if is_sigma else '/static/img/icon.png' }}" />
+    <link rel="stylesheet" href="/static/css/theme.css">
+    <link rel="stylesheet" href="/static/css/auth.css">
+</head>
+<body class="auth-body">
+
+<div class="auth-bg" aria-hidden="true">
+    <span class="auth-blob b1"></span><span class="auth-blob b2"></span><span class="auth-blob b3"></span>
+</div>
+
+<main class="auth-page">
+    <section class="auth-card" id="auth-card" aria-labelledby="auth-title-{{ mode }}">
+        <header class="auth-head">
+            <a href="/" class="brand-link" title="AuGent" aria-label="AuGent"><span class="brand-logo" aria-hidden="true"></span></a>
+            <button class="theme-toggle" id="theme-toggle" type="button" title="Сменить тему" aria-label="Сменить тему">
+                <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+                <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+            </button>
+        </header>
+
+        <nav class="auth-steps" aria-label="Шаги">
+            <a class="auth-step{% if mode == 'register' %} is-active{% endif %}{% if message %} is-done{% endif %}" href="/register-page" data-mode="register" {% if mode == 'register' %}aria-current="page"{% endif %}><span class="auth-step-n">1</span>Регистрация</a>
+            <a class="auth-step{% if mode == 'login' %} is-active{% endif %}" href="/login-page" data-mode="login" {% if mode == 'login' %}aria-current="page"{% endif %}><span class="auth-step-n">2</span>Вход</a>
+        </nav>
+
+        <div class="auth-alert auth-alert-error" id="auth-error" role="alert" {% if not error %}hidden{% endif %}>{{ error or '' }}</div>
+        {% if message %}<div class="auth-alert auth-alert-info" id="auth-message" role="status">{{ message }}</div>{% endif %}
+
+        {% block panes %}{% endblock %}
+    </section>
+</main>
+
+<template id="eye-icons">
+    <svg class="eye-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+    <svg class="eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19M6.61 6.61A18.5 18.5 0 0 0 2 12s3.5 7 10 7a9.12 9.12 0 0 0 4-.94"/><path d="m2 2 20 20"/></svg>
+</template>
+
+<script src="/static/js/theme.js"></script>
+<script src="/static/js/auth.js" defer></script>
+</body>
+</html>

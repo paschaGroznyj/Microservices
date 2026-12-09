@@ -74,7 +74,7 @@ function applyProfileData(data) {
   document.getElementById('modal-joined').textContent = 'с ' + joined;
   modalSubtitle.textContent = '@' + username;
 
-  document.getElementById('stat-chats').textContent = stats.agent_requests;
+  setRequestsChip(stats.agent_requests);
   // уровень только по реальным данным, не по заглушке
   if (data && window.UserLevel) window.UserLevel.apply(data?.stats?.agent_requests);
 
@@ -82,6 +82,61 @@ function applyProfileData(data) {
   const tools = data?.stats?.tools || [];
   renderToolBars(tools);
 }
+
+// «20 запросов» чипом в карточке профиля (вместо отдельного блока статистики)
+function pluralRequests(n) {
+  const a = n % 10, b = n % 100;
+  if (a === 1 && b !== 11) return 'запрос';
+  if (a >= 2 && a <= 4 && (b < 10 || b >= 20)) return 'запроса';
+  return 'запросов';
+}
+
+function setRequestsChip(value) {
+  const chip = document.getElementById('modal-requests');
+  if (!chip) return;
+  const n = Number(value);
+  chip.textContent = Number.isFinite(n) && n >= 0 ? `${n} ${pluralRequests(n)}` : '';
+}
+
+// Разделы профиля: слева меню (на мобиле — ряд иконок), справа открыт один раздел.
+function selectProfileSection(key, focus) {
+  const tabs = [...document.querySelectorAll('#profile-nav .pp-nav-i')];
+  if (!tabs.some(t => t.dataset.pp === key)) key = 'me';
+  tabs.forEach(t => {
+    const on = t.dataset.pp === key;
+    t.classList.toggle('on', on);
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+    t.tabIndex = on ? 0 : -1;
+    if (on && focus) t.focus();
+  });
+  document.querySelectorAll('#profile-panel .pp-sec').forEach(s => {
+    const on = s.dataset.pp === key;
+    s.classList.toggle('on', on);
+    s.hidden = !on;
+  });
+  const body = document.querySelector('#profile-panel .profile-body');
+  if (body) body.scrollTop = 0;
+}
+
+window.selectProfileSection = selectProfileSection;
+
+(function wireProfileNav() {
+  const nav = document.getElementById('profile-nav');
+  if (!nav) return;
+  nav.addEventListener('click', (e) => {
+    const b = e.target.closest('.pp-nav-i');
+    if (b) selectProfileSection(b.dataset.pp);
+  });
+  nav.addEventListener('keydown', (e) => {
+    const keys = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
+    if (!(e.key in keys) && e.key !== 'Home' && e.key !== 'End') return;
+    const tabs = [...nav.querySelectorAll('.pp-nav-i')];
+    const i = tabs.findIndex(t => t.classList.contains('on'));
+    let j = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + keys[e.key] + tabs.length) % tabs.length;
+    e.preventDefault();
+    selectProfileSection(tabs[j].dataset.pp, true);
+  });
+})();
 
 function renderToolBars(tools) {
   const barList = document.querySelector(".bar-list");
@@ -109,6 +164,7 @@ function renderToolBars(tools) {
 }
 
 function openProfile() {
+  selectProfileSection('me');
   overlay.classList.add('active');
   document.body.style.overflow = 'hidden';
   fetchProfileData();

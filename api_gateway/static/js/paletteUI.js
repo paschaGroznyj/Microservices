@@ -32,6 +32,7 @@
     '  <div class="palette-pop">',
     '    <div class="palette-card">',
     '      <div class="palette-field" id="palette-field">',
+    '        <canvas class="palette-map" id="palette-map" width="240" height="100" aria-hidden="true"></canvas>',
     '        <div class="palette-dots" id="palette-dots"></div>',
     '        <div class="palette-blob" id="palette-blob"></div>',
     '        <div class="palette-knob" id="palette-knob"></div>',
@@ -65,6 +66,7 @@
   const hexEl   = document.getElementById('palette-hex');
   const saveBtn = document.getElementById('palette-save');
   const resetBtn= document.getElementById('palette-reset');
+  const mapEl   = document.getElementById('palette-map');
 
   function clamp01(v) { return Math.min(1, Math.max(0, v)); }
 
@@ -90,11 +92,44 @@
     dots.style.setProperty('--my', (ny * 100) + '%');
   }
 
-  function syncVisual(hex) {
-    swatch.style.background = hex;
-    chip.style.background = hex;
-    hexEl.textContent = hex.toUpperCase();
-    knob.style.background = hex;
+  // HSL → [r,g,b] без строк: карта считает ~24 тыс. пикселей.
+  function hslRgb(h, s, l) {
+    s /= 100; l /= 100;
+    const k = n => (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    return [f(0) * 255, f(8) * 255, f(4) * 255];
+  }
+
+  // Карта = те же цвета, что получит --accent в текущей теме
+  // (через effectiveHsl из palette.js), а не декоративный градиент.
+  let mapTheme = null;
+  function drawMap() {
+    const theme = P.currentTheme ? P.currentTheme() : 'light';
+    if (theme === mapTheme) return;
+    mapTheme = theme;
+    const eff = P._util.effectiveHsl;
+    const W = mapEl.width, H = mapEl.height;
+    const ctx = mapEl.getContext('2d');
+    const img = ctx.createImageData(W, H);
+    const d = img.data;
+    for (let y = 0; y < H; y++) {
+      const sat = satFromY(y / (H - 1));
+      for (let x = 0; x < W; x++) {
+        const c = eff(hueFromX(x / (W - 1)), sat, baseHsl.l, theme);
+        const rgb = hslRgb(c.h, c.s, c.l);
+        const i = (y * W + x) * 4;
+        d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // Свотч, чип и точка красятся var(--accent) из CSS, так что всегда
+  // совпадают с реальным акцентом интерфейса; здесь только подпись.
+  function syncVisual() {
+    const cur = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    hexEl.textContent = (cur || P.getAccent() || P.DEFAULT_ACCENT).toUpperCase();
   }
 
   function pullFromPalette() {
@@ -103,15 +138,59 @@
     nx = xFromHue(hsl.h);
     ny = yFromSat(hsl.s);
     placeKnob();
-    syncVisual(cur);
+    drawMap();
+    syncVisual();
   }
   pullFromPalette();
 
-  toggle.addEventListener('click', () => {
-    const open = section.classList.toggle('open');
+  // Смена темы: палитра пересчитывает --accent, карта и подпись — за ней.
+  new MutationObserver(() => { drawMap(); syncVisual(); })
+    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  function setOpen(open) {
+    section.classList.toggle('open', open);
     toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) requestAnimationFrame(placeKnob);
+  }
+
+  // Закрыли палитру, не нажав «Сохранить», — возвращаем сохранённый цвет,
+  // чтобы не казалось, что цвет применился (после перезагрузки его бы не было).
+  function closePalette() {
+    if (!section.classList.contains('open')) return;
+    setOpen(false);
+    P.revert();
+  }
+
+  toggle.addEventListener('click', () => {
+    if (section.classList.contains('open')) closePalette();
+    else setOpen(true);
   });
+
+  // Закрытие профиля (крестик, фон, Esc) закрывает и палитру.
+  const overlay = document.getElementById('profile-overlay');
+  if (overlay) {
+    new MutationObserver(() => {
+      if (!overlay.classList.contains('active')) closePalette();
+    }).observe(overlay, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  function notify(msg) {
+    if (typeof window.showToast === 'function') window.showToast(msg);
+  }
+
+  // «Сохранить» активна, только когда есть что сохранять.
+  function syncButtons() {
+    if (saveBtn.dataset.busy) return;
+    saveBtn.disabled = !P.isDirty();
+  }
+
+  // Свотч в шапке коротко «отвечает», когда палитра закрылась после сохранения.
+  function pulseSwatch() {
+    swatch.classList.remove('palette-swatch--saved');
+    void swatch.offsetWidth;
+    swatch.classList.add('palette-swatch--saved');
+  }
+  swatch.addEventListener('animationend', () => swatch.classList.remove('palette-swatch--saved'));
 
   // ── 2D-драг точки ────────────────────────────────────────────────
   let dragging = false;
@@ -154,7 +233,7 @@
     const hex = hexFromXY(nx, ny);
     P.setAccent(hex, { preview: true });
     placeKnob();
-    syncVisual(hex);
+    syncVisual();    syncButtons();
   }
 
   function onDown(e) {
@@ -187,16 +266,37 @@
   window.addEventListener('touchcancel', onUp);
 
   saveBtn.addEventListener('click', async () => {
+    saveBtn.dataset.busy = '1';
     saveBtn.disabled = true;
+    saveBtn.textContent = 'Сохраняю…';
     const ok = await P.save();
-    saveBtn.textContent = ok ? 'Сохранено' : 'Ошибка';
-    setTimeout(() => { saveBtn.textContent = 'Сохранить'; saveBtn.disabled = false; }, 1400);
+    delete saveBtn.dataset.busy;
+    saveBtn.textContent = 'Сохранить';
+    if (ok) {
+      setOpen(false);
+      pulseSwatch();
+      notify('Цвет сохранён');
+    } else {
+      notify('Не удалось сохранить цвет');
+    }
+    syncButtons();
   });
 
   resetBtn.addEventListener('click', async () => {
-    await P.reset();
+    resetBtn.disabled = true;
+    const ok = await P.reset();
+    resetBtn.disabled = false;
     pullFromPalette();
+    if (ok) {
+      setOpen(false);
+      pulseSwatch();
+      notify('Цвет сброшен');
+    } else {
+      notify('Не удалось сбросить цвет');
+    }
+    syncButtons();
   });
 
-  document.addEventListener('palette:changed', pullFromPalette);
+  document.addEventListener('palette:changed', () => { pullFromPalette(); syncButtons(); });
+  syncButtons();
 })();

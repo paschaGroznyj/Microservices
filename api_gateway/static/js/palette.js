@@ -7,12 +7,15 @@
 // бренд-оттенок оставался узнаваемым и юзер настраивал один раз.
 //
 // Слои применения:
-//   1) localStorage('user_palette')  — мгновенно, до рендера, без FOUC.
-//   2) GET /api/preferences          — фоновый синк между устройствами.
-//   3) PUT /api/preferences (Redis+БД) — на "Сохранить".
+//   1) window.__USER_PALETTE__ — gateway кладёт значение из БД в chat.html,
+//      поэтому любой браузер сразу открывается в цвете пользователя.
+//   2) localStorage('user_palette', с uid) — кэш для страниц без (1).
+//   3) GET /api/preferences — сверка: без (1), при возврате на вкладку.
+//   4) PUT /api/preferences (Redis+БД) — на "Сохранить"; storage-событие
+//      переносит цвет в другие вкладки этого браузера.
 //
 // Публичный API window.UserPalette: applyFromStorage(), syncFromServer(),
-// setAccent(hex, {preview}), save(), reset(), onThemeChange().
+// setAccent(hex, {preview}), save(), reset(), revert(), isDirty(), onThemeChange().
 (function () {
   const root = document.documentElement;
   const LS_KEY = 'user_palette';
@@ -117,18 +120,18 @@
     ['--surface',       11.0, 12.0, 99.0,  7.8],
   ];
 
+  // H/S/L акцента, который реально попадёт в --accent для темы.
+  // Нужен и buildTokens, и карте пикера (paletteUI), чтобы карта
+  // показывала ровно те цвета, что получит интерфейс.
+  function effectiveHsl(h, s, l, theme) {
+    if (theme === 'dark') return { h, s: clamp(s, 25, 90), l: clamp(100 - l, 45, 78) };
+    return { h, s, l: clamp(l, 22, 55) };
+  }
+
   function buildTokens(accentHex, theme) {
     const hsl = hexToHsl(accentHex) || hexToHsl(DEFAULT_ACCENT);
-    let { h, s, l } = hsl;
-    const hue = h; // исходный тон юзера — от него строим всю нейтральную гамму.
-
-    if (theme === 'dark') {
-      l = 100 - l;
-      l = clamp(l, 45, 78);
-      s = clamp(s, 25, 90);
-    } else {
-      l = clamp(l, 22, 55);
-    }
+    const hue = hsl.h; // исходный тон юзера — от него строим всю нейтральную гамму.
+    const { h, s, l } = effectiveHsl(hsl.h, hsl.s, hsl.l, theme);
 
     const base = hslToHex(h, s, l);
     const hover = hslToHex(h, s, clamp(theme === 'dark' ? l - 8 : l - 6, 5, 92));
@@ -180,49 +183,76 @@
   }
 
   // ── хранилище ────────────────────────────────────────────────────
+  // Кэш браузера помечен id пользователя: на общем компьютере чужой цвет
+  // не подхватится. Источник истины — сервер, кэш нужен только для первого
+  // кадра там, где gateway не подставил палитру (editor.html, сбой auth).
+  const UID = (window.__USER_ID__ != null) ? String(window.__USER_ID__) : null;
+
   function loadLocal() {
     try {
       const raw = localStorage.getItem(LS_KEY);
       if (!raw) return null;
       const p = JSON.parse(raw);
-      return p && p['--accent'] ? p['--accent'] : null;
+      if (!p || !p['--accent']) return null;
+      if (UID && p.uid != null && String(p.uid) !== UID) return null;
+      return p['--accent'];
     } catch (e) { return null; }
   }
 
   function saveLocal(accent) {
-    try { localStorage.setItem(LS_KEY, JSON.stringify({ '--accent': accent })); }
-    catch (e) { /* приватный режим и т.п. */ }
+    try {
+      const v = { '--accent': accent };
+      if (UID) v.uid = UID;
+      localStorage.setItem(LS_KEY, JSON.stringify(v));
+    } catch (e) { /* приватный режим и т.п. */ }
   }
 
   function clearLocal() {
     try { localStorage.removeItem(LS_KEY); } catch (e) {}
   }
 
+  // Последний цвет, подтверждённый сервером (null — цвет по умолчанию).
+  // Всё, что отличается от него, — несохранённый предпросмотр.
+  let savedHex = null;
+  let lastSync = 0;
+
+  function fire(accent) {
+    document.dispatchEvent(new CustomEvent('palette:changed', { detail: { accent } }));
+  }
+
+  // Применить сохранённое значение (с сервера, из другой вкладки).
+  // Несохранённый предпросмотр не перетираем.
+  function adoptSaved(a) {
+    const dirty = isDirty();
+    savedHex = a || null;
+    if (dirty) return;
+    if (a) { accentHex = a; applyTokens(a); }
+    else { accentHex = DEFAULT_ACCENT; clearTokens(); }
+    fire(accentHex);
+  }
+
+  function isDirty() {
+    return (accentHex || DEFAULT_ACCENT).toLowerCase() !== (savedHex || DEFAULT_ACCENT).toLowerCase();
+  }
+
   // ── публичный API ────────────────────────────────────────────────
   // Синхронно на старте — до первого рендера (см. inline-вызов в head).
   function applyFromStorage() {
     const a = loadLocal();
-    if (a) { accentHex = a; applyTokens(a); }
+    if (a) { accentHex = a; savedHex = a; applyTokens(a); }
   }
 
-  // Фоновый синк с сервером (после загрузки). Обновляет и localStorage.
+  // Сверка с сервером. Обновляет и localStorage.
   async function syncFromServer() {
+    lastSync = Date.now();
     try {
       const r = await fetch('/api/preferences', { credentials: 'same-origin' });
       if (!r.ok) return;
       const data = await r.json();
-      const pal = (data && data.palette) || {};
-      const a = pal['--accent'];
-      if (a && a !== accentHex) {
-        accentHex = a;
-        saveLocal(a);
-        applyTokens(a);
-        document.dispatchEvent(new CustomEvent('palette:changed', { detail: { accent: a } }));
-      } else if (!a) {
-        // сервер пуст — считаем дефолтом
-        document.dispatchEvent(new CustomEvent('palette:changed', { detail: { accent: DEFAULT_ACCENT } }));
-      }
-    } catch (e) { /* presence-стиль: не критично */ }
+      const a = ((data && data.palette) || {})['--accent'] || null;
+      if (a) saveLocal(a); else clearLocal();
+      if (a !== savedHex) adoptSaved(a);
+    } catch (e) { /* не критично: останется текущий цвет */ }
   }
 
   // preview=true — только визуально (движение ползунка), без записи.
@@ -234,34 +264,50 @@
     if (!opts || !opts.preview) saveLocal(hex);
   }
 
-  // Сохранить на сервер (Redis+БД) + localStorage.
+  // Сохранить на сервер (Redis+БД). Кэш браузера — только после успеха,
+  // иначе этот браузер показывал бы цвет, которого нет на других.
   async function save() {
-    saveLocal(accentHex);
+    const hex = accentHex;
     try {
       const r = await fetch('/api/preferences', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ palette: { '--accent': accentHex } }),
+        body: JSON.stringify({ palette: { '--accent': hex } }),
       });
-      return r.ok;
+      if (!r.ok) return false;
+      savedHex = hex;
+      saveLocal(hex);
+      return true;
     } catch (e) { return false; }
   }
 
-  // Сброс к дефолтному бежу (локально + на сервере).
+  // Сброс к дефолтному бежу (на сервере и локально).
   async function reset() {
     accentHex = DEFAULT_ACCENT;
-    clearLocal();
     clearTokens();
-    document.dispatchEvent(new CustomEvent('palette:changed', { detail: { accent: DEFAULT_ACCENT } }));
+    fire(DEFAULT_ACCENT);
     try {
-      await fetch('/api/preferences', {
+      const r = await fetch('/api/preferences', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({ palette: {} }),
       });
-    } catch (e) {}
+      if (!r.ok) return false;
+      savedHex = null;
+      clearLocal();
+      return true;
+    } catch (e) { return false; }
+  }
+
+  // Отменить несохранённый предпросмотр: вернуть сохранённый цвет.
+  function revert() {
+    if (!isDirty()) return false;
+    if (savedHex) { accentHex = savedHex; applyTokens(savedHex); }
+    else { accentHex = DEFAULT_ACCENT; clearTokens(); }
+    fire(accentHex);
+    return true;
   }
 
   // При переключении light/dark пересчитать токены под новую тему.
@@ -283,11 +329,39 @@
     getAccent,
     save,
     reset,
+    revert,
+    isDirty,
+    getSaved: () => savedHex,
     onThemeChange,
     DEFAULT_ACCENT,
-    _util: { hexToHsl, hslToHex, hexToRgb, rgbToHex },
+    currentTheme,
+    _util: { hexToHsl, hslToHex, hexToRgb, rgbToHex, effectiveHsl },
   };
 
-  // Применяем из localStorage немедленно (скрипт в head, до body-рендера).
-  applyFromStorage();
+  // Старт (скрипт в head, до body-рендера). Палитра из шаблона — это
+  // значение из БД, оно главнее кэша браузера. Без неё (editor.html, сбой
+  // auth) берём кэш и сверяемся с сервером после загрузки.
+  const SSR = window.__USER_PALETTE__;
+  if (SSR && typeof SSR === 'object') {
+    const a = SSR['--accent'] || null;
+    if (a) { accentHex = a; savedHex = a; applyTokens(a); saveLocal(a); }
+    else clearLocal();
+    lastSync = Date.now();
+  } else {
+    applyFromStorage();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncFromServer, { once: true });
+    else syncFromServer();
+  }
+
+  // Цвет сменили в другой вкладке этого браузера.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== LS_KEY) return;
+    adoptSaved(e.newValue ? loadLocal() : null);
+  });
+
+  // Цвет могли сменить на другом устройстве: сверяемся, когда вкладка
+  // снова видна, но не чаще раза в минуту.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - lastSync > 60000) syncFromServer();
+  });
 })();

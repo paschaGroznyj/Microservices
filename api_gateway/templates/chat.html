@@ -25,6 +25,7 @@
     <link rel="stylesheet" href="/static/css/search.css">
     <link rel="stylesheet" href="/static/css/modals.css">
     <link rel="stylesheet" href="/static/css/user-secrets.css">
+    <link rel="stylesheet" href="/static/css/user-password.css">
     <link rel="stylesheet" href="/static/css/graph.css">
     <link rel="stylesheet" href="/static/css/tools-panel.css">
     <link rel="stylesheet" href="/static/css/query-mode.css">
@@ -50,6 +51,7 @@
     <link rel="stylesheet" href="/static/css/palette.css">
     {% if not is_sigma %}<link rel="stylesheet" href="/static/css/tg-chats.css">{% endif %}
     {% if not is_sigma %}<link rel="stylesheet" href="/static/css/push.css">{% endif %}
+    <link rel="stylesheet" href="/static/css/profile-panel.css">
     <link rel="stylesheet" href="/static/css/sidebar-refine.css">
     <link rel="stylesheet" href="/static/css/sidebar-chats.css">
     <link rel="stylesheet" href="/static/css/ipynb-render.css">
@@ -58,6 +60,8 @@
     <link rel="stylesheet" href="/static/css/skeleton.css">
     <link rel="stylesheet" href="/static/css/attachments-panel.css">
 
+    {# Палитра из БД (gateway) и id юзера: palette.js применяет их до рендера. #}
+    <script>window.__USER_PALETTE__ = {{ (user_palette if user_palette is defined else none)|tojson }}; window.__USER_ID__ = {{ (user.user_id if user and user.user_id else none)|tojson }};</script>
     <script src="/static/js/palette.js"></script>
     <script src="/static/js/skeleton.js"></script>
 </head>
@@ -436,7 +440,7 @@
 
 <!-- PROFILE OVERLAY -->
 <div class="profile-overlay" id="profile-overlay" role="dialog" aria-modal="true">
-    <div class="profile-panel" id="profile-panel">
+    <div class="profile-panel" id="profile-panel" aria-labelledby="profile-title">
         <div class="profile-header">
             <div class="profile-header-left">
                 <div class="profile-header-icon">
@@ -446,7 +450,7 @@
                     </svg>
                 </div>
                 <div class="profile-header-text">
-                    <div class="profile-title">Профиль</div>
+                    <div class="profile-title" id="profile-title">Профиль</div>
                     <div class="profile-subtitle sk-txt" id="modal-subtitle" style="--i:0">@username</div>
                 </div>
             </div>
@@ -468,86 +472,107 @@
                 </button>
             </div>
         </div>
-        <div class="profile-body">
-            <div class="profile-hero">
-                <div class="avatar-lg" id="modal-avatar">A<div class="avatar-badge"></div></div>
-                <div class="hero-info">
-                    <div class="hero-username sk-txt" id="modal-username" style="--i:1">username</div>
-                    <div class="hero-name sk-txt" id="modal-name" style="--i:2">Имя Фамилия</div>
-                    <div class="hero-meta">
-                        <span class="joined-badge sk-txt" id="modal-joined" style="--i:3">с янв 2024</span>
-                    </div>
-                    <div class="hero-level" id="modal-level" hidden>
-                        <div class="hero-level-top"><span class="lvl-chip" id="modal-level-chip"></span><span class="lvl-next" id="modal-level-next"></span></div>
-                        <div class="lvl-track"><div class="lvl-fill" id="modal-level-fill"></div></div>
-                    </div>
-                </div>
-            </div>
-            <div>
-                <div class="section-label">Статистика</div>
-                <div class="stats-grid">
-                    <div class="stat-card">
-                        <div class="stat-value sk-txt" id="stat-chats" style="--i:4">000</div>
-                        <div class="stat-label">Запросов к ассистенту</div>
-                        <div class="stat-sub">за всё время</div>
-                    </div>
-                </div>
-            </div>
-            <!-- <div>
-                <div class="section-label">Активность</div>
-                <div class="activity-bar">
-                    <div class="bar-list"></div>
-                </div>
-            </div> -->
-            <div>
-                <div class="section-label">Цветовая схема</div>
-                <div id="palette-mount"></div>
-            </div>
-            <div id="secrets-section">
-                <div class="section-label">Ключи API</div>
-                <div id="secrets-mount"></div>
-            </div>
+        <nav class="pp-nav" id="profile-nav" role="tablist" aria-label="Разделы профиля">
+            <button type="button" class="pp-nav-i on" role="tab" id="pp-tab-me" data-pp="me" aria-controls="pp-sec-me" aria-selected="true" tabindex="0" title="Профиль"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20c.8-3.6 3.9-6 7.5-6s6.7 2.4 7.5 6"/></svg><span>Профиль</span></button>
+            <button type="button" class="pp-nav-i" role="tab" id="pp-tab-look" data-pp="look" aria-controls="pp-sec-look" aria-selected="false" tabindex="-1" title="Оформление"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 100 18c1.1 0 1.6-.9 1.2-1.8-.5-1-.1-2.2 1.1-2.2H17a4 4 0 004-4c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="15" cy="8" r="1"/></svg><span>Оформление</span></button>
+            <button type="button" class="pp-nav-i" role="tab" id="pp-tab-keys" data-pp="keys" aria-controls="pp-sec-keys" aria-selected="false" tabindex="-1" title="Ключи API"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M14 9l2 2"/></svg><span>Ключи API</span></button>
+            <button type="button" class="pp-nav-i" role="tab" id="pp-tab-sec" data-pp="sec" aria-controls="pp-sec-sec" aria-selected="false" tabindex="-1" title="Безопасность"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Безопасность</span></button>
 {% if not is_sigma %}
-            <div id="notify-section">
-                <div class="section-label">Уведомления</div>
-                <div id="notify-mount"></div>
-            </div>
-            <div id="tg-chats-section" style="display:none">
-                <div class="section-label">Telegram-чаты</div>
-                <div class="tgc-panel" id="tgc-panel">
-                    <button class="tgc-panel-toggle" id="tgc-panel-toggle" type="button" aria-expanded="false">
-                        <svg class="tgc-panel-ic" viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M21.5 4.5L2.5 11.8c-.9.35-.9 1.6.02 1.9l4.9 1.55 1.9 5.7c.27.8 1.3.97 1.8.3l2.6-3.4 4.9 3.6c.6.44 1.45.1 1.6-.63L23 5.6c.2-.9-.7-1.5-1.5-1.1z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-                        <span>Управление чатами</span>
-                        <span class="tgc-panel-count" id="tgc-panel-count"></span>
-                        <svg class="tgc-panel-chevron" viewBox="0 0 20 20" fill="none"><path d="M5 8l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    </button>
-                    <div class="tgc-panel-pop">
-                        <div id="tg-chats-mount"></div>
+            <button type="button" class="pp-nav-i" role="tab" id="pp-tab-notify" data-pp="notify" aria-controls="pp-sec-notify" aria-selected="false" tabindex="-1" title="Уведомления"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 004 0"/></svg><span>Уведомления</span></button>
+{% endif %}
+{% if not is_sigma %}
+            <button type="button" class="pp-nav-i" role="tab" id="pp-tab-msg" data-pp="msg" aria-controls="pp-sec-msg" aria-selected="false" tabindex="-1" title="Мессенджеры"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 016.5 4h11A2.5 2.5 0 0120 6.5v8a2.5 2.5 0 01-2.5 2.5H10l-4.5 3.5V17A2.5 2.5 0 014 14.5z"/></svg><span>Мессенджеры</span></button>
+{% endif %}
+            <button type="button" class="pp-nav-i" role="tab" id="pp-tab-docs" data-pp="docs" aria-controls="pp-sec-docs" aria-selected="false" tabindex="-1" title="Документы"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg><span>Документы</span></button>
+        </nav>
+        <div class="profile-body">
+            <section class="pp-sec on" id="pp-sec-me" data-pp="me" role="tabpanel" aria-labelledby="pp-tab-me">
+                <h2 class="pp-h">Профиль</h2>
+                <div class="profile-hero">
+                    <div class="pp-cover" aria-hidden="true"></div>
+                    <div class="avatar-lg" id="modal-avatar">A<div class="avatar-badge"></div></div>
+                    <div class="hero-info">
+                        <div class="hero-name sk-txt" id="modal-name" style="--i:1">Имя Фамилия</div>
+                        <div class="hero-username sk-txt" id="modal-username" style="--i:2">username</div>
+                        <div class="hero-meta">
+                            <span class="joined-badge sk-txt" id="modal-joined" style="--i:3">с янв 2024</span>
+                            <span class="pp-chip pp-req" id="modal-requests"></span>
+                        </div>
+                        <div class="hero-level" id="modal-level" hidden>
+                            <div class="hero-level-top"><span class="lvl-chip" id="modal-level-chip"></span><span class="lvl-next" id="modal-level-next"></span></div>
+                            <div class="lvl-track"><div class="lvl-fill" id="modal-level-fill"></div></div>
+                        </div>
                     </div>
                 </div>
-            </div>
-            <div id="max-chats-section">
-                <div class="section-label">MAX-чаты</div>
-                <div class="tgc-panel" id="maxc-panel">
-                    <button class="tgc-panel-toggle" id="maxc-panel-toggle" type="button" aria-expanded="false">
-                        <svg class="tgc-panel-ic" viewBox="0 0 24 24" fill="none" width="18" height="18"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/><path d="M8 14V9l4 3 4-3v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                        <span>Управление чатами</span>
-                        <span class="tgc-panel-count" id="maxc-panel-count"></span>
-                        <svg class="tgc-panel-chevron" viewBox="0 0 20 20" fill="none"><path d="M5 8l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    </button>
-                    <div class="tgc-panel-pop">
-                        <div id="max-chats-mount"></div>
+                <!-- <div>
+                    <div class="section-label">Активность</div>
+                    <div class="activity-bar">
+                        <div class="bar-list"></div>
+                    </div>
+                </div> -->
+            </section>
+            <section class="pp-sec" id="pp-sec-look" data-pp="look" role="tabpanel" aria-labelledby="pp-tab-look" hidden>
+                <h2 class="pp-h">Оформление</h2>
+                <div class="pp-card">
+                    <div id="palette-mount"></div>
+                </div>
+            </section>
+            <section class="pp-sec" id="pp-sec-keys" data-pp="keys" role="tabpanel" aria-labelledby="pp-tab-keys" hidden>
+                <h2 class="pp-h">Ключи API</h2>
+                <div class="pp-card">
+                    <div id="secrets-section"><div id="secrets-mount"></div></div>
+                </div>
+            </section>
+            <section class="pp-sec" id="pp-sec-sec" data-pp="sec" role="tabpanel" aria-labelledby="pp-tab-sec" hidden>
+                <h2 class="pp-h">Безопасность</h2>
+                <div class="pp-card">
+                    <div id="password-section" hidden><div id="password-mount"></div></div>
+                    <div class="pp-soon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="13" height="10" rx="1.8"/><path d="M7 18.5h5M9.5 14.5v4"/><rect x="17.5" y="8.5" width="4" height="10" rx="1.2"/></svg><div class="pp-soon-t"><b>Активные сессии</b><small>Устройства, где выполнен вход. Выход на всех устройствах</small></div><span class="pp-soon-b">Скоро</span></div>
+                </div>
+            </section>
+{% if not is_sigma %}
+            <section class="pp-sec" id="pp-sec-notify" data-pp="notify" role="tabpanel" aria-labelledby="pp-tab-notify" hidden>
+                <h2 class="pp-h">Уведомления</h2>
+                <div class="pp-card">
+                    <div id="notify-section"><div id="notify-mount"></div></div>
+                </div>
+            </section>
+            <section class="pp-sec" id="pp-sec-msg" data-pp="msg" role="tabpanel" aria-labelledby="pp-tab-msg" hidden>
+                <h2 class="pp-h">Мессенджеры</h2>
+                <div class="pp-msg">
+                    <div id="tg-chats-section" style="display:none">
+                        <button type="button" class="section-label pp-mt" id="tgc-panel-toggle" aria-expanded="false" aria-controls="tgc-panel"><span class="pp-mh"><svg class="pp-mh-ic" viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M21.5 4.5L2.5 11.8c-.9.35-.9 1.6.02 1.9l4.9 1.55 1.9 5.7c.27.8 1.3.97 1.8.3l2.6-3.4 4.9 3.6c.6.44 1.45.1 1.6-.63L23 5.6c.2-.9-.7-1.5-1.5-1.1z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>Telegram<span class="tgc-panel-count" id="tgc-panel-count"></span></span><svg class="tgc-panel-chevron pp-chev" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5 8l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                        <div class="tgc-panel pp-flat" id="tgc-panel">
+                            <div class="tgc-panel-pop">
+                                <div id="tg-chats-mount"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="max-chats-section">
+                        <button type="button" class="section-label pp-mt" id="maxc-panel-toggle" aria-expanded="false" aria-controls="maxc-panel"><span class="pp-mh"><svg class="pp-mh-ic" viewBox="0 0 24 24" fill="none" width="18" height="18"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/><path d="M8 14V9l4 3 4-3v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>MAX<span class="tgc-panel-count" id="maxc-panel-count"></span></span><svg class="tgc-panel-chevron pp-chev" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5 8l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                        <div class="tgc-panel pp-flat" id="maxc-panel">
+                            <div class="tgc-panel-pop">
+                                <div id="max-chats-mount"></div>
+                            </div>
+                        </div>
                     </div>
                 </div>
-            </div>
-            {% endif %}
+            </section>
+{% endif %}
+            <section class="pp-sec" id="pp-sec-docs" data-pp="docs" role="tabpanel" aria-labelledby="pp-tab-docs" hidden>
+                <h2 class="pp-h">Документы</h2>
+                <div class="pp-card">
+                    <div class="pp-soon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg><div class="pp-soon-t"><b>Правила загрузки файлов</b><small>Что можно загружать и как файлы хранятся</small></div><span class="pp-soon-b">Скоро</span></div>
+                    <div class="pp-soon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/></svg><div class="pp-soon-t"><b>Политика обработки персональных данных</b><small>152-ФЗ, ст. 18.1</small></div><span class="pp-soon-b">Скоро</span></div>
+                </div>
+            </section>
         </div>
         <div class="profile-footer">
-            <button class="logout-btn" id="logout-btn">
+            <button type="button" class="logout-btn" id="logout-btn" title="Выйти из приложения">
                 <svg viewBox="0 0 16 16" fill="none">
                     <path d="M6 14H3a1 1 0 01-1-1V3a1 1 0 011-1h3M10 11l3-3-3-3M13 8H6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
-                Выйти из приложения
+                <span>Выйти</span>
             </button>
             {% if app_version %}<span class="version-tag">{{ app_version }}</span>{% endif %}
         </div>
@@ -738,6 +763,7 @@
 <script src="/static/js/userLevel.js"></script>
 <script src="/static/js/profileModal.js"></script>
 <script src="/static/js/user-secrets.js"></script>
+<script src="/static/js/user-password.js"></script>
 <script src="/static/js/graph.js"></script>
 <script src="/static/js/animations.js"></script>
 <script src="/static/js/start-thread.js"></script>

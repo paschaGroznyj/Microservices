@@ -62,6 +62,7 @@ import ws_diff
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import FileResponse, JSONResponse
 import hmac
+from functools import partial
 from pydantic import BaseModel, Field
 
 import zipfile
@@ -221,9 +222,9 @@ class WorkspaceEditRequest(BaseModel):
 
 # ── Утилиты ────────────────────────────────────────────────────────
 
-def _limit_resources():
+def _limit_resources(cpu_seconds=MAX_CPU_SECONDS):
     try:
-        resource.setrlimit(resource.RLIMIT_CPU, (MAX_CPU_SECONDS, MAX_CPU_SECONDS))
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
         resource.setrlimit(resource.RLIMIT_FSIZE, (100 * 1024 * 1024, 100 * 1024 * 1024))
     except Exception as e:
         os.write(2, f"[sandbox] resource limit warning: {e}\n".encode())
@@ -616,7 +617,8 @@ def _exec_process(args, *, stdin: str, timeout: int, cwd: str, env: dict,
     proc = subprocess.Popen(
         args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, bufsize=1, cwd=cwd, env=env,
-        preexec_fn=_limit_resources, start_new_session=True, **_drop_kwargs(uid),
+        preexec_fn=partial(_limit_resources, cpu_seconds=sandbox_tasks.MAX_TIMEOUT),
+        start_new_session=True, **_drop_kwargs(uid),
     )
     if on_start is not None:
         on_start(proc)
@@ -1073,6 +1075,11 @@ def _cleanup_expired_workspaces():
 
         if _has_keep_hold(ws_path):
             log.debug("[workspace] Пропущен %s (keep-маркер %s)", entry, WORKSPACE_KEEP_MARKER)
+            continue
+
+        # Долгая задача может ничего не писать; TTL не должен удалить её workspace.
+        if any(t.get("workspace_id") == entry and t.get("status") in ("pending", "running")
+               for t in list(sandbox_tasks._tasks.values())):
             continue
 
         last_active_file = os.path.join(ws_path, ".last_active")

@@ -186,3 +186,37 @@ def test_shutdown_finishes_live_tasks(env):
     fins = [e for e in _ev(env, "live1") if e["event"] == "finished"]
     assert len(fins) == 1
     assert fins[0]["status"] == "cancelled" and fins[0]["error"] == st.SHUTDOWN_ERROR
+
+
+@pytest.mark.parametrize("timeout", [3601, 36000])
+def test_long_timeout_schema(timeout):
+    req = st.SubmitRequest(code="print(1)", workspace_id="w", task_id="t", chat_id="c", timeout=timeout)
+    assert req.timeout == timeout
+
+
+@pytest.mark.parametrize("timeout", [0, 36001])
+def test_timeout_schema_rejects_out_of_range(timeout):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        st.SubmitRequest(code="1", workspace_id="w", task_id="t", chat_id="c", timeout=timeout)
+
+
+def test_ten_hour_task_real_child(env):
+    import json
+    code = "import resource, json; print(json.dumps(resource.getrlimit(resource.RLIMIT_CPU)))"
+    tid = asyncio.run(_run_task(env, code, timeout=36000))
+    task = st._tasks[tid]
+    assert task["status"] == "completed", task
+    assert json.loads(task["stdout_tail"].strip()) == [36000, 36000]
+
+
+def test_ten_hour_timeout_passed_to_runner(env, monkeypatch):
+    seen = []
+    original = st._hooks["run_code"]
+    def run(*args, **kwargs):
+        seen.append(args[1])
+        return original(*args, **kwargs)
+    monkeypatch.setitem(st._hooks, "run_code", run)
+    tid = asyncio.run(_run_task(env, "print('long task OK')", timeout=36000))
+    assert st._tasks[tid]["status"] == "completed"
+    assert seen == [36000]

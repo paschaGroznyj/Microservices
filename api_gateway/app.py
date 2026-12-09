@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import quote
 from datetime import datetime, timedelta
 from jose import JWTError, jwt
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 import time
 
@@ -656,6 +656,7 @@ class TgChatUpsert(BaseModel):
     chat_id: str
     system_prompt: Optional[str] = None
     agent_name: Optional[str] = None
+    chat_title: Optional[str] = Field(None, max_length=64)  # только для веб-UI
     agent_model: Optional[str] = None
     selected_tools: Optional[list] = None
     trigger_mode: Optional[str] = None
@@ -666,6 +667,7 @@ class TgChatUpsert(BaseModel):
 class TgSettingsUpdate(BaseModel):
     system_prompt: Optional[str] = None
     agent_name: Optional[str] = None
+    chat_title: Optional[str] = Field(None, max_length=64)  # только для веб-UI
     agent_model: Optional[str] = None
     selected_tools: Optional[list] = None
     trigger_mode: Optional[str] = None

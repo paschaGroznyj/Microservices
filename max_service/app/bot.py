@@ -50,7 +50,7 @@ from app import apikeys_ui
 from app.menu import (
     settings_summary, menu_root, menu_model, menu_tools, menu_trigger,
     menu_alarms, menu_alarm_detail, menu_sessions, menu_keys,
-    MAX_MODELS, MAX_TRIGGERS, MAX_TOOL_CATEGORIES, MAX_ADMIN_TOOL_CATEGORIES,
+    MODELS, MAX_TRIGGERS, MAX_TOOL_CATEGORIES, MAX_ADMIN_TOOL_CATEGORIES,
     MAX_ALARM_PRESETS, MAX_ALARM_TITLES, _btn, keyboard,
 )
 
@@ -1086,6 +1086,7 @@ async def handle_callback(update: dict) -> None:
         return
     if data == "max:menu:model":
         await ack()
+        await MODELS.refresh()
         s = await get_chat_settings(chat_id)
         await rerender(menu_model(s.get("agent_model")), s)
         return
@@ -1210,7 +1211,7 @@ async def handle_callback(update: dict) -> None:
 
     if data.startswith("max:set:model:"):
         model = data.split(":", 3)[3]
-        if model not in MAX_MODELS:
+        if not await MODELS.is_known(model):
             await ack("Неизвестная модель")
             return
         ok = await save_chat_settings(chat_id, {"agent_model": model})

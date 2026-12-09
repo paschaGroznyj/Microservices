@@ -4,8 +4,11 @@ tools/content/tool_video_heygen.py
 generate_heygen_video: видео HeyGen через RouterAPI (платно, личный ключ).
 
 Два режима:
-  video  -> heygen/heygen-video-1: текст (+ первый кадр, референсы) в ролик,
-            без звуковой дорожки. Самый дешёвый вариант.
+  video  -> heygen/heygen-video-1: текст (+ первый кадр, референсы) в ролик
+            со звуком (диалог, фон, эффекты генерируются вместе с видео).
+            Референсы: картинки (персонаж/стиль/объект), видео (исходный
+            ролик) и аудио (звуковая дорожка), как у generate_omni_video.
+            Самый дешёвый вариант; с референсами секунда дороже.
   avatar -> heygen/avatar-iv: говорящая голова по одному фото лица; речь из
             TTS (avatar_voice_id) или lip-sync к готовому аудио.
 
@@ -24,8 +27,9 @@ PROVIDERS = {
     "video": {
         "model": "heygen/heygen-video-1",
         "aspect": {"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"},
+        # API: 480p|768p|1080p|2K, 5..30 s. Режем по цене (личный ключ).
         "resolution": {"480p", "768p"},
-        "duration": {5, 6, 7, 8, 9, 10},  # 11..15 excluded (cost cap 10s)
+        "duration": {5, 6, 7, 8, 9, 10},  # 11..30 excluded (cost cap 10s)
         "default_aspect": "16:9",
         "default_resolution": "480p",
         "default_duration": 5,
@@ -137,6 +141,7 @@ def make_generate_heygen_video_tool(agent, images: list[dict] | None = None):
         reference_image_keys: list[str] | None = None,
         reference_user_image_indexes: list[int] | None = None,
         reference_media_ids: list[str] | None = None,
+        reference_paths: list[str] | None = None,
         seed: int | None = None,
         avatar_voice_id: str | None = None,
         avatar_audio_url: str | None = None,
@@ -157,8 +162,12 @@ def make_generate_heygen_video_tool(agent, images: list[dict] | None = None):
             mode: One of:
                 "video" (default, cheapest) -> heygen/heygen-video-1;
                     aspect 21:9|16:9|4:3|1:1|3:4|9:16, resolution 480p|768p,
-                    duration 5..10, no audio track. Supports a first frame and
-                    any number of reference images.
+                    duration 5..10. Sound (dialogue, ambience, SFX) is generated
+                    together with the video. Supports a first frame and
+                    references: images (character/style/object), video clips
+                    (source footage) and audio tracks (soundtrack); the prompt
+                    may refer to them directly. Reference-based generation is
+                    billed higher per second.
                 "avatar" -> heygen/avatar-iv; a TALKING-HEAD avatar that animates
                     ONE face photo to speak. aspect 16:9|9:16|1:1|4:3|3:4,
                     resolution 720p|1080p. Length follows the speech (no duration
@@ -187,13 +196,22 @@ def make_generate_heygen_video_tool(agent, images: list[dict] | None = None):
               first_frame_media_id: a media_id from the per-chat MEDIA STORAGE
                 (cache of recent images in this chat).
 
-            References (character / style / object). Each list is resolved and
-            all resolved images are sent together (avatar: the first one is used
-            as the face if no first frame is given):
-              reference_image_urls: list of image URLs or data URIs.
+            References. All lists are resolved and sent together. Video mode
+            accepts images, video and audio; avatar mode takes images only and
+            uses the first one as the face if no first frame is given:
+              reference_image_urls: list of URLs or data URIs. Type is taken
+                from the data URI MIME or the URL extension (.mp4/.webm/.mov ->
+                video, .mp3/.wav/.ogg/.m4a -> audio, otherwise image).
               reference_image_keys: list of generated_images image_keys.
               reference_user_image_indexes: indexes of user-attached images.
-              reference_media_ids: list of media_ids from MEDIA STORAGE.
+              reference_media_ids: list of media_ids from MEDIA STORAGE (video
+                mode: image, video or audio files the user sent in this chat).
+              reference_paths (video mode): image/video/audio files. A factory
+                workspace path /tmp/exec/workspaces/<id>/<file> (read directly,
+                no download needed), a path or bare name in /app/generated_files
+                (e.g. a clip from generate_heygen_video or a track from
+                generate_audio / generate_music), or this chat's attachment.
+              Up to 20 MB per file.
 
             seed: Optional integer for deterministic generation (video mode).
 
@@ -230,9 +248,17 @@ def make_generate_heygen_video_tool(agent, images: list[dict] | None = None):
             agent, images, chat_id, first_frame_image_url, first_frame_path,
             first_frame_image_key, first_frame_user_image_index,
             first_frame_media_id)
-        reference_uris = await vc.resolve_references(
-            agent, images, chat_id, reference_image_urls, reference_image_keys,
-            reference_user_image_indexes, reference_media_ids)
+        if key == "avatar":
+            reference_uris = await vc.resolve_references(
+                agent, images, chat_id, reference_image_urls, reference_image_keys,
+                reference_user_image_indexes, reference_media_ids)
+            if reference_paths:
+                notes.append("reference_paths ignored: avatar mode takes a face image only")
+        else:
+            reference_uris, warns = await vc.resolve_av_references(
+                agent, images, chat_id, reference_image_urls, reference_image_keys,
+                reference_user_image_indexes, reference_media_ids, reference_paths)
+            notes.extend(warns)
 
         data = {
             "model": model,
@@ -280,7 +306,7 @@ def make_generate_heygen_video_tool(agent, images: list[dict] | None = None):
                 data["frame_images"] = frames
             reference_uris = vc.limit_references(prov, reference_uris, notes)
             if reference_uris:
-                data["input_references"] = vc.image_refs(reference_uris)
+                data["input_references"] = vc.av_refs(reference_uris)
 
         label = f"heygen-{key}"
         summary = vc.summarize(label, model, dur, ar, res, first_frame_uri)

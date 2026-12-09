@@ -290,6 +290,85 @@ def test_heygen_references_uncapped(heygen):
     assert len(p["input_references"]) == 5
 
 
+class _Att:
+    def __init__(self, name, mime, raw):
+        self.name, self.mime, self.raw = name, mime, raw
+
+    def read(self):
+        return self.raw
+
+
+def _patch_attachments(monkeypatch, by_mid=None, by_ref=None):
+    from agent.media import attachments as att_mod
+
+    async def fake_mid(chat_id, mid):
+        a = (by_mid or {}).get(mid)
+        return (a, None) if a else (None, "not in chat")
+
+    async def fake_ref(chat_id, ref):
+        a = (by_ref or {}).get(ref)
+        return (a, None) if a else (None, "not in chat")
+
+    monkeypatch.setattr(att_mod, "resolve_media_id", fake_mid)
+    monkeypatch.setattr(att_mod, "resolve", fake_ref)
+
+
+def test_heygen_url_refs_typed_by_extension(heygen):
+    _, p = heygen(reference_image_urls=[
+        "https://r/hero.png", "https://r/clip.MP4?sig=1", "https://r/track.wav",
+        "data:audio/mpeg;base64,AA", "data:video/webm;base64,AA"])
+    assert [r["type"] for r in p["input_references"]] == [
+        "image_url", "video_url", "audio_url", "audio_url", "video_url"]
+    for r in p["input_references"]:
+        assert set(r) == {"type", r["type"]} and r[r["type"]]["url"]
+
+
+def test_heygen_media_ids_and_paths_video_audio(heygen, monkeypatch, tmp_path):
+    from agent.tools.content import tool_generate_omni as tog
+    track = tmp_path / "voice_ab12.mp3"
+    track.write_bytes(b"ID3")
+    monkeypatch.setattr(tog, "_resolve_source_path",
+                        lambda ref: str(track) if ref == "voice_ab12.mp3" else None)
+    _patch_attachments(monkeypatch, by_mid={
+        "111111111111": _Att("clip.mp4", "video/mp4", b"\x00mp4"),
+        "222222222222": _Att("doc.pdf", "application/pdf", b"%PDF"),
+    }, by_ref={"/app/attachments/chat/m1/song.ogg": _Att("song.ogg", "audio/ogg", b"Ogg")})
+    out, p = heygen(reference_media_ids=["111111111111", "222222222222"],
+                    reference_paths=["voice_ab12.mp3", "/app/attachments/chat/m1/song.ogg",
+                                     "/etc/passwd"])
+    refs = p["input_references"]
+    assert [r["type"] for r in refs] == ["video_url", "audio_url", "audio_url"]
+    assert refs[0]["video_url"]["url"].startswith("data:video/mp4;base64,")
+    assert refs[1]["audio_url"]["url"].startswith("data:audio/mpeg;base64,")
+    assert "unsupported type" in out and "/etc/passwd" in out
+
+
+def test_heygen_workspace_audio_ref(heygen, monkeypatch):
+    from agent.tools.content import tool_generate_omni as tog
+
+    def handler(req):
+        assert req.url.path == "/workspace/ab12cd/file/output/music.wav"
+        return httpx.Response(200, content=b"RIFF")
+    real = httpx.AsyncClient
+
+    def client(*a, **kw):
+        kw.pop("transport", None)
+        return real(*a, transport=httpx.MockTransport(handler), **kw)
+    monkeypatch.setattr(tog.httpx, "AsyncClient", client)
+    uri, w = asyncio.run(tog._workspace_ref("/tmp/exec/workspaces/ab12cd/output/music.wav",
+                                            tog.REF_KINDS_AV))
+    assert w is None and uri.startswith("data:audio/")
+    # omni по умолчанию аудио не берёт
+    uri, w = asyncio.run(tog._workspace_ref("/tmp/exec/workspaces/ab12cd/output/music.wav"))
+    assert uri is None and "need image or video" in w
+
+
+def test_avatar_ignores_reference_paths(heygen):
+    out, p = heygen(mode="avatar", first_frame_image_url=FIRST, reference_paths=["x.mp4"])
+    assert p["input_references"] == [{"type": "image_url", "image_url": {"url": FIRST}}]
+    assert "reference_paths ignored" in out
+
+
 @pytest.mark.parametrize("name", ["avatar", "avatar-iv", "heygen/avatar-iv"])
 def test_avatar_face_tts(heygen, name):
     out, p = heygen(mode=name, first_frame_image_url=FIRST)

@@ -364,6 +364,50 @@ def image_refs(uris: list[str]) -> list[dict]:
     return [{"type": "image_url", "image_url": {"url": u}} for u in uris]
 
 
+async def resolve_av_references(agent, images, chat_id, urls=None, keys=None,
+                                indexes=None, media_ids=None, paths=None
+                                ) -> tuple[list[str], list[str]]:
+    """Референсы картинка/видео/аудио -> (URL/data URI, предупреждения).
+
+    Резолверы те же, что у generate_omni_video (media_id из хранилища чата,
+    файлы workspace, /app/generated_files, вложения), только с аудио.
+    URL передаются как есть, тип определяется по расширению.
+    """
+    from . import tool_generate_omni as og
+    kinds = og.REF_KINDS_AV
+    out: list[str] = list(_coerce_url_list(urls))
+    warns: list[str] = []
+    for k in _coerce_url_list(keys):
+        uri = await resolve_image_key_to_data_uri(agent, k)
+        if uri:
+            out.append(uri)
+        else:
+            warns.append(f"image_key {k} not resolved")
+    for idx in _coerce_int_list(indexes):
+        uri = resolve_user_image_to_data_uri(images, idx)
+        if uri:
+            out.append(uri)
+        else:
+            warns.append(f"user_image[{idx}] not resolved")
+    for mid in _coerce_url_list(media_ids):
+        uri, w = await og._resolve_media_ref(chat_id, mid, kinds)
+        out.append(uri) if uri else warns.append(w)
+    for ref in _coerce_url_list(paths):
+        uri, w = await og._resolve_path_ref(chat_id, ref, kinds)
+        out.append(uri) if uri else warns.append(w)
+    return out, warns
+
+
+def av_refs(uris: list[str]) -> list[dict]:
+    """input_references с типом по содержимому: image_url / video_url / audio_url."""
+    from .tool_generate_omni import _media_kind
+    items = []
+    for u in uris:
+        kind = _media_kind(u)
+        items.append({"type": f"{kind}_url", f"{kind}_url": {"url": u}})
+    return items
+
+
 def summarize(label: str, model: str, dur, ar: str, res: str,
               first_uri=None, last_uri=None) -> str:
     frames_info = ""

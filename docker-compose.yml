@@ -101,7 +101,7 @@ services:
 
 
       # RouterAPI (routerai.ru) — paid media provider for admin-only
-      # generate_video / generate_audio tools.
+      # generate_heygen_video / generate_veo_video / generate_audio tools.
       ROUTER_API_KEY: ${ROUTER_API_KEY}
       ROUTER_API_BASE_URL: ${ROUTER_API_BASE_URL}
       # ASR (голосовые TG): cloud_ru (whisper) | routerapi (mai-transcribe-2)

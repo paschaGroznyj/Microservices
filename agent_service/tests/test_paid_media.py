@@ -1,4 +1,4 @@
-"""Платные медиа: fetch_from_obs, TTL 3 ч, дедуп generate_video + check_video_status,
+"""Платные медиа: fetch_from_obs, TTL 3 ч, дедуп generate_heygen_video + check_video_status,
 обрезка хвоста TTS, заливка audio/music в OBS. Сеть, OBS и Redis подменены."""
 import asyncio
 import base64
@@ -18,7 +18,8 @@ os.environ.setdefault("FERNET_KEY", base64.urlsafe_b64encode(b"0" * 32).decode()
 
 from agent.core import media_jobs, obs_file_storage as obs  # noqa: E402
 from agent.tools.content import tool_generate_audio as tga  # noqa: E402
-from agent.tools.content import tool_generate_video as tgv  # noqa: E402
+from agent.tools.content import _video_common as tgv  # noqa: E402
+from agent.tools.content import tool_video_heygen as tvh  # noqa: E402
 from agent.tools.storage import tool_obs_fetch as tof  # noqa: E402
 
 
@@ -192,13 +193,13 @@ def video(env, monkeypatch):
     monkeypatch.setattr(tgv, "VIDEO_WAIT_SEC", 0)
     monkeypatch.setattr(tgv, "_spawn_background", lambda *a, **kw: None)
     agent = FakeAgent()
-    return calls, agent, tgv.make_generate_video_tool(agent, []), tgv.make_check_video_status_tool(agent)
+    return calls, agent, tvh.make_generate_heygen_video_tool(agent, []), tgv.make_check_video_status_tool(agent)
 
 
 def test_video_timeout_returns_task_and_no_double_charge(video):
     calls, agent, gen, check = video
     out1 = run(gen.ainvoke({"prompt": "a cat"}))
-    assert "check_video_status(task_id='task1')" in out1 and "generate_video again" in out1, out1
+    assert "check_video_status(task_id='task1')" in out1 and "generate_heygen_video again" in out1, out1
     out2 = run(gen.ainvoke({"prompt": "a cat"}))
     assert calls["post"] == 1 and "NOT charged again" in out2, out2
     calls["status"] = "completed"
@@ -286,5 +287,5 @@ def test_new_tools_registered_and_stateful():
     from agent import event_loop as el
     assert "check_video_status" in settings.TOOLS_SETTINGS["media_gen"]
     assert "fetch_from_obs" in settings.UNIVERSAL_TOOLS
-    for n in ("generate_video", "check_video_status", "generate_audio", "generate_music", "fetch_from_obs"):
+    for n in ("generate_heygen_video", "generate_veo_video", "check_video_status", "generate_audio", "generate_music", "fetch_from_obs"):
         assert n in el.STATEFUL_TOOLS

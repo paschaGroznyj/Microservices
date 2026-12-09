@@ -192,7 +192,7 @@ def mock_net(monkeypatch, request):
 def _tool_names():
     import agent.core.config  # noqa: F401
     return [
-        "analyze_image", "transcribe_media", "generate_image", "find_generated_image", "generate_video", "generate_audio",
+        "analyze_image", "transcribe_media", "generate_image", "find_generated_image", "generate_heygen_video", "generate_veo_video", "generate_audio",
         "generate_music", "get_db_schema", "execute_sql_query", "parse_web_page", "search_internet",
         "session_point", "manage_trigger", "send_file_to_user", "push_message_to_telegram",
         "work_with_email", "send_email", "manage_skills", "list_tree", "read_file",

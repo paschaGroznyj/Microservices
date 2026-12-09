@@ -182,7 +182,7 @@ async def _resolve_path_ref(chat_id, ref: str) -> tuple[str | None, str | None]:
 
     Workspace paths (/tmp/exec/workspaces/<id>/...) are fetched from the
     sandbox directly. Otherwise looks in /app/generated_files (whitelist,
-    e.g. a clip from generate_video), then in this chat's attachments (path
+    e.g. a clip from generate_heygen_video), then in this chat's attachments (path
     from the attachment marker or a bare file name). Other locations are
     rejected.
     """
@@ -564,7 +564,7 @@ def make_generate_omni_video_tool(agent, images: list[dict] | None = None):
                 workspace paths /tmp/exec/workspaces/<id>/<file> (read straight
                 from the workspace, do NOT call download_workspace_file first),
                 path/name inside /app/generated_files (e.g. an mp4 from
-                generate_video), or an attachment path/name of this chat.
+                generate_heygen_video), or an attachment path/name of this chat.
             All sources can be combined in one call. Each reference is limited
             to 20 MB. First/last frame must be an image; pass videos as references.
 

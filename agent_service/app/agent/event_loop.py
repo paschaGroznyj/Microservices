@@ -444,7 +444,7 @@ STATEFUL_TOOLS = {
 
     "read_workspace_file",
     "edit_workspace_file",
-    "generate_video", "check_video_status",
+    "generate_heygen_video", "generate_veo_video", "check_video_status",
     "generate_omni_video", "check_omni_video_status",
     "generate_audio", "generate_music",
     "fetch_from_obs",
@@ -1324,10 +1324,9 @@ class HarnessAgent:
         # Admin-only paid media generation via RouterAPI (routerai.ru):
         # text-to-video (async task + polling) and text-to-speech. Gated by
         # the admin-only "media_gen" category in TOOLS_SETTINGS.
-        from .tools.content.tool_generate_video import (
-            make_generate_video_tool,
-            make_check_video_status_tool,
-        )
+        from .tools.content.tool_video_heygen import make_generate_heygen_video_tool
+        from .tools.content.tool_video_veo import make_generate_veo_video_tool
+        from .tools.content._video_common import make_check_video_status_tool
         from .tools.content.tool_generate_omni import (
             make_generate_omni_video_tool,
             make_check_omni_video_status_tool,
@@ -1335,7 +1334,8 @@ class HarnessAgent:
         from .tools.content.tool_generate_audio import make_generate_audio_tool
         from .tools.content.tool_generate_audio import make_generate_music_tool
         from .tools.storage.tool_obs_fetch import make_obs_fetch_tool
-        generate_video = make_generate_video_tool(agent, images)
+        generate_heygen_video = make_generate_heygen_video_tool(agent, images)
+        generate_veo_video = make_generate_veo_video_tool(agent, images)
         check_video_status = make_check_video_status_tool(agent)
         generate_omni_video = make_generate_omni_video_tool(agent, images)
         check_omni_video_status = make_check_omni_video_status_tool(agent)
@@ -1349,7 +1349,8 @@ class HarnessAgent:
             transcribe_media,
             generate_image,
             find_generated_image,
-            generate_video,
+            generate_heygen_video,
+            generate_veo_video,
             check_video_status,
             generate_omni_video,
             check_omni_video_status,

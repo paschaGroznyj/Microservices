@@ -8,7 +8,7 @@ Media classes:
   - voice     : OGG/Opus (or .opus/.oga) -> bot.send_voice -> native voice bubble
                 with a waveform. This is what generate_audio produces.
   - audio     : mp3/m4a/aac/flac/wav -> bot.send_audio -> music/track player.
-  - video     : mp4/mov/webm/mkv -> bot.send_video (generate_video output).
+  - video     : mp4/mov/webm/mkv -> bot.send_video (generate_*_video output).
   - photo     : png/jpg/jpeg/webp -> bot.send_photo.
   - document  : everything else -> bot.send_document.
 

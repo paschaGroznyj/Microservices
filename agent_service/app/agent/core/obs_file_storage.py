@@ -16,7 +16,7 @@ OBS-хранилище для файлов, которые улетают пол
 
 Файлы на хосте (generated_files) эфемерны: живут 30 мин, потом
 чистятся фоновым клинером (start_generated_files_cleaner). Источник
-истины — OBS. Платные медиа (generate_video/audio/music) лежат в
+истины — OBS. Платные медиа (generate_*_video/audio/music) лежат в
 generated_files/media_<uuid>/ и живут 3 часа (PAID_MEDIA_TTL_SECONDS):
 их дорого генерировать заново, а в OBS они уходят сразу после создания.
 """

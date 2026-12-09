@@ -53,7 +53,12 @@ TOOL_STATUS_PHRASES: dict[str, list[str]] = {
         "Проверяю статус Omni видео…",
         "Жду готовый ролик Omni…",
     ],
-    "generate_video": [
+    "generate_heygen_video": [
+        "Генерирую видео…",
+        "Собираю видеоряд…",
+        "Рендерю ролик…",
+    ],
+    "generate_veo_video": [
         "Генерирую видео…",
         "Собираю видеоряд…",
         "Рендерю ролик…",

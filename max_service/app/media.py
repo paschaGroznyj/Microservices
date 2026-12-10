@@ -22,6 +22,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import os
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+
+import hashlib
 import pathlib
 import time
 
@@ -34,6 +38,7 @@ MAX_ITEMS = 10                     # жёсткий лимит вложений 
 ALBUM_DEBOUNCE_SEC = 1.2           # окно тишины для склейки альбома
 DOWNLOAD_RETRIES = 3
 DOWNLOAD_TIMEOUT = 60
+MAX_REPLY_TEXT = 8000
 
 # MAX attachment.type -> наш "kind" для маркеров/классификации в агенте.
 _KIND_BY_MAX_TYPE = {
@@ -54,23 +59,25 @@ _DEFAULT_EXT = {
 
 def _att_url(att: dict) -> str | None:
     """Прямая ссылка на скачивание из payload (MAX отдаёт CDN-url)."""
-    payload = att.get("payload") or {}
+    payload = att.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
     # Разные типы: image/video/audio -> url; file -> url; иногда token без url.
     url = payload.get("url")
-    if url:
+    if isinstance(url, str) and url:
         return url
     # image может прийти как {photos:{<key>:{url,...}}}
     photos = payload.get("photos")
     if isinstance(photos, dict):
         for ph in photos.values():
-            if isinstance(ph, dict) and ph.get("url"):
+            if isinstance(ph, dict) and isinstance(ph.get("url"), str) and ph["url"]:
                 return ph["url"]
     return None
 
 
 def _att_filename(att: dict, idx: int) -> str:
-    payload = att.get("payload") or {}
-    fname = payload.get("filename") or payload.get("name")
+    payload = att.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
+    fname = att.get("filename") or payload.get("filename") or payload.get("name")
     if fname:
         return str(fname)
     atype = att.get("type") or "file"
@@ -92,9 +99,16 @@ async def download_attachment(url: str) -> bytes | None:
         try:
             async with httpx.AsyncClient(timeout=DOWNLOAD_TIMEOUT,
                                          follow_redirects=True) as c:
-                r = await c.get(url)
-                r.raise_for_status()
-                return r.content
+                async with c.stream("GET", url) as r:
+                    r.raise_for_status()
+                    chunks = []
+                    size = 0
+                    async for chunk in r.aiter_bytes():
+                        size += len(chunk)
+                        if size > MAX_FILE_SIZE:
+                            return None
+                        chunks.append(chunk)
+                    return b"".join(chunks)
         except Exception as e:
             wait = 1.5 * (attempt + 1)
             log.warning(f"[download] attempt {attempt+1}/{DOWNLOAD_RETRIES} "
@@ -103,37 +117,113 @@ async def download_attachment(url: str) -> bytes | None:
     return None
 
 
-async def collect_message_items(update: dict) -> list[dict]:
-    """Скачивает все вложения ОДНОГО апдейта → items [{file_b64,file_name,kind}].
+def _message_body(message: dict) -> dict:
+    body = message.get("body")
+    return body if isinstance(body, dict) else message
 
-    Пропускает вложения без url и слишком большие. Режет до MAX_ITEMS.
-    """
-    atts = extract_attachments(update)
-    if not atts:
-        return []
+
+def reply_body(update: dict) -> dict | None:
+    link = (update.get("message") or {}).get("link")
+    if not isinstance(link, dict) or link.get("type") != "reply":
+        return None
+    message = link.get("message")
+    return _message_body(message) if isinstance(message, dict) else {}
+
+
+async def resolve_reply_body(update: dict, client) -> dict | None:
+    """Resolve one direct reply, never a forward or a chain of linked messages."""
+    body = reply_body(update)
+    if body is None or client is None:
+        return body
+    atts = body.get("attachments")
+    missing = "text" not in body or "attachments" not in body
+    if isinstance(atts, list):
+        missing |= any(isinstance(att, dict) and
+                       isinstance(att.get("type"), str) and
+                       att["type"] in _KIND_BY_MAX_TYPE and not _att_url(att)
+                       for att in atts)
+    mid = body.get("mid")
+    if not missing or not isinstance(mid, str) or not mid:
+        return body
+    msg = update.get("message") or {}
+    link = msg.get("link") or {}
+    chat_id = (msg.get("recipient") or {}).get("chat_id")
+    if link.get("chat_id") is not None and str(link["chat_id"]) != str(chat_id):
+        return body
+    try:
+        original = await client.get_message(mid)
+        if not isinstance(original, dict):
+            return body
+        fetched = _message_body(original)
+        if fetched.get("mid") != mid:
+            return body
+        recipient = original.get("recipient") or {}
+        if recipient.get("chat_id") is not None and str(recipient["chat_id"]) != str(chat_id):
+            return body
+        return {**body, **fetched}
+    except Exception as exc:
+        log.warning("[media] reply lookup failed (%s)", type(exc).__name__)
+        return body
+
+
+def with_reply_text(text: str, body: dict | None) -> str:
+    original = (body or {}).get("text")
+    if not isinstance(original, str) or not original.strip():
+        return text
+    return f"{text}\n\n[Контекст сообщения, на которое дан ответ]\n{original[:MAX_REPLY_TEXT]}"
+
+
+def merge_items(*groups: list[dict]) -> list[dict]:
+    items = []
+    seen = set()
+    for group in groups:
+        for item in group:
+            key = hashlib.sha256(item["file_b64"].encode("ascii")).digest()
+            if key not in seen:
+                seen.add(key)
+                items.append(item)
+                if len(items) >= MAX_ITEMS:
+                    return items
+    return items
+
+
+async def collect_message_items(update: dict, reply: dict | None = None) -> list[dict]:
+    """Collect current files first, then direct-reply files, under one limit."""
+    atts = list(extract_attachments(update))
+    if reply is not None and isinstance(reply.get("attachments"), list):
+        atts.extend(reply["attachments"])
     items: list[dict] = []
+    seen_urls = set()
+    seen_content = set()
     for idx, att in enumerate(atts):
         if len(items) >= MAX_ITEMS:
             break
-        atype = att.get("type") or "file"
-        kind = _KIND_BY_MAX_TYPE.get(atype, "file")
-        url = _att_url(att)
-        if not url:
-            log.info(f"[media] attachment без url пропущен (type={atype})")
+        if not isinstance(att, dict):
             continue
-        raw = await download_attachment(url)
-        if raw is None:
-            log.warning(f"[media] не скачал вложение type={atype} url={url[:80]}")
-            continue
-        if len(raw) > MAX_FILE_SIZE:
-            log.warning(f"[media] вложение >{MAX_FILE_SIZE}B пропущено "
-                        f"(type={atype}, {len(raw)}B)")
-            continue
-        items.append({
-            "file_b64": base64.b64encode(raw).decode("ascii"),
-            "file_name": _att_filename(att, idx),
-            "kind": kind,
-        })
+        try:
+            atype = att.get("type") or "file"
+            kind = _KIND_BY_MAX_TYPE.get(atype, "file")
+            url = _att_url(att)
+            if not url or url in seen_urls:
+                continue
+            seen_urls.add(url)
+            size = att.get("size")
+            if isinstance(size, (int, float)) and size > MAX_FILE_SIZE:
+                continue
+            raw = await download_attachment(url)
+            if raw is None or len(raw) > MAX_FILE_SIZE:
+                continue
+            digest = hashlib.sha256(raw).digest()
+            if digest in seen_content:
+                continue
+            seen_content.add(digest)
+            items.append({
+                "file_b64": base64.b64encode(raw).decode("ascii"),
+                "file_name": _att_filename(att, idx),
+                "kind": kind,
+            })
+        except Exception as exc:
+            log.warning("[media] attachment skipped (%s)", type(exc).__name__)
     return items
 
 
@@ -165,7 +255,7 @@ class AlbumBuffer:
                     "task": None,
                 }
                 self._buf[chat_id] = slot
-            slot["items"].extend(items)
+            slot["items"] = merge_items(slot["items"], items)
             # Текст берём первый непустой (caption поста).
             if info.get("text") and not slot["text"]:
                 slot["text"] = info["text"]

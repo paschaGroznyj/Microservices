@@ -25,6 +25,8 @@ import html
 import json
 import logging
 import os
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+
 import time
 import uuid
 import re
@@ -45,6 +47,7 @@ from pydantic import BaseModel
 from app.api.max_client import MaxClient, MaxApiError
 from app.media import (
     collect_message_items, upload_items_to_agent, AlbumBuffer,
+    resolve_reply_body, with_reply_text, merge_items,
 )
 from app import apikeys_ui
 from app.menu import (
@@ -579,7 +582,9 @@ def _mentions_bot(msg: dict, text: str) -> bool:
     # 1) reply на бота
     link = msg.get("link") or {}
     if link.get("type") == "reply":
-        ls = (link.get("sender") or {})
+        linked = link.get("message")
+        linked = linked if isinstance(linked, dict) else {}
+        ls = link.get("sender") or linked.get("sender") or {}
         if _bot_id and ls.get("user_id") == _bot_id:
             return True
     # 2) тег по username / имени бота в тексте
@@ -875,7 +880,7 @@ async def dispatch_to_agent(chat_id: int, user_id: int, username: str, text: str
     их через wait_for_files). Аналог telegram_service."""
     settings = await get_chat_settings(chat_id)
     logging.info(f"[settings] {settings}")
-    items = (items or [])[:10]
+    items = merge_items(items or [])
     has_files = bool(items)
     message_id = str(uuid.uuid4())
     # chat_id здесь — ФИЗИЧЕСКИЙ max chat_id. Ключ памяти агента — активная сессия.
@@ -1378,11 +1383,14 @@ async def handle_update(update: dict) -> None:
     # Для альбома (дебаунс) шлём одну плашку на первое вложение серии.
     if info["chat_id"] not in _thinking_messages:
         await _send_thinking(info["chat_id"])
+    reply = await resolve_reply_body(update, client)
+    if reply is not None:
+        info["text"] = with_reply_text(info["text"], reply)
     # С вложениями — скачиваем и прогоняем через альбом-буфер (дебаунс),
     # чтобы склеить N отдельных апдейтов по одному файлу в один вызов агента.
-    if info.get("has_attachments"):
+    if info.get("has_attachments") or (reply or {}).get("attachments"):
         try:
-            items = await collect_message_items(update)
+            items = await collect_message_items(update, reply)
         except Exception as e:
             log.error(f"[media] collect fail chat={info['chat_id']}: {e}")
             items = []
@@ -1411,7 +1419,12 @@ async def handle_update(update: dict) -> None:
             except Exception as e:
                 log.error(f"dispatch(files) fail chat={chat_id}: {e}")
 
-        await _album.add(info["chat_id"], info, items, _flush)
+        if reply is not None:
+            # A reply is a complete request; chat-wide albums would lose its context.
+            await _flush(info["chat_id"], info["text"], info["user_id"],
+                         info["username"], info["message_id"], items)
+        else:
+            await _album.add(info["chat_id"], info, items, _flush)
         return
     try:
         await dispatch_to_agent(info["chat_id"], info["user_id"],

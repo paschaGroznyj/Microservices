@@ -11,6 +11,7 @@ Auth: заголовок Authorization: <token> — сырой токен бот
   GET  /me                            — инфо о боте
   PATCH/me/commands                   — команды бота
   GET  /updates?marker&timeout&types  — long-polling (marker-based)
+  GET  /messages/{message_id}          — исходное сообщение (если доступно боту)
   POST /messages?chat_id|user_id      — отправка (NewMessageBody в теле)
   PUT  /messages?message_id           — редактирование
   DELETE /messages?message_id         — удаление
@@ -22,8 +23,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+
 import ssl
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -118,6 +122,9 @@ class MaxClient:
         return await self._request("GET", "updates", params=params)
 
     # ── Messages ──────────────────────────────────────────────────────────
+    async def get_message(self, message_id: str) -> dict:
+        return await self._request("GET", f"messages/{quote(message_id, safe='')}")
+
     async def send_message(self, text: str,
                            chat_id: int | None = None,
                            user_id: int | None = None,

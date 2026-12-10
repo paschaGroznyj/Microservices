@@ -9,7 +9,9 @@ tools/telegram/tool_send_file.py
 import logging
 import os
 import re
+import shutil
 import tempfile
+import uuid
 from typing import List, Optional
 import httpx
 from app.agent.common.sandbox_auth import sandbox_headers
@@ -28,6 +30,13 @@ ALLOWED_SEND_ROOTS = ["/app/generated_files"]
 MAX_SEND_FILE_SIZE = 20 * 1024 * 1024
 # Куда материализуются файлы из media_store перед отправкой.
 MEDIA_DEST_ROOT = "/app/generated_files"
+# Каждая отправка по paths получает свою папку sf_<uid>/: ключ OBS строится
+# из папки и имени, и файл с тем же именем не перезаписывает прошлую отправку.
+SENT_DIR_PREFIX = "sf_"
+SENT_UID_LEN = 20
+# Папки, где путь уже уникален на файл: копия не нужна.
+_UNIQUE_DIR_PREFIXES = (SENT_DIR_PREFIX, "media_")
+_UNIQUE_DIRS = ("_img_keys",)
 
 
 def _valid_send_path(path: str) -> str | None:
@@ -191,14 +200,55 @@ def _detect_media_kind(target: str) -> str:
     return "file"
 
 
+def _new_sent_dir() -> tuple[str, str]:
+    uid = uuid.uuid4().hex[:SENT_UID_LEN]
+    return uid, os.path.join(MEDIA_DEST_ROOT, f"{SENT_DIR_PREFIX}{uid}")
+
+
+def _unique_uid(path: str) -> str | None:
+    """uid папки, если путь уже уникален на файл (sf_/media_/_img_keys), иначе None."""
+    try:
+        rel = os.path.relpath(os.path.realpath(path), os.path.realpath(MEDIA_DEST_ROOT))
+    except ValueError:
+        return None
+    parts = rel.split(os.sep)
+    if len(parts) < 2 or parts[0] in ("..", "."):
+        return None
+    top = parts[0]
+    if top in _UNIQUE_DIRS:
+        return os.path.splitext(parts[-1])[0][-SENT_UID_LEN:]
+    for pref in _UNIQUE_DIR_PREFIXES:
+        if top.startswith(pref) and len(top) > len(pref):
+            return top[len(pref):][:SENT_UID_LEN]
+    return None
+
+
+def _snapshot(target: str) -> tuple[str, str]:
+    """Копия файла в sf_<uid>/<имя>. Возвращает (путь, uid).
+
+    Исходник может перезаписать следующий шаг (тот же output/report.pdf), а
+    копия остаётся как была: и локальная ссылка, и ключ OBS у отправки свои.
+    """
+    uid = _unique_uid(target)
+    if uid:
+        return target, uid
+    uid, dest_dir = _new_sent_dir()
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, os.path.basename(target))
+    shutil.copyfile(target, dest)
+    return dest, uid
+
+
 async def _resolve_single_path(raw_path: str) -> tuple[dict | None, str | None]:
     target = _valid_send_path(raw_path)
+    uid = None
 
     if target is None or not os.path.isfile(target):
         ws_id, rel_path = _extract_workspace_info(raw_path)
         print(f"ИЗВЛЕЧЕННЫЕ ПУТИ: id={ws_id}, path={rel_path}")
         if ws_id and rel_path:
-            download_dir = f"/app/generated_files/{ws_id}"
+            # Сразу в свою папку: прошлая отправка того же файла не перезаписывается.
+            uid, download_dir = _new_sent_dir()
             filename = os.path.basename(rel_path)
             downloaded_target = os.path.join(download_dir, filename)
 
@@ -233,10 +283,17 @@ async def _resolve_single_path(raw_path: str) -> tuple[dict | None, str | None]:
     if size > MAX_SEND_FILE_SIZE:
         return None, f"Файл '{os.path.basename(target)}' слишком большой для отправки ({size} байт, лимит {MAX_SEND_FILE_SIZE})."
 
+    if uid is None:
+        try:
+            target, uid = _snapshot(target)
+        except OSError as e:
+            return None, f"Не удалось подготовить копию файла '{raw_path}' для отправки: {e}"
+
     return {
         "filename": os.path.basename(target),
         "name": os.path.basename(target),
         "path": target,
+        "uid": uid,
         "size_bytes": size,
         "kind": _detect_media_kind(target),
     }, None
@@ -271,6 +328,9 @@ def make_send_file_tool(agent, chat_id=None):
         To resend a file the user sent earlier in this chat (voice, photo, document),
         pass its media_id from the "CHAT MEDIA STORAGE" registry in `media_ids`.
         If a file does not exist, inform the user instead of retrying.
+        Every file sent by path gets its own `uid` and a snapshot `path` in
+        saved_files, so resending a file with the same name never overwrites
+        an earlier one. Refer to the sent file by that returned `path`.
 
         Arguments:
             paths: list of full paths to the files to send in one batch, for example

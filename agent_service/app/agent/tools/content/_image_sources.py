@@ -2,7 +2,7 @@
 tools/content/_image_sources.py
 -------------------------------
 Shared helpers to resolve image "sources" into base64 data-URIs, reused by
-both generate_image and generate_video so the two tools accept images from the
+generate_image and the video tools (heygen / veo) so they all accept images from the
 same set of origins:
 
   - local disk paths / file names (whitelisted root: /app/generated_files)

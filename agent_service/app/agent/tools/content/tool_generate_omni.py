@@ -77,6 +77,11 @@ CHECK_WAIT_MAX    = 90
 # -- Reference media ----------------------------------------------------------
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 VIDEO_EXTS = (".mp4", ".webm", ".mov", ".avi")
+AUDIO_EXTS = (".mp3", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".flac")
+# Omni takes image and video references. HeyGen video (tool_video_heygen)
+# reuses these resolvers with kinds=REF_KINDS_AV to accept audio as well.
+REF_KINDS = ("image", "video")
+REF_KINDS_AV = ("image", "video", "audio")
 # Per-reference cap on raw bytes before base64 (data URI grows by ~4/3).
 MAX_REF_BYTES = 20 * 1024 * 1024
 
@@ -89,19 +94,35 @@ SANDBOX_URL = os.environ.get("SANDBOX_SERVICE_URL", "http://agent_sandbox:8005")
 
 
 def _media_kind(uri: str) -> str:
-    """'video' or 'image' by data-URI MIME or by URL extension (query ignored)."""
+    """'video', 'audio' or 'image' by data-URI MIME or URL extension (query ignored)."""
     u = str(uri or "").strip().lower()
     if u.startswith("data:"):
-        return "video" if u.startswith("data:video/") else "image"
+        for kind in ("video", "audio"):
+            if u.startswith(f"data:{kind}/"):
+                return kind
+        return "image"
     u = u.split("#", 1)[0].split("?", 1)[0]
-    return "video" if u.endswith(VIDEO_EXTS) else "image"
+    if u.endswith(VIDEO_EXTS):
+        return "video"
+    if u.endswith(AUDIO_EXTS):
+        return "audio"
+    return "image"
 
 
-def _ref_data_uri(raw: bytes, mime: str, label: str) -> tuple[str | None, str | None]:
+def _kind_ok(mime: str, kinds) -> bool:
+    return any((mime or "").lower().startswith(k + "/") for k in kinds)
+
+
+def _need(kinds) -> str:
+    return "need " + " or ".join(kinds)
+
+
+def _ref_data_uri(raw: bytes, mime: str, label: str,
+                  kinds=REF_KINDS) -> tuple[str | None, str | None]:
     """bytes + MIME -> (data URI, None) or (None, warning)."""
     mime = (mime or "").lower()
-    if not (mime.startswith("image/") or mime.startswith("video/")):
-        return None, f"{label}: unsupported type {mime or 'unknown'} (need image or video)"
+    if not _kind_ok(mime, kinds):
+        return None, f"{label}: unsupported type {mime or 'unknown'} ({_need(kinds)})"
     if not raw:
         return None, f"{label}: empty file"
     if len(raw) > MAX_REF_BYTES:
@@ -109,8 +130,9 @@ def _ref_data_uri(raw: bytes, mime: str, label: str) -> tuple[str | None, str | 
     return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}", None
 
 
-async def _resolve_media_ref(chat_id, media_id: str) -> tuple[str | None, str | None]:
-    """media_id (Redis -> attachments disk -> OBS) -> data URI, image or video."""
+async def _resolve_media_ref(chat_id, media_id: str,
+                             kinds=REF_KINDS) -> tuple[str | None, str | None]:
+    """media_id (Redis -> attachments disk -> OBS) -> data URI of an allowed kind."""
     label = f"media_id {media_id}"
     try:
         from ...media import attachments as _att
@@ -126,7 +148,7 @@ async def _resolve_media_ref(chat_id, media_id: str) -> tuple[str | None, str | 
         log.warning("omni: media_id=%s read error: %s", media_id, e)
         return None, f"{label}: read error"
     mime = att.mime or mimetypes.guess_type(att.name or "")[0] or ""
-    return _ref_data_uri(raw, mime, label)
+    return _ref_data_uri(raw, mime, label, kinds)
 
 
 def _parse_workspace_path(path: str) -> tuple[str | None, str | None]:
@@ -143,8 +165,8 @@ def _parse_workspace_path(path: str) -> tuple[str | None, str | None]:
     return m.group("ws"), rel
 
 
-async def _workspace_ref(path: str) -> tuple[str | None, str | None]:
-    """Workspace file -> (data URI, None) or (None, warning), image or video.
+async def _workspace_ref(path: str, kinds=REF_KINDS) -> tuple[str | None, str | None]:
+    """Workspace file -> (data URI, None) or (None, warning) of an allowed kind.
 
     Streams from agent_sandbox and stops at MAX_REF_BYTES, nothing is written
     to disk or OBS.
@@ -154,8 +176,8 @@ async def _workspace_ref(path: str) -> tuple[str | None, str | None]:
     if not ws_id:
         return None, f"{label}: invalid workspace path"
     mime = mimetypes.guess_type(rel)[0] or ""
-    if not (mime.startswith("image/") or mime.startswith("video/")):
-        return None, f"{label}: unsupported type {mime or 'unknown'} (need image or video)"
+    if not _kind_ok(mime, kinds):
+        return None, f"{label}: unsupported type {mime or 'unknown'} ({_need(kinds)})"
     url = f"{SANDBOX_URL}/workspace/{ws_id}/file/{rel}"
     buf = bytearray()
     try:
@@ -174,20 +196,21 @@ async def _workspace_ref(path: str) -> tuple[str | None, str | None]:
     except Exception as e:
         log.warning("omni: workspace %s/%s fetch error: %s", ws_id, rel, e)
         return None, f"{label}: workspace unavailable"
-    return _ref_data_uri(bytes(buf), mime, label)
+    return _ref_data_uri(bytes(buf), mime, label, kinds)
 
 
-async def _resolve_path_ref(chat_id, ref: str) -> tuple[str | None, str | None]:
-    """Local file -> data URI, image or video.
+async def _resolve_path_ref(chat_id, ref: str,
+                            kinds=REF_KINDS) -> tuple[str | None, str | None]:
+    """Local file -> data URI of an allowed kind (image/video by default).
 
     Workspace paths (/tmp/exec/workspaces/<id>/...) are fetched from the
     sandbox directly. Otherwise looks in /app/generated_files (whitelist,
-    e.g. a clip from generate_video), then in this chat's attachments (path
+    e.g. a clip from generate_heygen_video), then in this chat's attachments (path
     from the attachment marker or a bare file name). Other locations are
     rejected.
     """
     if str(ref).strip().startswith(WS_PREFIX):
-        return await _workspace_ref(str(ref).strip())
+        return await _workspace_ref(str(ref).strip(), kinds)
     label = f"path {ref}"
     real = _resolve_source_path(ref)
     if real:
@@ -200,7 +223,7 @@ async def _resolve_path_ref(chat_id, ref: str) -> tuple[str | None, str | None]:
         except OSError as e:
             log.warning("omni: read %s: %s", real, e)
             return None, f"{label}: read error"
-        return _ref_data_uri(raw, mime, label)
+        return _ref_data_uri(raw, mime, label, kinds)
     try:
         from ...media import attachments as _att
         att, err = await _att.resolve(chat_id, ref)
@@ -215,7 +238,7 @@ async def _resolve_path_ref(chat_id, ref: str) -> tuple[str | None, str | None]:
         log.warning("omni: attachment %s read error: %s", ref, e)
         return None, f"{label}: read error"
     mime = att.mime or mimetypes.guess_type(att.name or "")[0] or ""
-    return _ref_data_uri(raw, mime, label)
+    return _ref_data_uri(raw, mime, label, kinds)
 
 
 # -- Helpers ------------------------------------------------------------------
@@ -564,7 +587,7 @@ def make_generate_omni_video_tool(agent, images: list[dict] | None = None):
                 workspace paths /tmp/exec/workspaces/<id>/<file> (read straight
                 from the workspace, do NOT call download_workspace_file first),
                 path/name inside /app/generated_files (e.g. an mp4 from
-                generate_video), or an attachment path/name of this chat.
+                generate_heygen_video), or an attachment path/name of this chat.
             All sources can be combined in one call. Each reference is limited
             to 20 MB. First/last frame must be an image; pass videos as references.
 

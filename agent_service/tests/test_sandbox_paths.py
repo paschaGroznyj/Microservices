@@ -8,7 +8,7 @@ from agent.tools.email import tool_send_email_universal as em
 from agent.tools.vision import tool_analyze_image as ai
 from agent.tools.vision import tool_transcribe_media as tm
 from agent.tools.content import tool_generate_image as gi
-from agent.tools.content import tool_generate_video as gv
+from agent.tools.content import tool_video_heygen as gv
 from agent.tools.sandbox import tool_execute_sandbox as sb
 
 

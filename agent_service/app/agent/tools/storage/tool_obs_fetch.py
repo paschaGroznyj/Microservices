@@ -3,7 +3,7 @@ tools/storage/tool_obs_fetch.py
 -------------------------------
 fetch_from_obs: универсальная выгрузка файла из OBS без повторной генерации.
 
-Всё, что агент отдал пользователю (send_file_to_user, generate_video/audio/music),
+Всё, что агент отдал пользователю (send_file_to_user, generate_*_video/audio/music),
 лежит в OBS под ключом catchpm/{chat_id}/{run_id}__{name}. Локальная копия в
 /app/generated_files живёт ограниченно (30 мин, платные медиа — 3 ч). Этот тул
 достаёт файл обратно:
@@ -141,7 +141,7 @@ def make_obs_fetch_tool(agent):
     ) -> str:
         """Download a file that was already delivered/generated earlier from OBS storage.
 
-        Use it when a file from send_file_to_user or generate_video/audio/music is
+        Use it when a file from send_file_to_user or generate_*_video/audio/music is
         no longer on disk (local copies expire: 30 min, paid media 3 h). It
         NEVER regenerates anything, so it is the cheap way to get a paid video back.
 

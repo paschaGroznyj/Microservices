@@ -22,7 +22,10 @@ TOOLS_SETTINGS: dict[str, list[str]] = {
     ],
     # Admin-only paid media generation via RouterAPI (routerai.ru).
     "media_gen": [
-        "generate_video",
+        "check_router_balance",
+        "generate_heygen_video",
+        # Veo 3.1 (fast/lite) пока выключен: раскомментировать, чтобы включить.
+        # "generate_veo_video",
         "check_video_status",
         "generate_omni_video",
         "check_omni_video_status",
@@ -106,9 +109,11 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "generate_image": "Генерирует изображение по текстовому описанию.",
     "transcribe_media": "Дословно расшифровывает аудио и видео с таймкодами и спикерами (gemini-3.1-pro), сохраняет .txt/.srt/.json.",
     # --- media_gen (RouterAPI, личный ключ юзера из vault.user_secrets; env-ключ только админу) ---
-    "generate_video": "Генерирует короткое видео по промпту (RouterAPI, личный ключ, платно).",
+    "generate_heygen_video": "Генерирует короткое видео HeyGen по промпту (heygen-video-1, со звуком; первый кадр, референсы: картинки, видео, аудио) или говорящий аватар по фото лица (avatar-iv, TTS или lip-sync к аудио). RouterAPI, личный ключ, платно.",
+    "generate_veo_video": "Генерирует видео Google Veo 3.1 (fast или lite): первый и последний кадр, референсы (только fast, до 3), звук по умолчанию, 4/6/8 с. RouterAPI, личный ключ, платно.",
     "generate_omni_video": "Генерирует видео через Gemini Omni 1.2 Flash: принимает картинки и видео как референсы (URL, media_id из чата, пути воркспейса /tmp/exec/workspaces/… без скачивания, файлы /app/generated_files и вложения), поддерживает первый/последний кадр, продление через previous_job_id. Звук по умолчанию. Если хоть один кадр или референс не найден, видео в кадре или неверный формат, сразу возвращает ошибку без оплаты. RouterAPI, платно.",
     "check_omni_video_status": "Проверяет статус задачи generate_omni_video и скачивает готовый ролик. Без повторной оплаты.",
+    "check_router_balance": "Бесплатно проверяет баланс аккаунта RouterAI по личному ключу пользователя (общий env-ключ только админу). Возвращает credits, не лимит ключа; валюту API не указывает.",
     "check_video_status": "Проверяет статус уже запущенной генерации видео и забирает готовый ролик без повторной оплаты.",
     "fetch_from_obs": "Выгружает ранее отданный/сгенерированный файл из OBS (по ключу, URL или пути) в generated_files или workspace, без регенерации.",
     "generate_audio": "Синтезирует речь из текста (TTS, RouterAPI, личный ключ, платно).",

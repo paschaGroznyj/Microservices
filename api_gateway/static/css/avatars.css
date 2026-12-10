@@ -22,18 +22,21 @@
   .av-host > .av-img { transition: none; }
 }
 
-/* ── общий чат: аватар у чужих сообщений ── */
+/* ── общий чат: аватар у чужих сообщений ──
+   Как в Telegram: аватар прижат к низу последнего облачка серии, имя — над первым.
+   Разметку серии (gc-row--cont / gc-row--more) ставит GroupChat._markSeries. */
 .gc-row.gc-row--av { position: relative; padding-left: 64px; }
 .gc-row--av > .gc-av {
   --av: #3f80b0;
-  position: absolute; left: 24px; top: 19px; width: 32px; height: 32px; border-radius: 10px;
+  position: absolute; left: 24px; bottom: 0; width: 32px; height: 32px; border-radius: 10px;
   display: inline-flex; align-items: center; justify-content: center;
   font-size: .72rem; font-weight: 700; line-height: 1; color: #fff; background: var(--av);
 }
-.gc-row--av.gc-row--cont > .gc-av { visibility: hidden; height: 0; }
+/* реакции под медиа идут отдельной строкой ниже облачка — аватар держим у низа облачка */
+.gc-row--av:has(> .gc-msg__reacts:not(:empty)) > .gc-av { bottom: 30px; }  /* 6px отступ + 24px плашка */
+.gc-row--av.gc-row--more > .gc-av { visibility: hidden; }
 .gc-row--av.gc-row--cont > .gc-author { display: none; }
 .gc-row--av > .gc-author { margin-left: 12px; line-height: 16px; }
-.gc-row--av.gc-row--cont > .gc-av { top: 0; }
 .gc-av[data-tone="0"] { --av: #2f8580; } .gc-av[data-tone="1"] { --av: #8a7428; }
 .gc-av[data-tone="2"] { --av: #c05a3c; } .gc-av[data-tone="3"] { --av: #3f9152; }
 .gc-av[data-tone="4"] { --av: #5a68c0; } .gc-av[data-tone="5"] { --av: #a84f8f; }

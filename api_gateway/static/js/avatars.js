@@ -121,22 +121,7 @@
     if (big && ME()) { big.setAttribute('data-av-uid', ME()); initEditor(big); }
     Avatars.scan();
 
-    // общий чат: аватар (GroupChat._msgHtml) только у первого сообщения серии одного автора
-    const box = document.getElementById('gc-messages');
-    if (box) {
-      const series = () => {
-        let prev = null;
-        box.querySelectorAll('.gc-row').forEach((r) => {
-          const uid = r.querySelector(':scope > .gc-av')?.dataset.avUid || (r.dataset.mine === '1' ? 'me' : null);
-          r.classList.toggle('gc-row--cont', !!uid && uid === prev && r.classList.contains('gc-row--av'));
-          prev = uid;
-        });
-      };
-      let q = 0;
-      new MutationObserver(() => { if (!q) q = requestAnimationFrame(() => { q = 0; series(); }); })
-        .observe(box, { childList: true });
-      series();
-    }
+    // серии в общем чате размечает GroupChat._markSeries (имя у первого, аватар у последнего)
   }
 
   // 3. загрузка своей аватарки из модалки профиля

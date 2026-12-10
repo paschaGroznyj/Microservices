@@ -156,3 +156,27 @@ def test_upload_errors(client, monkeypatch):
     monkeypatch.setattr(avatars.obs_file_storage, "upload_bytes", fail)
     assert c.post("/avatars/56", content=img(300, 300)).status_code == 502
     assert c.post("/avatars/0", content=img(300, 300)).status_code == 400
+
+
+def test_upload_and_delete_notify_others(client, monkeypatch):
+    """Смена/удаление фото уходит событием avatar в комнату global (её слушают все вкладки)."""
+    from app import group_chat
+    sent = []
+    monkeypatch.setattr(group_chat, "_broadcast_event", lambda room, ev, *a: sent.append((room, ev)))
+    c, _, _ = client
+    url = c.post("/avatars/56", content=img(300, 300), headers={"Content-Type": "image/jpeg"}).json()["url"]
+    sha = url.rsplit("/", 1)[1][:-5]
+    assert c.delete("/avatars/56").status_code == 200
+    assert sent == [("global", {"event": "avatar", "user_id": 56, "sha": sha}),
+                    ("global", {"event": "avatar", "user_id": 56, "sha": None})]
+
+
+def test_notify_failure_does_not_break_upload(client, monkeypatch):
+    from app import group_chat
+
+    def boom(*a):
+        raise RuntimeError("kafka down")
+    monkeypatch.setattr(group_chat, "_broadcast_event", boom)
+    c, _, pool = client
+    r = c.post("/avatars/56", content=img(300, 300), headers={"Content-Type": "image/jpeg"})
+    assert r.status_code == 200 and 56 in pool.rows

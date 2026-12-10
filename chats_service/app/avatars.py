@@ -9,6 +9,7 @@ GET    /avatars/{user_id}/{sha}.webp  байты текущего фото; sha 
 user_id приходит от гейтвея (тот берёт его из сессии), снаружи сюда не ходят.
 Адрес меняется вместе с sha, поэтому картинку можно кэшировать навсегда.
 """
+import asyncio
 import hashlib
 import io
 import logging
@@ -20,6 +21,7 @@ from fastapi.responses import Response
 from app.core import obs_file_storage
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 _pool = None
 
 MAX_BYTES = 10 * 1024 * 1024
@@ -106,6 +108,21 @@ def _uid(user_id: int) -> int:
     return user_id
 
 
+async def _notify(uid: int, sha: str | None) -> None:
+    """Сообщить всем открытым вкладкам, что у uid сменилось фото (sha=None — удалено).
+
+    Идёт по шине общего чата (Kafka group-chat-messages -> оба гейтвея -> WS/SSE комнаты
+    global, на неё подписан каждый открытый интерфейс). Клиент по событию заново делает
+    GET /api/avatars?ids=uid. Сбой шины фото не откатывает: остальные увидят его после F5.
+    """
+    try:
+        from app import group_chat
+        await asyncio.to_thread(group_chat._broadcast_event, "global",
+                                {"event": "avatar", "user_id": uid, "sha": sha})
+    except Exception as e:
+        logger.warning(f"[avatars] notify uid={uid} failed: {e!r}")
+
+
 @router.post("/avatars/{user_id}")
 async def upload_avatar(user_id: int, request: Request):
     uid = _uid(user_id)
@@ -133,6 +150,7 @@ async def upload_avatar(user_id: int, request: Request):
                SET obs_key = EXCLUDED.obs_key, sha = EXCLUDED.sha,
                    size_bytes = EXCLUDED.size_bytes, updated_at = CURRENT_TIMESTAMP""",
             uid, key, sha, len(body))
+    await _notify(uid, sha)
     return {"url": url_of(uid, sha), "size_bytes": len(body)}
 
 
@@ -141,6 +159,7 @@ async def delete_avatar(user_id: int):
     uid = _uid(user_id)
     async with _ready().acquire() as c:
         await c.execute("DELETE FROM user_avatars WHERE user_id = $1", uid)
+    await _notify(uid, None)
     return {"ok": True}
 
 

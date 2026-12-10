@@ -68,3 +68,15 @@ def test_process_unknown_event_noop(consumer, mocker):
     }))
     assert consumer.group_db.added == []
     assert post.call_count == 0
+
+
+def test_process_avatar_broadcasts_to_both(consumer, mocker):
+    post = mocker.patch("app.group_endpoint_consumer.httpx.AsyncClient.post", new_callable=AsyncMock)
+    asyncio.run(consumer.process({
+        "event": "avatar", "room_uid": "global", "gateway_target": "both",
+        "user_id": 56, "sha": "abcdef0123",
+    }))
+    assert consumer.group_db.added == []
+    assert post.call_count == 2
+    body = post.call_args.kwargs["json"]
+    assert body["event"] == "avatar" and body["user_id"] == 56 and body["sha"] == "abcdef0123"

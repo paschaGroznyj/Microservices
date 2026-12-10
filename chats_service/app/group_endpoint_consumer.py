@@ -12,6 +12,7 @@ Kafka-консюмер ОБЩЕГО / группового чата.
   delete_message-> broadcast
   pin_message   -> broadcast
   reactions, read -> broadcast (в БД уже записал эндпоинт)
+  avatar        -> broadcast {user_id, sha}: сменилось фото, клиенты перезапрашивают /api/avatars
 """
 import json
 import logging
@@ -100,7 +101,8 @@ class GroupDBConsumer:
                     await self._broadcast(room_uid, {
                         "event": "new_message", "message": saved,
                     }, gateway_target)
-            elif event in ("edit_message", "delete_message", "pin_message", "reactions", "read"):
+            elif event in ("edit_message", "delete_message", "pin_message", "reactions", "read",
+                           "avatar"):
                 # Фичи уже применены в БД эндпоинтом, консюмер только транслирует
                 await self._broadcast(room_uid, payload, gateway_target)
             else:

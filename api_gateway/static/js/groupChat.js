@@ -428,7 +428,7 @@
 
     _onConnected() {
       // первое подключение уже покрыто init/_loadHistory; после обрыва — догоняем
-      if (this._connectedOnce) this._loadUnread();
+      if (this._connectedOnce) { this._loadUnread(); window.Avatars?.revalidate(); }
       this._connectedOnce = true;
     },
 
@@ -888,6 +888,9 @@
         window.GroupInteraction?.onEvent(data);
       } else if (ev === 'read') {
         window.GroupInteraction?.onRead(data);
+      } else if (ev === 'avatar' && data.user_id != null) {
+        // кто-то сменил фото: комнату global слушают все вкладки, отсюда и realtime для аватаров
+        window.Avatars?.refresh(data.user_id, data.sha ?? null);
       }
     },
 

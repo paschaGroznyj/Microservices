@@ -8,14 +8,20 @@
   const queue = new Set();
   let timer = 0;
 
+  const CHUNK = 100;           // столько ids гейтвей принимает за раз
+  // {uid: url|null} или null, если запрос не удался
+  const fetchMeta = (ids) => fetch('/api/avatars?ids=' + ids.join(','), { credentials: 'same-origin', cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null)
+    .then((d) => (d ? Object.fromEntries(ids.map((id) => [id, d.avatars?.[id]?.url || null])) : null));
+
   function flush() {
     timer = 0;
     const ids = [...queue]; queue.clear();
-    if (!ids.length) return;
-    fetch('/api/avatars?ids=' + ids.join(','), { credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.json() : {}))
-      .catch(() => ({}))
-      .then((d) => ids.forEach((id) => settle(id, d?.avatars?.[id]?.url || null)));
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const part = ids.slice(i, i + CHUNK);
+      fetchMeta(part).then((m) => part.forEach((id) => settle(id, m ? m[id] : null)));
+    }
   }
   function settle(id, url) {
     meta.set(id, url);
@@ -83,6 +89,33 @@
   }
   const hosts = (uid) => document.querySelectorAll(`.av-host[data-av-uid="${CSS.escape(String(uid))}"]`);
 
+  // применить новый url ко всем аватарам uid на странице (старое фото держится до загрузки)
+  function apply(id, url) {
+    meta.set(id, url);
+    hosts(id).forEach((el) => paint(el, url));
+  }
+
+  // Событие avatar из общего чата: у uid сменилось (sha) или удалено (sha=null) фото.
+  // Свой же аплоад приходит эхом с тем же sha — его пропускаем без запроса.
+  function refresh(uid, sha) {
+    const id = String(uid);
+    if (meta.has(id) && sha !== undefined) {
+      const cur = meta.get(id);
+      if (sha ? (cur && cur.endsWith(`/${sha}.webp`)) : cur === null) return Promise.resolve(cur);
+    }
+    if (!hosts(id).length) { if (!waiters.has(id)) meta.delete(id); return Promise.resolve(); }  // подтянется при показе
+    return fetchMeta([id]).then((m) => { if (m) apply(id, m[id]); });
+  }
+
+  // После обрыва realtime события могли потеряться: перепроверить всех, кто в кэше.
+  function revalidate() {
+    const ids = [...meta.keys()];
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const part = ids.slice(i, i + CHUNK);
+      fetchMeta(part).then((m) => m && part.forEach((id) => { if (meta.get(id) !== m[id]) apply(id, m[id]); }));
+    }
+  }
+
   const initialOf = (t) => {
     const w = String(t || '').match(/[\p{L}\p{N}]+/gu) || [];
     return w.slice(0, 2).map((x) => Array.from(x)[0]).join('').toUpperCase() || '?';
@@ -102,6 +135,7 @@
     url: (uid) => meta.get(String(uid)),
     set(uid, url) { meta.set(String(uid), url || null); hosts(uid).forEach((el) => paint(el, url || null)); },
     busy(uid, on) { hosts(uid).forEach((el) => skel(el, on)); },
+    refresh, revalidate,
   };
   window.Avatars = Avatars;
 

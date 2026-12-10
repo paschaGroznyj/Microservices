@@ -3260,7 +3260,7 @@ async def on_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # текстом («вот инфо», «а теперь?», «что думаешь?»). Длинный
             # самодостаточный вопрос обрабатываем сразу (не тормозим).
             # Reply-to-bot без тега — продолжение диалога, отвечаем сразу.
-            if tagged and not reply_to_bot and _is_signal_tag(stripped_tag):
+            if tagged and not reply_to_bot and not _reply_media(msg) and _is_signal_tag(stripped_tag):
                 await stash_tag(chat_id, user.id, author, text_for_agent)
                 tag_waits_forward = True
                 # ВАРИАНТ 2: планируем отложенный ответ на сам тег-вопрос.
@@ -3365,8 +3365,10 @@ async def on_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     _thinking_messages[chat_id] = thinking.message_id
 
     try:
-        await dispatch_to_agent(chat_id, user.id, author, merged_text,
-                                file_b64=fwd_file_b64, file_name=fwd_file_name)
+        files = ([{"file_b64": fwd_file_b64, "file_name": fwd_file_name or "forward.jpg"}]
+                 if fwd_file_b64 else [])
+        files = await _with_reply_media(msg, files)
+        await dispatch_to_agent(chat_id, user.id, author, merged_text, files=files)
     except Exception as e:
         await msg.reply_text(f"Не удалось связаться с агентом: {str(e)[:200]}")
 
@@ -3479,9 +3481,58 @@ async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     merged_text = (f"{author}: {text}".strip() if _is_group(chat_id) else text.strip())
     try:
-        await dispatch_to_agent(chat_id, user.id, author, merged_text, input_format="voice")
+        await dispatch_to_agent(chat_id, user.id, author, merged_text,
+                                files=await _with_reply_media(msg), input_format="voice")
     except Exception as e:
         await msg.reply_text(f"Не удалось связаться с агентом: {str(e)[:200]}")
+
+
+def _reply_media(msg):
+    reply = getattr(msg, "reply_to_message", None)
+    if not reply:
+        return None
+    photos = getattr(reply, "photo", None)
+    if photos:
+        media = photos[-1]
+        return media, f"photo_{media.file_unique_id}.jpg"
+    for kind, suffix in (("document", ""), ("video", ".mp4"),
+                         ("voice", ".ogg"), ("audio", ".mp3"),
+                         ("animation", ".mp4"), ("video_note", ".mp4"),
+                         ("sticker", ".webp")):
+        media = getattr(reply, kind, None)
+        if media:
+            if kind == "sticker":
+                suffix = ".webm" if media.is_video else ".tgs" if media.is_animated else ".webp"
+            name = getattr(media, "file_name", None) or f"{kind}_{media.file_unique_id}{suffix}"
+            return media, pathlib.Path(name).name
+    return None
+
+
+async def _with_reply_media(msg, files=None, limit=10):
+    """Append at most one direct reply attachment; current files take priority."""
+    limit = max(0, min(limit, 10))
+    items = list(files or [])[:limit]
+    selected = _reply_media(msg)
+    if not selected or len(items) >= limit:
+        return items
+    media, name = selected
+    if media.file_size and media.file_size > MAX_FILE_SIZE:
+        return items
+    try:
+        data = await asyncio.wait_for(safe_download(media), timeout=25)
+        if not data or len(data) > MAX_FILE_SIZE:
+            return items
+        encoded = base64.b64encode(data).decode("utf-8")
+        if not any(item.get("file_b64") == encoded for item in items):
+            items.append({"file_b64": encoded, "file_name": name})
+    except Exception as e:
+        log.warning(f"[reply media] download failed: {e}")
+    return items
+
+
+def _routed_album(msg, chat_id, user_id):
+    buf = _album_buffers.get(f"album:{chat_id}:{msg.media_group_id}") if msg.media_group_id else None
+    return bool(buf and buf["user_id"] == user_id)
 
 
 async def on_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3498,7 +3549,7 @@ async def on_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     approved = True
     if _is_group(chat_id):
         stripped, tagged = _strip_bot_tag(raw_text, bot_username)
-        approved = tagged or _is_reply_to_bot(msg, bot_username)
+        approved = tagged or _is_reply_to_bot(msg, bot_username) or _routed_album(msg, chat_id, user.id)
         raw_text = stripped or raw_text
         if not approved:
             return  # файл без тега в группе — игнор
@@ -3518,13 +3569,13 @@ async def on_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # файлы тоже склеились в ОДИН запрос, при отсутствии gid копим их в буфер
     # по chat_id в том же debounce-окне.
     gid = msg.media_group_id
-    key = str(gid) if gid else f"doc:{chat_id}"
+    key = f"album:{chat_id}:{gid}" if gid else f"doc:{chat_id}"
     buf = _album_buffers.get(key)
     is_new_buf = buf is None
     if is_new_buf:
         buf = {
             "items": [], "chat_id": chat_id, "user_id": user.id,
-            "author": author, "text": raw_text, "task": None,
+            "author": author, "text": raw_text, "task": None, "message": msg,
             "downloads": [], "thinking_sent": False, "last_add": 0.0,
         }
         _album_buffers[key] = buf  # синхронно, до await — закрывает гонку
@@ -3533,6 +3584,8 @@ async def on_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # задачи. Иначе медленные/крупные файлы, разнесённые по времени больше
     # окна, флашатся по одному (items=1 на каждый).
     buf["last_add"] = _loop_now()
+    if msg.reply_to_message and not buf["message"].reply_to_message:
+        buf["message"] = msg
     if raw_text and not buf.get("text"):
         buf["text"] = raw_text
 
@@ -3628,8 +3681,10 @@ async def _flush_album(gid: str):
         merged_text = f"{author}: [файл {items[0].get('file_name') or 'file'}]"
     else:
         merged_text = f"{author}: [альбом из {n} файлов]"
+    merged_text = _enrich_text(buf["message"], merged_text)
     log.info(f"[album] flush chat={chat_id} gid={gid} items={n} images={all_images}")
     try:
+        items = await _with_reply_media(buf["message"], items, limit=TG_ALBUM_MAX)
         await dispatch_to_agent(chat_id, user_id, author, merged_text, files=items)
     except Exception as e:
         log.error(f"[album] dispatch fail chat={chat_id} gid={gid}: {e}")
@@ -3653,7 +3708,7 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     approved = True
     if _is_group(chat_id):
         stripped, tagged = _strip_bot_tag(raw_text, bot_username)
-        approved = tagged or _is_reply_to_bot(msg, bot_username)
+        approved = tagged or _is_reply_to_bot(msg, bot_username) or _routed_album(msg, chat_id, user.id)
         raw_text = stripped or raw_text
         if not approved:
             # Вариант Б (склейка тег↔форвард-альбом раздельными апдейтами):
@@ -3687,17 +3742,19 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # а сами кадры качаем отдельными задачами — _flush_album дождётся их
         # перед отправкой. Иначе медленная загрузка кадра могла закрыть окно
         # раньше остальных апдейтов и альбом уезжал по одной картинке.
-        key = str(gid)
+        key = f"album:{chat_id}:{gid}"
         buf = _album_buffers.get(key)
         is_new_buf = buf is None
         if is_new_buf:
             buf = {
                 "items": [], "chat_id": chat_id, "user_id": user.id,
-                "author": author, "text": raw_text, "task": None,
+                "author": author, "text": raw_text, "task": None, "message": msg,
                 "downloads": [], "thinking_sent": False, "last_add": 0.0,
             }
             _album_buffers[key] = buf  # синхронно, до await — закрывает гонку
         buf["last_add"] = _loop_now()
+        if msg.reply_to_message and not buf["message"].reply_to_message:
+            buf["message"] = msg
         if raw_text and not buf.get("text"):
             buf["text"] = raw_text
         if is_new_buf and not buf.get("thinking_sent"):
@@ -3750,8 +3807,10 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     _thinking_messages[chat_id] = thinking.message_id
 
     merged_text = f"{author}: {raw_text}".strip() if raw_text else f"{author}: [картинка]"
+    merged_text = _enrich_text(msg, merged_text)
     try:
-        await dispatch_to_agent(chat_id, user.id, author, merged_text, files=[item])
+        files = await _with_reply_media(msg, [item])
+        await dispatch_to_agent(chat_id, user.id, author, merged_text, files=files)
     except Exception as e:
         await msg.reply_text(f"Не удалось связаться с агентом: {str(e)[:200]}")
 

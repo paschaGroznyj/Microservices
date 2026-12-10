@@ -261,9 +261,15 @@
   }
 
   // Логины в оверлей не приходят: пользователь обозначен значком, цвет — оттенок с сервера.
+  // Если есть user_id, поверх значка Avatars кладёт фото (у кого его нет, остаётся значок).
   const PERSON_SVG = '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">' +
     '<circle cx="10" cy="7.2" r="3.2" stroke="currentColor" stroke-width="1.6"/>' +
     '<path d="M3.9 16.4c.9-2.9 3.3-4.5 6.1-4.5s5.2 1.6 6.1 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+  function avUid(u, me) {
+    const id = Number(u && u.user_id) > 0 ? String(Math.trunc(Number(u.user_id))) : (me && window.Avatars?.me()) || '';
+    return id ? ` data-av-uid="${id}"` : '';
+  }
 
   function msgWord(n) {
     const m10 = n % 10, m100 = n % 100;
@@ -279,7 +285,7 @@
     const tip = `${i + 1} место · ${n} ${msgWord(n)}${me ? ' · это вы' : ''}`;
     return `<li class="pt-item${me ? ' is-me' : ''}" title="${tip}" aria-label="${tip}">` +
       (me ? '<span class="pt-me" aria-hidden="true">вы</span>' : '') +
-      `<span class="pt-av" data-tone="${tone}">${PERSON_SVG}<span class="pt-rank">${i + 1}</span></span>` +
+      `<span class="pt-av" data-tone="${tone}"${avUid(u, me)}>${PERSON_SVG}<span class="pt-rank">${i + 1}</span></span>` +
       `<span class="pt-msgs">${n}</span>` +
       `<span class="pt-cap">${msgWord(n)}</span></li>`;
   }

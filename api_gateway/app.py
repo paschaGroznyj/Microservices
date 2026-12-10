@@ -2418,3 +2418,9 @@ from gw_shared import group_attachments_gw as _group_attachments_gw
 _group_attachments_gw.bind(get_client=lambda: app.state.http_client, chats_url=SERVICES['chats']['url'],
                            get_user=get_current_user)
 app.include_router(_group_attachments_gw.router)
+
+# ── АВАТАРЫ ПОЛЬЗОВАТЕЛЕЙ (gw_shared/avatars_gw.py): прокси в chats_service, файлы в OBS ──
+from gw_shared import avatars_gw as _avatars_gw
+_avatars_gw.bind(get_client=lambda: app.state.http_client, chats_url=SERVICES['chats']['url'],
+                 get_user=get_current_user)
+app.include_router(_avatars_gw.router)

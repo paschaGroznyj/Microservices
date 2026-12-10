@@ -49,6 +49,7 @@
     <link rel="stylesheet" href="/static/css/system-notice.css">
     <link rel="stylesheet" href="/static/css/group-chat.css">
     <link rel="stylesheet" href="/static/css/group-notify.css">
+    <link rel="stylesheet" href="/static/css/avatars.css">
     <link rel="stylesheet" href="/static/css/palette.css">
     {% if not is_sigma %}<link rel="stylesheet" href="/static/css/tg-chats.css">{% endif %}
     {% if not is_sigma %}<link rel="stylesheet" href="/static/css/push.css">{% endif %}
@@ -169,7 +170,7 @@
             <!-- PROFILE -->
             <div class="profile-section">
                 <button class="profile-button" id="profile-btn">
-                    <span class="profile-av-wrap"><span class="chat-av profile-av" data-tone="{{ user.av_tone if user.av_tone is defined else 0 }}" aria-hidden="true">{{ user.initials if user.initials is defined else (user.username or '?')[:2]|upper }}</span><span class="lvl-badge" id="sb-level" hidden></span></span>
+                    <span class="profile-av-wrap"><span class="chat-av profile-av"{% if user.user_id is defined and user.user_id %} data-av-uid="{{ user.user_id }}"{% endif %} data-tone="{{ user.av_tone if user.av_tone is defined else 0 }}" aria-hidden="true">{{ user.initials if user.initials is defined else (user.username or '?')[:2]|upper }}</span><span class="lvl-badge" id="sb-level" hidden></span></span>
                     <div class="profile-info">
                         <div class="profile-name" title="{{ user.display_name if user.display_name is defined else user.username }}">{{ user.display_name if user.display_name is defined else user.username }}</div>
                     </div>
@@ -805,6 +806,7 @@
 <script src="/static/js/groupInteraction.js"></script>
 <script src="/static/js/group-notify.js"></script>
 <script src="/static/js/groupChat.js"></script>
+<script src="/static/js/avatars.js"></script>
 <script src="/static/js/paletteUI.js"></script>
 {% if not is_sigma %}
 <script src="/static/js/messenger-ui.js"></script>

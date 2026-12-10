@@ -109,7 +109,7 @@ def test_public_top_users_hides_logins():
     assert [u["messages"] for u in out] == [13, 9, 6]
     assert [u["is_me"] for u in out] == [False, True, False]
     for u in out:
-        assert set(u) == {"messages", "tone", "is_me"}
+        assert set(u) == {"messages", "tone", "is_me"}  # без user_id в исходе — без него и наружу
         assert 0 <= u["tone"] < presence.AVATAR_TONES
     assert "pisoldatkin" not in repr(out) and "aleonov" not in repr(out)
 
@@ -126,3 +126,14 @@ def test_public_top_users_garbage():
     out = presence.public_top_users(["x", {"messages": "bad"}, {"username": "a"}], me="")
     assert [u["messages"] for u in out] == [0, 0]
     assert all(u["is_me"] is False for u in out)
+
+
+def test_public_top_users_passes_user_id_not_login():
+    top = [{"user_id": 77, "username": "aaleonov-1774171", "messages": 5},
+           {"user_id": "56", "username": "pisoldatkin-2149725", "messages": 3},
+           {"user_id": "bad", "username": "x", "messages": 2},
+           {"user_id": -1, "username": "y", "messages": 1}]
+    out = presence.public_top_users(top, me="pisoldatkin-2149725")
+    assert [u.get("user_id") for u in out] == [77, 56, None, None]
+    assert out[1]["is_me"] is True
+    assert "aleonov" not in repr(out) and "pisoldatkin" not in repr(out)

@@ -38,7 +38,7 @@
     for (const ch of String(id ?? '')) h = (h * 31 + ch.codePointAt(0)) >>> 0;
     return h % 8;
   };
-  const av = (a, small, extra) => `<span class="gn-av${small ? ' gn-av--s' : ''}${extra || ''}" data-tone="${toneOf(a.user_id ?? a.username)}" aria-hidden="true">${esc(initialOf(a.username))}</span>`;
+  const av = (a, small, extra) => `<span class="gn-av${small ? ' gn-av--s' : ''}${extra || ''}" data-tone="${toneOf(a.user_id ?? a.username)}"${a.user_id != null ? ` data-av-uid="${esc(a.user_id)}"` : ''} aria-hidden="true">${esc(initialOf(a.username))}</span>`;
   const nameOf = (a) => a?.username || 'Аноним';
   const firstName = (a) => nameOf(a).split(/\s+/)[0];
   const timeOf = (iso) => {

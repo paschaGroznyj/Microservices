@@ -1290,6 +1290,8 @@
       const edited = m.edited_at ? '<span class="gc-edited">изменено</span>' : '';
       const pin = m.is_pinned ? '<span class="gc-pin-flag" title="Закреплено">★</span>' : '';
       const author = mine ? '' : `<div class="gc-author">${this._esc(m.username || 'Аноним')}</div>`;
+      // аватар у чужих сообщений (avatars.js); у серии подряд его прячет класс gc-row--cont
+      const avatar = !mine && window.Avatars ? window.Avatars.chipHtml(m.user_id, m.username || 'Аноним', 'gc-av') : '';
       const canDel = mine || canAdmin;
       const canEdit = mine && !m._optimistic;
       const canPin = canAdmin;
@@ -1337,8 +1339,8 @@
         ? `<div class="${cls} gc-msg--has-images gc-msg--media-only gc-msg--attachment"><div class="gc-msg__media">${mediaTop}${attachmentMeta}</div></div>`
         : '';
       const topAudios = (!audioOnly && hasAudios) ? `<div class="${cls} gc-msg--audio-only gc-msg--attachment">${audiosHtml}${attachmentMeta}</div>` : '';
-      return `<div class="gc-row ${mine ? 'gc-row--mine' : ''}" data-id="${m.id}" data-mine="${mine ? 1 : 0}" data-pinned="${m.is_pinned ? 1 : 0}" data-can-del="${canDel ? 1 : 0}" data-can-edit="${canEdit ? 1 : 0}" data-can-pin="${canPin ? 1 : 0}">
-        ${author}
+      return `<div class="gc-row ${mine ? 'gc-row--mine' : ''}${avatar ? ' gc-row--av' : ''}" data-id="${m.id}" data-mine="${mine ? 1 : 0}" data-pinned="${m.is_pinned ? 1 : 0}" data-can-del="${canDel ? 1 : 0}" data-can-edit="${canEdit ? 1 : 0}" data-can-pin="${canPin ? 1 : 0}">
+        ${avatar}${author}
         ${topAudios}
         ${mediaBubble}
         <div class="${cls}${bubbleMod}">

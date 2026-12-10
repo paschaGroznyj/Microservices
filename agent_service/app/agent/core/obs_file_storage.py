@@ -54,11 +54,10 @@ SANDBOX_ROOT = "/sandbox"
 # TTL эфемерных файлов на хосте (секунды).
 HOST_FILE_TTL_SECONDS = 30 * 60  # 30 мин
 CLEANER_INTERVAL_SECONDS = 5 * 60  # период запуска фонового клинера
+EMPTY_DIR_GRACE_SECONDS = 60  # пустую чужую папку не трогаем, пока она моложе
 
 # Платные медиа: отдельная папка-run на файл, префикс задаёт длинный TTL.
 PAID_MEDIA_DIR_PREFIX = "media_"
-# Снимки send_file_to_user: generated_files/sf_<uid>/<имя>, обычный TTL.
-SENT_FILES_DIR_PREFIX = "sf_"
 PAID_MEDIA_TTL_SECONDS = int(os.getenv("PAID_MEDIA_TTL_SECONDS", str(3 * 60 * 60)))
 
 
@@ -293,30 +292,40 @@ async def download_to_local(obs_key: str, dest_path: str) -> Optional[str]:
 def _sweep_dir(root: str, ttl: int, paid_ttl: int = PAID_MEDIA_TTL_SECONDS) -> int:
     """Удаляет файлы старше ttl сек (платные медиа — старше paid_ttl).
 
-    Возвращает число удалённых. Опустевшие папки media_<uuid> и sf_<uid>
-    (копии send_file_to_user) тоже убираются.
+    Возвращает число удалённых файлов. Опустевшие подпапки любой вложенности
+    тоже убираются, сам root остаётся. Папку, которую клинер не трогал в этом
+    проходе, удаляем только если она пустая дольше EMPTY_DIR_GRACE_SECONDS:
+    иначе можно снести папку между os.makedirs и записью файла.
     """
     removed = 0
     now = time.time()
-    root_p = Path(root)
-    if not root_p.is_dir():
+    if not os.path.isdir(root):
         return 0
-    for p in root_p.rglob("*"):
-        if not p.is_file():
-            continue
-        try:
-            if now - p.stat().st_mtime > _ttl_for(p, root_p, ttl, paid_ttl):
-                p.unlink()
-                removed += 1
-        except OSError:
-            continue
-    for pref in (PAID_MEDIA_DIR_PREFIX, SENT_FILES_DIR_PREFIX):
-        for d in root_p.glob(pref + "*"):
+    root_p = Path(root)
+    touched: set[str] = set()
+    for dp, dirs, files in os.walk(root, topdown=False):
+        for n in files:
+            p = Path(dp) / n
             try:
-                if d.is_dir() and not any(d.iterdir()):
-                    d.rmdir()
+                if not p.is_file():
+                    continue
+                if now - p.stat().st_mtime > _ttl_for(p, root_p, ttl, paid_ttl):
+                    p.unlink()
+                    removed += 1
+                    touched.add(dp)
             except OSError:
                 continue
+        if dp == root:
+            continue
+        try:
+            if os.listdir(dp):
+                continue
+            if dp not in touched and now - os.stat(dp).st_mtime <= EMPTY_DIR_GRACE_SECONDS:
+                continue
+            os.rmdir(dp)
+            touched.add(os.path.dirname(dp))
+        except OSError:
+            continue
     return removed
 
 

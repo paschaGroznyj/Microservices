@@ -1,0 +1,129 @@
+/* Уведомление «Общего чата»: стопка авторов + пилюля на плашке, облачко у
+   сайдбара (ПК), бейдж на кнопке меню и плашка над полем ввода (мобила).
+   JS: static/js/group-notify.js */
+
+/* старые серый счётчик и точка заменены стопкой и пилюлей */
+.nav-item[data-tab="group"] .gc-nav-count,
+.nav-item[data-tab="group"] .gc-nav-dot { display: none !important; }
+
+.gn-av {
+  --av: #3f80b0;
+  width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: .78rem; font-weight: 700; line-height: 1; color: #fff; background: var(--av);
+}
+.gn-av--s { width: 20px; height: 20px; border-radius: 6px; font-size: .6rem; }
+.gn-av[data-tone="0"] { --av: #2f8580; }
+.gn-av[data-tone="1"] { --av: #8a7428; }
+.gn-av[data-tone="2"] { --av: #c05a3c; }
+.gn-av[data-tone="3"] { --av: #3f9152; }
+.gn-av[data-tone="4"] { --av: #5a68c0; }
+.gn-av[data-tone="5"] { --av: #a84f8f; }
+.gn-av[data-tone="6"] { --av: #b97c16; }
+.gn-av[data-tone="7"] { --av: #3f80b0; }
+
+/* ── плашка в сайдбаре ── */
+.nav-item[data-tab="group"].gn-unread { color: var(--text-primary); }
+.nav-item[data-tab="group"].gn-unread > svg { color: var(--accent); }
+.nav-item[data-tab="group"].gn-unread .gc-nav-label { font-weight: 600; }
+.nav-item[data-tab="group"].gn-flash { animation: gn-flash .7s ease-out; }
+@keyframes gn-flash {
+  0% { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  100% { background: transparent; }
+}
+.gn-nav {
+  position: relative; z-index: 2; margin-left: auto; flex-shrink: 0;
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.gn-stack { display: inline-flex; align-items: center; }
+.gn-stack .gn-av { border: 2px solid var(--sidebar-bg, var(--bg)); margin-left: -5px; box-sizing: content-box; }
+.gn-stack .gn-av:first-child { margin-left: 0; }
+.gn-stack .gn-av.is-drop { animation: gn-drop .45s cubic-bezier(.3,1.5,.5,1); }
+.gn-stack .gn-av.is-ping { position: relative; z-index: 1; animation: gn-ping .5s ease-out; }
+@keyframes gn-drop { from { transform: translateY(-10px) scale(.5); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes gn-ping {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); transform: scale(1.18); }
+  100% { box-shadow: 0 0 0 8px transparent; transform: none; }
+}
+.gn-plus { margin-left: 4px; line-height: 1; font-size: .7rem; font-weight: 700; color: var(--accent); }
+.gn-pill {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: .66rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1;
+  color: #fff; background: var(--accent);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.gn-pill.is-pop, .gn-hb.is-pop { animation: gn-pop .5s cubic-bezier(.3,1.6,.5,1); }
+@keyframes gn-pop { 0% { transform: scale(.6); } 55% { transform: scale(1.15); } 100% { transform: scale(1); } }
+[data-theme="dark"] .gn-pill, [data-theme="dark"] .gn-hb { color: #1a1612; }
+
+/* ── облачко у сайдбара (ПК) ── */
+.gn-toast {
+  --gn-edge: color-mix(in srgb, var(--accent) 38%, var(--border));
+  position: fixed; z-index: 3000; width: 300px; box-sizing: border-box;
+  display: flex; gap: 10px; padding: 10px 12px 10px 10px;
+  background: var(--surface); color: var(--text-primary);
+  border: 1px solid var(--gn-edge); border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.14), 0 2px 6px rgba(0,0,0,.06);
+  cursor: pointer; transform-origin: left center;
+  animation: gn-toast-in .22s cubic-bezier(.2,.9,.3,1);
+}
+.gn-toast::before {
+  content: ""; position: absolute; left: -8px; top: var(--tail, 50%); width: 14px; height: 14px;
+  margin-top: -7px; transform: rotate(45deg); box-sizing: border-box;
+  background: inherit; border-left: 1.5px solid var(--gn-edge); border-bottom: 1.5px solid var(--gn-edge);
+}
+.gn-toast.is-sticky { --gn-edge: color-mix(in srgb, var(--accent) 60%, var(--border)); animation-duration: .15s; }
+[data-theme="dark"] .gn-toast {
+  background: var(--surface2, var(--surface));
+  box-shadow: 0 12px 34px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.03);
+}
+@keyframes gn-toast-in { from { opacity: 0; transform: translateX(-14px) scale(.96); } to { opacity: 1; transform: none; } }
+.gn-t__b { flex: 1; min-width: 0; }
+.gn-t__h { display: flex; align-items: center; gap: 6px; font-size: .8rem; }
+.gn-t__n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gn-t__tm { color: var(--text-muted); font-size: .72rem; margin-left: auto; flex-shrink: 0; }
+.gn-t__x {
+  border: 0; background: none; color: var(--text-muted); cursor: pointer; flex-shrink: 0;
+  width: 24px; height: 24px; margin: -4px -6px -4px 0; border-radius: 6px; font-size: 13px; line-height: 1;
+}
+.gn-t__x:hover { background: var(--surface2); color: var(--text-primary); }
+.gn-t__m {
+  margin-top: 2px; font-size: .82rem; line-height: 1.35; color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.gn-t__f { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: .72rem; color: var(--text-secondary); }
+.gn-t__also { display: inline-flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gn-t__also .gn-av { margin-right: -2px; }
+.gn-t__more { margin-left: auto; flex-shrink: 0; font-weight: 600; color: var(--accent); }
+
+/* ── мобила: бейдж на кнопке меню и плашка над полем ввода ── */
+#mobile-menu-toggle { position: relative; overflow: visible; }
+.gn-hb {
+  position: absolute; top: -2px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;
+  border-radius: 9px; background: var(--accent); color: #fff; font-size: .62rem; font-weight: 700; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center; border: 2px solid var(--bg);
+  pointer-events: none;
+}
+.gn-sheet {
+  position: fixed; z-index: 3000; box-sizing: border-box; display: flex; gap: 10px; align-items: center;
+  padding: 10px 12px; background: var(--surface); color: var(--text-primary);
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border)); border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.18); cursor: pointer;
+  animation: gn-sheet-in .25s cubic-bezier(.2,.9,.3,1);
+}
+[data-theme="dark"] .gn-sheet { background: var(--surface2, var(--surface)); box-shadow: 0 12px 34px rgba(0,0,0,.55); }
+.gn-sheet.is-out { animation: gn-sheet-out .25s ease-in forwards; }
+.gn-sheet .gn-t__m { -webkit-line-clamp: 1; }
+.gn-sheet .gn-t__x { margin: -4px -4px -4px 0; }
+@keyframes gn-sheet-in { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+@keyframes gn-sheet-out { to { opacity: 0; transform: translateY(24px); } }
+
+@media (min-width: 769px) { .gn-hb, .gn-sheet { display: none; } }
+@media (max-width: 768px) { .gn-toast { display: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-item[data-tab="group"].gn-flash, .gn-stack .gn-av.is-drop, .gn-stack .gn-av.is-ping,
+  .gn-pill.is-pop, .gn-hb.is-pop, .gn-toast, .gn-sheet { animation: none !important; }
+}

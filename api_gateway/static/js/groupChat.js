@@ -143,7 +143,7 @@
         if (isOpen) {
           // Сайдбар открыли на мобилке: убираем 5px полосу слева и показываем анимацию только на «Общем чате»
           this._stopMobileEdgeNotify();
-          if (this._hasUnreadNotify && !this._isGroupTabActive()) {
+          if (this._hasUnreadNotify && !this._isGroupTabActive() && !window.GroupNotify) {
             this._startNavItemShimmer(5000);
           }
         }
@@ -279,10 +279,17 @@
       }, 1400);
     },
 
-    _triggerNavNotification() {
+    _triggerNavNotification(msg) {
       const navEl = this._ensureNavElements();
       if (!navEl) return;
+      if (msg && String(msg.user_id) === String(this.userId)) return;   // своё с другого устройства
       this._hasUnreadNotify = true;
+      if (window.GroupNotify) {
+        // стопка авторов + облачко у сайдбара / плашка над вводом (group-notify.js)
+        this._playNotifySound();
+        window.GroupNotify.push(msg);
+        return;
+      }
       const dot = navEl.querySelector('.gc-nav-dot');
       if (dot) dot.hidden = false;
 
@@ -304,6 +311,7 @@
       this._notifyTimer = null;
       this._stopNavGraph();
       this._stopMobileEdgeNotify();
+      window.GroupNotify?.hide();
       const navEl = document.querySelector('.nav-item[data-tab="group"]');
       if (!navEl) return;
       navEl.classList.remove('bg-ready', 'gc-nav-notify');
@@ -425,6 +433,8 @@
         const data = await res.json();
         if (!data?.reads) return;
         window.GroupInteraction?.onHistory(data);
+        // авторы и последнее сообщение для стопки и облачка — до счётчика
+        if (data.preview) window.GroupNotify?.hydrate(data.preview);
         this._setUnreadBase(data.reads);
       } catch (e) { /* счётчик не критичен */ }
     },
@@ -485,6 +495,7 @@
         cnt.textContent = n > 0 ? txt : '';
         navEl.classList.toggle('gc-has-count', n > 0);
       }
+      window.GroupNotify?.count(n);
       const arrowCnt = document.querySelector('#gc-scroll-to-bottom-btn .gc-arrow-count');
       if (arrowCnt) {
         arrowCnt.hidden = n <= 0;

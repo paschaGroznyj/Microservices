@@ -421,6 +421,46 @@ class GroupChatDB:
                 "last_id": num("last_id"),
                 "tail": num("tail")}
 
+    async def unread_preview(self, room_uid: str, viewer_id: int, mark: int,
+                             max_authors: int = 50) -> dict | None:
+        """Превью непрочитанного для плашки «Общий чат» после перезагрузки:
+          last          — последнее чужое непрочитанное (текст до 200 символов,
+                          files — сколько вложений, если текста нет);
+          authors       — до max_authors последних авторов, новые первыми (фронт
+                          рисует 3, остальные нужны, чтобы «+N» не врал после
+                          живых сообщений);
+          authors_total — сколько всего разных авторов у непрочитанного.
+        Нет непрочитанного -> None."""
+        room = await self.get_room_by_uid(room_uid)
+        if not room:
+            return None
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch("""
+                SELECT DISTINCT ON (user_id) id, user_id, username
+                  FROM group_messages
+                 WHERE room_id = $1 AND is_deleted = FALSE AND user_id <> $2 AND id > $3
+                 ORDER BY user_id, id DESC
+            """, room["id"], int(viewer_id), int(mark or 0))
+            if not rows:
+                return None
+            rows = sorted(rows, key=lambda r: r["id"], reverse=True)
+            last = await conn.fetchrow("""
+                SELECT m.id, m.user_id, m.username, LEFT(m.message_text, 200) AS text,
+                       m.created_at,
+                       (SELECT COUNT(*) FROM group_message_files f WHERE f.message_id = m.id) AS files
+                  FROM group_messages m WHERE m.id = $1
+            """, rows[0]["id"])
+        created = last["created_at"]
+        return {
+            "last": {"id": int(last["id"]), "user_id": last["user_id"],
+                     "username": last["username"], "text": last["text"] or "",
+                     "files": int(last["files"] or 0),
+                     "created_at": created.isoformat() if created else None},
+            "authors": [{"user_id": r["user_id"], "username": r["username"]}
+                        for r in rows[:max_authors]],
+            "authors_total": len(rows),
+        }
+
     async def get_readers(self, message_id: int, viewer_id: int):
         """Кто прочитал сообщение. Только автор сообщения (как в TG).
         None — нет сообщения, False — чужое сообщение."""

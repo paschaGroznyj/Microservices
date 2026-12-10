@@ -191,14 +191,22 @@ async def group_messages(room_uid: str, limit: int = 50, offset: int = 0,
 
 @router.get("/{room_uid}/unread")
 async def group_unread(room_uid: str, viewer_id: int):
-    """Счётчик для плашки «Общий чат» при загрузке страницы, без истории."""
+    """Счётчик для плашки «Общий чат» при загрузке страницы, без истории.
+    preview — авторы и последнее непрочитанное (стопка аватаров и облачко)."""
     if group_db is None:
         raise HTTPException(status_code=503, detail="db not ready")
     try:
-        return {"room_uid": room_uid, "reads": await group_db.read_state(room_uid, viewer_id)}
+        reads = await group_db.read_state(room_uid, viewer_id)
     except Exception as e:
         logger.error(f"[group-chat] unread error: {e}")
         raise HTTPException(status_code=500, detail="не удалось получить непрочитанные")
+    preview = None
+    if reads.get("unread"):
+        try:
+            preview = await group_db.unread_preview(room_uid, viewer_id, reads.get("my_last_read_id") or 0)
+        except Exception as e:  # превью не критично, счётчик отдаём всё равно
+            logger.warning(f"[group-chat] unread preview error: {e}")
+    return {"room_uid": room_uid, "reads": reads, "preview": preview}
 
 
 @router.get("/{room_uid}/pinned")

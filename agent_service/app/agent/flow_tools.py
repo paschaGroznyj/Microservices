@@ -41,7 +41,6 @@ TOOL_FLOW: dict[str, tuple] = {
     "transcribe_media": ("media", "Расшифровываю запись"),
     "generate_audio": ("media", "Озвучиваю"),
     "generate_music": ("media", "Пишу музыку"),
-    "find_generated_image": ("media", "Ищу картинку"),
     "execute_sql_query": ("kb", "Смотрю в базе знаний"),
     "get_db_schema": ("kb", "Смотрю схему базы"),
     "work_with_agent_journal": ("kb", "Листаю журнал"),

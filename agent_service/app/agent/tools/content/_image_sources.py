@@ -6,7 +6,7 @@ generate_image and the video tools (heygen / veo) so they all accept images from
 same set of origins:
 
   - local disk paths / file names (whitelisted root: /app/generated_files)
-  - image_key from the generated_images DB table
+  - image_key from generated_images (metadata in DB, binary in OBS)
   - index of an image the user attached in the current request (from closure)
   - media_id from the per-chat media_store (Redis cache of recent images)
 
@@ -18,6 +18,7 @@ import base64
 import logging
 
 from .tool_generate_image import _read_image_as_data_uri
+from ...core import generated_images as gen_store
 
 log = logging.getLogger(__name__)
 
@@ -35,17 +36,12 @@ async def resolve_image_key_to_data_uri(agent, image_key: str) -> str | None:
         log.warning("_image_sources: no DB pool for image_key=%s", image_key)
         return None
     try:
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT image_data, mime_type FROM generated_images "
-                "WHERE image_key::text = $1 LIMIT 1",
-                str(image_key).strip(),
-            )
-        if not row or not row["image_data"]:
+        img = await gen_store.load_by_key(pool, image_key)
+        if not img:
             log.warning("_image_sources: image_key=%s not found", image_key)
             return None
-        raw = bytes(row["image_data"])
-        mime = row["mime_type"] or "image/jpeg"
+        raw = img["data"]
+        mime = img["mime_type"] or "image/jpeg"
         return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
     except Exception as e:
         log.warning("_image_sources: image_key=%s read error: %s", image_key, e)

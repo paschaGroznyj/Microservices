@@ -39,7 +39,6 @@ def test_settings_reference_only_existing_tools(all_tools):
     assert referenced - known == set()
 
 
-@pytest.mark.xfail(strict=True, reason="find_generated_image есть в UNIVERSAL/категориях, но нет в TOOL_DESCRIPTIONS")
 def test_selectable_tools_have_ui_description():
     referenced = set().union(*settings.TOOLS_SETTINGS.values()) | settings.UNIVERSAL_TOOLS
     assert referenced - set(settings.TOOL_DESCRIPTIONS) == set()
@@ -192,7 +191,7 @@ def mock_net(monkeypatch, request):
 def _tool_names():
     import agent.core.config  # noqa: F401
     return [
-        "analyze_image", "transcribe_media", "generate_image", "find_generated_image", "generate_heygen_video", "generate_veo_video", "generate_audio",
+        "analyze_image", "transcribe_media", "generate_image", "generate_heygen_video", "generate_veo_video", "generate_audio",
         "generate_music", "get_db_schema", "execute_sql_query", "parse_web_page", "search_internet",
         "session_point", "manage_trigger", "send_file_to_user", "push_message_to_telegram",
         "work_with_email", "send_email", "manage_skills", "list_tree", "read_file",

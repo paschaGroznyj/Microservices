@@ -39,10 +39,6 @@ TOOL_STATUS_PHRASES: dict[str, list[str]] = {
         "Прорабатываю детали и свет…",
         "Собираю композицию…",
     ],
-    "find_generated_image": [
-        "Ищу среди сгенерированных картинок…",
-        "Проверяю хранилище изображений…",
-    ],
     # ── media_gen (admin, RouterAPI) ─────────────────────────
     "generate_omni_video": [
         "Генерирую Omni видео…",

@@ -10,6 +10,7 @@ from app.db.tasks_db import TasksDB
 from app.db.push_db import PushDB
 from app import push_sender
 from app.core import file_thumbs
+from app.core import generated_images
 from typing import List
 import os
 import base64
@@ -578,7 +579,7 @@ class DBConsumer:
         Агент СПЕЦИАЛЬНО НЕ кладёт base64 сгенерированных картинок в
         Kafka-payload (бьёт лимит 1 МБ, MessageSizeTooLargeError) — он
         передаёт только image_key. Здесь, непосредственно перед
-        отправкой боту, тянем бинарник из generated_images и b64-кодируем.
+        отправкой боту, тянем бинарник по image_key (OBS, у старых записей БД) и b64-кодируем.
         Kafka остаётся лёгкой, БД messages не раздувается.
         """
         if not files:
@@ -636,16 +637,10 @@ class DBConsumer:
                         except Exception as e:
                             logging.error(f"[mobile] не удалось докачать файл по {pull_url}: {e}")
                     continue
-                async with self.db.pool.acquire() as conn:
-                    row = await conn.fetchrow(
-                        "SELECT image_data FROM generated_images "
-                        "WHERE image_key::text = $1 LIMIT 1",
-                        str(img_key).strip(),
-                    )
-                if row and row["image_data"]:
-                    size = len(row["image_data"])
-                    if size <= MAX_TG:
-                        f["file_b64"] = base64.b64encode(row["image_data"]).decode("ascii")
+                data, size = await generated_images.load_bytes(self.db.pool, img_key, MAX_TG)
+                if data or size:
+                    if data:
+                        f["file_b64"] = base64.b64encode(data).decode("ascii")
                         logging.info(
                             f"[telegram] картинка из БД image_key={img_key} = {size} байт "
                             f"→ file_b64 подставлен (consumer, Kafka лёгкая)"

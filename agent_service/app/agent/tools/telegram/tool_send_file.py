@@ -17,6 +17,7 @@ from app.agent.common.sandbox_auth import sandbox_headers
 from langchain.tools import tool
 
 from agent.media import attachments
+from agent.core import generated_images as gen_store
 
 log = logging.getLogger(__name__)
 
@@ -71,9 +72,9 @@ async def _fetch_file_from_sandbox(
 
 
 async def _materialize_image_key(agent, image_key: str) -> dict | None:
-    """Достаёт сгенерированную картинку из БД (generated_images) по image_key
-    и пишет её во ВРЕМЕННЫЙ файл на диск, чтобы транспорт мог отдать её так же,
-    как обычный saved_files. БД остаётся источником истины — файл эфемерный.
+    """Достаёт сгенерированную картинку по image_key (OBS, у старых записей БД)
+    и кладёт её во ВРЕМЕННЫЙ файл на диске, чтобы транспорт мог отдать её так же,
+    как обычный saved_files. Источник истины — OBS, файл эфемерный.
 
     Возвращает {"path", "name", "size_bytes"} или None, если не нашли/ошибка.
     """
@@ -88,28 +89,27 @@ async def _materialize_image_key(agent, image_key: str) -> dict | None:
         return None
 
     try:
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT image_data, file_name, mime_type FROM generated_images "
-                "WHERE image_key::text = $1 LIMIT 1",
-                key,
-            )
+        img = await gen_store.load_by_key(pool, key)
     except Exception as e:
         log.error("send_file_to_user: ошибка запроса image_key=%s: %s", key, e)
         return None
 
-    if not row or not row["image_data"]:
+    if not img:
         return None
 
     try:
-        raw = bytes(row["image_data"])
-        fname = row["file_name"] or f"{key}.jpg"
+        raw = img["data"]
+        fname = img["file_name"] or f"{key}.jpg"
         ext = os.path.splitext(fname)[1].lower() or ".jpg"
-        dest_dir = os.path.join("/app/generated_files", "_img_keys")
-        os.makedirs(dest_dir, exist_ok=True)
-        fd, path = tempfile.mkstemp(prefix=f"gi_{key[:8]}_", suffix=ext, dir=dest_dir)
-        with os.fdopen(fd, "wb") as f:
-            f.write(raw)
+        # Тот же путь, что у generate_image: при отправке в этот же чат ключ OBS
+        # совпадает с generated_images.obs_key, второй копии в OBS не появляется.
+        path = gen_store.cache_path(img["image_key"] or key, ext)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not os.path.isfile(path):
+            fd, tmp = tempfile.mkstemp(prefix=".gi_", suffix=ext, dir=os.path.dirname(path))
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            os.replace(tmp, path)
         return {"path": path, "name": os.path.basename(fname), "size_bytes": len(raw)}
     except Exception as e:
         log.error("send_file_to_user: не смог материализовать image_key=%s: %s", key, e)
@@ -259,7 +259,7 @@ def make_send_file_tool(agent, chat_id=None):
 
         For images created by generate_image: pass `image_keys` (list of UUIDs from
         the generate_image report) or `image_key` instead of file paths — generated
-        pictures live in the DB (generated_images) and have no disk path.
+        pictures are stored by image_key and have no disk path.
 
         WORKING WITH FILES/PRESENTATIONS/MEDIA: if you need to give the user
         artifacts assembled at the factory (presentation, video, archive, doc):
@@ -299,7 +299,7 @@ def make_send_file_tool(agent, chat_id=None):
             if mat is None:
                 errors.append(
                     f"Картинка с image_key '{key}' не найдена в хранилище. "
-                    f"Проверь ключ через find_generated_image."
+                    f"Проверь ключ в отчёте generate_image."
                 )
             else:
                 saved_files.append(

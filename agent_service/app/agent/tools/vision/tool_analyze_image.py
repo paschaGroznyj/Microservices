@@ -29,6 +29,7 @@ from langchain.tools import tool
 from langchain.schema import HumanMessage
 
 from agent.media import attachments
+from agent.core import generated_images as gen_store
 
 log = logging.getLogger(__name__)
 
@@ -278,17 +279,12 @@ async def _db_image_as_data_uri(agent, image_key: str) -> tuple[str | None, str 
     if not key:
         return None, "Пустой image_key."
     try:
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT image_data, mime_type FROM generated_images "
-                "WHERE image_key::text = $1 LIMIT 1",
-                key,
-            )
-        if not row or not row["image_data"]:
+        img = await gen_store.load_by_key(pool, key)
+        if not img:
             return None, f"Картинка с image_key={key} не найдена в хранилище."
-        raw = bytes(row["image_data"])
+        raw = img["data"]
         # media type — по реальной сигнатуре байтов; mime_type из БД — лишь fallback.
-        mime = _sniff_media_type(raw, fallback=(row["mime_type"] or "image/jpeg"))
+        mime = _sniff_media_type(raw, fallback=(img["mime_type"] or "image/jpeg"))
         raw, mime = _maybe_compress(raw, mime)
         b64 = base64.b64encode(raw).decode("ascii")
         return f"data:{mime};base64,{b64}", None
@@ -364,7 +360,7 @@ def make_analyze_image_tool(agent, images: list[dict] | None = None,
           1. source_image_keys — a list of image_key (UUID) of previously GENERATED
              images from the generated_images storage. It's convenient to look at
              a picture that you drew yourself using generate_image (its image_key
-             was in the report / find_generated_image). You can send several —
+             was in the generate_image report). You can send several —
              they will be analyzed one at a time in a single response.
 
           2. local_path — an image file made by another tool (screenshot, rendered

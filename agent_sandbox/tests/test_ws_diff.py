@@ -254,3 +254,124 @@ def test_step_survives_gc_and_limits(client, monkeypatch):
     assert subprocess.run(["git", "--git-dir", gd, "config", "gc.auto"], capture_output=True, text=True).stdout.strip() == "0"
     d = client.get(f"/workspace/{wid}/diff/step", params={"request_id": "rl", "call_id": "c2"}).json()
     assert [f["path"] for f in d["files"]] == ["f2.txt"]
+
+
+# ── объём теневого git: окружения, медиа, сжатие ──────────────────────
+
+def _gd(path, name="root.git"):
+    return os.path.join(path, ".ws_meta", "shadow", name)
+
+
+def _git_out(gd, *args):
+    return subprocess.run(["git", "--git-dir", gd, *args], capture_output=True, text=True).stdout
+
+
+def test_venv_any_name_and_site_packages_excluded(client):
+    wid, path = _create(client)
+    _sn(client, wid, "rv")
+    for d in (".venv_agent/lib/python3.10/site-packages/pkg", "envs/x/lib"):
+        os.makedirs(os.path.join(path, d), exist_ok=True)
+    open(os.path.join(path, ".venv_agent", "pyvenv.cfg"), "w").write("home = /usr\n")
+    open(os.path.join(path, ".venv_agent/lib/python3.10/site-packages/pkg/m.py"), "w").write("x\n")
+    os.makedirs(os.path.join(path, ".home/.local/lib/python3.10/site-packages/q"), exist_ok=True)
+    open(os.path.join(path, ".home/.local/lib/python3.10/site-packages/q/q.py"), "w").write("q\n")
+    open(os.path.join(path, "envs/x/lib/keep.py"), "w").write("k\n")
+    body = _sn(client, wid, "rv")
+    assert [f["path"] for f in body["files"]] == ["envs/x/lib/keep.py"]
+
+
+def test_media_over_limit_excluded(client, monkeypatch):
+    monkeypatch.setattr(ws_diff, "MEDIA_FILE_BYTES", 100)
+    wid, path = _create(client)
+    _sn(client, wid, "rm")
+    os.makedirs(os.path.join(path, "output"), exist_ok=True)
+    open(os.path.join(path, "output/big.png"), "wb").write(b"\x89PNG" + b"\0" * 500)
+    open(os.path.join(path, "output/small.png"), "wb").write(b"\x89PNG" + b"\0" * 50)
+    open(os.path.join(path, "output/data.json"), "w").write("[" + "1," * 200 + "1]")
+    body = _sn(client, wid, "rm")
+    assert sorted(f["path"] for f in body["files"]) == ["output/data.json", "output/small.png"]
+
+
+def test_budget_drops_media_first(client, monkeypatch):
+    monkeypatch.setattr(ws_diff, "SNAP_MAX_BYTES", 1000)
+    wid, path = _create(client)
+    _sn(client, wid, "rd")
+    open(os.path.join(path, "a.txt"), "w").write("x" * 700)
+    open(os.path.join(path, "b.jpg"), "wb").write(b"\xff" * 400)
+    body = _sn(client, wid, "rd")
+    assert [f["path"] for f in body["files"]] == ["a.txt"]
+
+
+def test_tracked_then_excluded_is_untracked(client, monkeypatch):
+    wid, path = _create(client)
+    _sn(client, wid, "ru")
+    open(os.path.join(path, "grow.log"), "w").write("x" * 50)
+    _sn(client, wid, "ru")
+    assert "grow.log" in _git_out(_gd(path), "ls-files")
+    monkeypatch.setattr(ws_diff, "BIG_FILE_BYTES", 100)
+    open(os.path.join(path, "grow.log"), "w").write("x" * 500)
+    _sn(client, wid, "ru")
+    assert "grow.log" not in _git_out(_gd(path), "ls-files")
+    assert os.path.getsize(os.path.join(path, "grow.log")) == 500      # рабочий файл цел
+
+
+def test_compact_prunes_dropped_requests_keeps_live(client, monkeypatch):
+    monkeypatch.setattr(ws_diff, "KEEP_REQUESTS", 2)
+    wid, path = _create(client)
+    blobs = []
+    for i in range(4):
+        rid = f"rc{i}"
+        _sn(client, wid, rid, call_id="a", phase="pre")
+        open(os.path.join(path, "f.txt"), "w").write(f"version {i}\n" * 50)
+        _sn(client, wid, rid, call_id="a", phase="post")
+        blobs.append(_git_out(_gd(path), "hash-object", os.path.join(path, "f.txt")).strip())
+    gd = _gd(path)
+    assert ws_diff._count_objects(gd)["loose"] > 0
+    res = ws_diff.compact(path, force=True)
+    assert "root.git" in res
+    c = ws_diff._count_objects(gd)
+    assert c["loose"] == 0 and c["packs"] == 1
+    exists = lambda b: subprocess.run(["git", "--git-dir", gd, "cat-file", "-e", b]).returncode == 0
+    assert not exists(blobs[0])                 # rc0/rc1 вытеснены, version 0 больше никому не нужна
+    assert exists(blobs[1]) and exists(blobs[2]) and exists(blobs[3])   # version 1 = base запроса rc2
+    for rid, v in (("rc2", "version 2"), ("rc3", "version 3")):
+        d = client.get(f"/workspace/{wid}/diff/step", params={"request_id": rid, "call_id": "a"}).json()
+        assert v in d["files"][0]["patch"]
+    open(os.path.join(path, "f.txt"), "w").write("after\n")    # снимки после compact работают
+    assert _sn(client, wid, "rc3")["files_count"] == 1
+    assert _git_out(gd, "fsck", "--connectivity-only") == ""
+
+
+def test_compact_skips_small_and_keeps_alternates(client):
+    wid, path = _create(client)
+    repo = os.path.join(path, "repo")
+    os.makedirs(repo)
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    open(os.path.join(repo, "r.txt"), "w").write("r\n" * 1000)
+    subprocess.run(["git", "-C", repo, "add", "."], check=True)
+    subprocess.run(["git", "-C", repo, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "i"], check=True)
+    _sn(client, wid, "ra")
+    open(os.path.join(repo, "r.txt"), "a").write("more\n")
+    _sn(client, wid, "ra")
+    assert ws_diff.compact(path) == {}                         # мало loose → не трогаем
+    ws_diff.compact(path, force=True)
+    own = ws_diff._count_objects(_gd(path, "repo.git"))
+    # объекты клона не копируются в теневой pack (repack -l)
+    assert own["loose"] == 0
+    blob = _git_out(os.path.join(repo, ".git"), "rev-parse", "HEAD:r.txt").strip()
+    packed = _git_out(_gd(path, "repo.git"), "verify-pack", "-v",
+                      *[os.path.join(_gd(path, "repo.git"), "objects/pack", f)
+                        for f in os.listdir(os.path.join(_gd(path, "repo.git"), "objects/pack")) if f.endswith(".idx")])
+    assert blob not in packed
+    d = client.get(f"/workspace/{wid}/diff", params={"request_id": "ra"}).json()
+    assert [f["path"] for f in d["files"]] == ["repo/r.txt"]
+
+
+def test_nested_ws_meta_and_git_copy_excluded(client):
+    wid, path = _create(client)
+    _sn(client, wid, "rn")
+    for d in ("copy/.ws_meta/shadow/root.git/objects/ab", "copy/.git/objects/cd"):
+        os.makedirs(os.path.join(path, d))
+        open(os.path.join(path, d, "obj"), "wb").write(b"\x78\x01blob")
+    open(os.path.join(path, "copy/note.txt"), "w").write("n\n")
+    assert [f["path"] for f in _sn(client, wid, "rn")["files"]] == ["copy/note.txt"]

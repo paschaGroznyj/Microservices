@@ -8,6 +8,7 @@ agent_sandbox/app.py  —  v3: Async Submit + Kafka + Persistent Workspace
   • Kafka producer — шлёт события в topic "task-events" после завершения
   • Workspace persistence — файлы НЕ удаляются после /submit (только после /execute)
   • TTL-очистка воркспейсов по таймеру
+  • сжатие теневых снимков .ws_meta/shadow (repack + prune, WS_SHADOW_COMPACT_INTERVAL)
 
 Эндпоинты:
   POST /execute           — синхронный (как раньше), изолированный run_dir
@@ -1116,6 +1117,39 @@ async def _workspace_cleanup_loop():
                 log.info("[workspace] Очищено %d просроченных workspace", removed)
         except Exception as e:
             log.error("[workspace] Ошибка очистки: %s", e)
+
+
+WS_SHADOW_COMPACT_INTERVAL = max(60, int(os.getenv("WS_SHADOW_COMPACT_INTERVAL", "1800")))
+
+
+def _compact_shadows() -> int:
+    """Сжимает теневые git-dir всех областей, где накопились loose-объекты."""
+    if not os.path.isdir(WORKSPACES_DIR):
+        return 0
+    done = 0
+    for entry in sorted(os.listdir(WORKSPACES_DIR)):
+        ws_path = os.path.join(WORKSPACES_DIR, entry)
+        if not os.path.isdir(os.path.join(ws_path, ws_diff.SHADOW_REL)):
+            continue
+        try:
+            if ws_diff.compact(ws_path):
+                done += 1
+        except Exception as e:  # noqa: BLE001
+            log.warning("[ws_diff] compact %s: %s", entry, e)
+    return done
+
+
+async def _shadow_compact_loop():
+    """Фоновый таск: repack + prune теневых снимков (иначе .ws_meta растёт без предела)."""
+    await asyncio.sleep(120)
+    while True:
+        try:
+            n = await asyncio.to_thread(_compact_shadows)
+            if n:
+                log.info("[ws_diff] сжато теневых git: %d областей", n)
+        except Exception as e:  # noqa: BLE001
+            log.error("[ws_diff] ошибка сжатия: %s", e)
+        await asyncio.sleep(WS_SHADOW_COMPACT_INTERVAL)
 
 
 async def _workspace_hold_sync_loop():
@@ -2284,6 +2318,7 @@ async def startup():
     # Фоновая очистка workspace и синхронизация .ws_hold
     asyncio.create_task(_workspace_cleanup_loop())
     asyncio.create_task(_workspace_hold_sync_loop())
+    asyncio.create_task(_shadow_compact_loop())
     log.info("Sandbox v3 запущен. WORKDIR=%s KAFKA=%s", WORKDIR, KAFKA_BROKER)
     if not SANDBOX_API_TOKEN:
         log.warning("SANDBOX_API_TOKEN не задан: API песочницы открыто без авторизации")

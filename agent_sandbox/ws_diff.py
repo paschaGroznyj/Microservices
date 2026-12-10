@@ -24,6 +24,10 @@ state.json:
                       "steps": {call_id: {"a": {..}, "b": {..}, "n", "add", "del",
                                           "at0", "at", "approx"}}}}}
 Хранится последних KEEP_REQUESTS запросов, данные живут, пока жив workspace.
+
+Объём: venv любого имени (pyvenv.cfg), site-/dist-packages, медиа > 1 МБ и файлы > 5 МБ
+в снимок не попадают; уже попавшие снимаются с индекса. Фоновый compact() держит деревья
+из state.json через refs/ws-keep/* и делает repack + prune, остальное удаляется.
 """
 
 from __future__ import annotations
@@ -44,8 +48,9 @@ SHADOW_REL = os.path.join(".ws_meta", "shadow")
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 BIG_FILE_BYTES = 5 * 1024 * 1024      # крупнее — в снимок не берём
-SNAP_MAX_BYTES = 256 * 1024 * 1024    # бюджет файлов одного репо в снимке: сверх него
-                                      # исключаем самые крупные (иначе add не успевает в GIT_TIMEOUT)
+MEDIA_FILE_BYTES = 1024 * 1024        # картинки/видео/аудио/архивы крупнее — тоже не берём
+SNAP_MAX_BYTES = 128 * 1024 * 1024    # бюджет файлов одного репо в снимке: сверх него
+                                      # исключаем сначала медиа, потом самые крупные
 PATCH_FILE_MAX = 64 * 1024             # patch одного файла
 PATCH_TOTAL_MAX = 256 * 1024           # patch всего ответа
 MAX_FILES = 200                        # файлов в ответе
@@ -55,6 +60,21 @@ MAX_STEPS = 200                        # шагов (вызовов с изме�
 MAX_OPEN = 50                          # незакрытых pre-снимков (тул упал без post)
 STEP_LIST = 20                         # путей в сводке шага (tool_end)
 GIT_TIMEOUT = 60
+COMPACT_TIMEOUT = 1800                 # repack большого теневого git
+COMPACT_LOOSE_BYTES = 64 * 1024 * 1024  # сжимаем, когда loose-объектов больше
+COMPACT_MAX_PACKS = 20
+KEEP_REF_PREFIX = "refs/ws-keep/"      # деревья из state.json: держат объекты при prune
+
+# Бинарные форматы, которые не дают дельт: для них порог MEDIA_FILE_BYTES.
+MEDIA_EXT = {
+    "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "ico", "avif", "heic", "psd",
+    "mp4", "webm", "mov", "mkv", "avi", "m4v", "mp3", "wav", "ogg", "oga", "opus", "m4a", "flac",
+    "zip", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "tar", "whl", "jar",
+    "pdf", "pptx", "docx", "xlsx", "dump", "sqlite", "db", "parquet", "npy", "npz", "pt", "pth",
+    "onnx", "safetensors", "bin", "ckpt", "so", "dylib", "dll", "exe",
+}
+# Каталоги пакетов: не берём, как бы ни назывался venv (.venv_agent, .venv-as, .home/.local).
+ENV_DIR_NAMES = {"site-packages", "dist-packages"}
 
 # Папки, которые не обходим и не берём в снимок (по имени, на любой глубине).
 SKIP_DIRS = {
@@ -69,6 +89,8 @@ STATIC_EXCLUDE = [
     "/output/.scripts/",
     "node_modules/", ".venv/", "venv/", ".venvt/", "__pycache__/", "*.pyc",
     ".mypy_cache/", ".pytest_cache/", ".ruff_cache/", ".cache/", ".next/",
+    "site-packages/", "dist-packages/",
+    ".ws_meta/", ".git/",              # и на любой глубине: копия области не должна попасть в снимок
 ]
 # Секреты: в снимок попадают (иначе не видно, что файл тронут), но patch не отдаём.
 SECRET_GLOBS = [
@@ -81,7 +103,8 @@ _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 # ── git ────────────────────────────────────────────────────────────
 
-def _git(git_dir: str, work_tree: str | None, *args: str, check: bool = True) -> str:
+def _git(git_dir: str, work_tree: str | None, *args: str, check: bool = True,
+         timeout: int | None = None, stdin: str | None = None) -> str:
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", "/tmp"),
@@ -95,7 +118,8 @@ def _git(git_dir: str, work_tree: str | None, *args: str, check: bool = True) ->
     p = subprocess.run(
         ["git", "-c", "core.quotepath=false", "-c", "safe.directory=*", *args],
         env=env, cwd=work_tree or git_dir,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=GIT_TIMEOUT,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout or GIT_TIMEOUT,
+        input=stdin.encode("utf-8", "surrogateescape") if stdin is not None else None,
     )
     if check and p.returncode != 0:
         raise RuntimeError(f"git {' '.join(args[:2])}: {p.stderr.decode('utf-8', 'replace').strip()[:300]}")
@@ -170,46 +194,79 @@ def _repos(ws_path: str) -> list[dict]:
     return out
 
 
-def _big_files(work_tree: str, skip_top: set[str]) -> list[str]:
-    """Файлы, которые не берём в снимок: крупнее BIG_FILE_BYTES и, если остальное
-    не влезает в SNAP_MAX_BYTES, самые крупные из оставшихся (сначала большие)."""
+def _is_media(rel: str) -> bool:
+    return rel.rsplit(".", 1)[-1].lower() in MEDIA_EXT if "." in rel.rsplit("/", 1)[-1] else False
+
+
+def _excluded(work_tree: str, skip_top: set[str]) -> tuple[list[str], list[str]]:
+    """Что не берём в снимок: (каталоги, файлы).
+
+    Каталоги: виртуальные окружения любого имени (есть pyvenv.cfg) и site-/dist-packages.
+    Файлы: крупнее BIG_FILE_BYTES, медиа крупнее MEDIA_FILE_BYTES и, если остальное не
+    влезает в SNAP_MAX_BYTES, сначала медиа, потом самые крупные из оставшихся."""
+    env_dirs: list[str] = []
     big: list[tuple[int, str]] = []
-    rest: list[tuple[int, str]] = []
+    rest: list[tuple[int, bool, str]] = []
     for root, dirs, files in os.walk(work_tree):
         rel_root = os.path.relpath(root, work_tree)
         if rel_root == ".":
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS and d not in skip_top]
         else:
+            if "pyvenv.cfg" in files:
+                env_dirs.append(rel_root.replace(os.sep, "/"))
+                dirs[:] = []
+                continue
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        keep = []
+        for d in dirs:
+            if d in ENV_DIR_NAMES:
+                env_dirs.append(os.path.relpath(os.path.join(root, d), work_tree).replace(os.sep, "/"))
+            else:
+                keep.append(d)
+        dirs[:] = keep
         for fn in files:
             fp = os.path.join(root, fn)
             try:
                 if os.path.islink(fp):
                     continue
-                item = (os.path.getsize(fp), os.path.relpath(fp, work_tree).replace(os.sep, "/"))
+                size = os.path.getsize(fp)
             except OSError:
                 continue
-            (big if item[0] > BIG_FILE_BYTES else rest).append(item)
-    total = sum(sz for sz, _ in rest)
+            rel = os.path.relpath(fp, work_tree).replace(os.sep, "/")
+            media = _is_media(rel)
+            if size > BIG_FILE_BYTES or (media and size > MEDIA_FILE_BYTES):
+                big.append((size, rel))
+            else:
+                rest.append((size, media, rel))
+    total = sum(sz for sz, _, _ in rest)
     if total > SNAP_MAX_BYTES:
-        rest.sort(reverse=True)
+        rest.sort(key=lambda t: (t[1], t[0]), reverse=True)     # медиа первыми, крупные раньше
         i = 0
         while total > SNAP_MAX_BYTES and i < len(rest):
             total -= rest[i][0]
             i += 1
-        big += rest[:i]
+        big += [(sz, rel) for sz, _, rel in rest[:i]]
     big.sort(reverse=True)
-    return [rel for _, rel in big]
+    env_dirs.sort()
+    return env_dirs, [rel for _, rel in big]
+
+
+def _big_files(work_tree: str, skip_top: set[str]) -> list[str]:
+    """Совместимость: только файлы из _excluded."""
+    return _excluded(work_tree, skip_top)[1]
 
 
 def _glob_escape(path: str) -> str:
     return re.sub(r"([\[\]*?!#\\ ])", r"\\\1", path)
 
 
-def _write_exclude(git_dir: str, nested: list[str], big: list[str]) -> None:
+def _write_exclude(git_dir: str, nested: list[str], big: list[str],
+                   env_dirs: list[str] | None = None) -> None:
     lines = ["# ws_diff: служебное и тяжёлое", *STATIC_EXCLUDE]
     lines += ["# вложенные репозитории (свой теневой индекс)"] + [f"/{_glob_escape(n)}/" for n in nested]
-    lines += [f"# файлы > {BIG_FILE_BYTES // (1024 * 1024)} МБ и сверх бюджета {SNAP_MAX_BYTES // (1024 * 1024)} МБ"]
+    lines += ["# виртуальные окружения (pyvenv.cfg)"] + [f"/{_glob_escape(d)}/" for d in (env_dirs or [])[:500]]
+    lines += [f"# файлы > {BIG_FILE_BYTES // (1024 * 1024)} МБ, медиа > {MEDIA_FILE_BYTES // 1024} КБ"
+              f" и сверх бюджета {SNAP_MAX_BYTES // (1024 * 1024)} МБ"]
     lines += ["/" + _glob_escape(b) for b in big[:2000]]
     path = os.path.join(git_dir, "info", "exclude")
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -321,14 +378,29 @@ def _snapshot(ws_path: str) -> dict[str, str]:
         if not r["prefix"]:
             skip_top |= ROOT_SERVICE_FILES
         _clean_git_garbage(r["git_dir"])
-        _write_exclude(r["git_dir"], nested if not r["prefix"] else [], _big_files(r["work_tree"], skip_top))
+        env_dirs, big = _excluded(r["work_tree"], skip_top)
+        _write_exclude(r["git_dir"], nested if not r["prefix"] else [], big, env_dirs)
         try:
+            _untrack_ignored(r["git_dir"], r["work_tree"])
             _git(r["git_dir"], r["work_tree"], "add", "-A", "--ignore-errors", ".", check=False)
             trees[r["prefix"]] = _git(r["git_dir"], r["work_tree"], "write-tree").strip() or EMPTY_TREE
         except subprocess.TimeoutExpired:
             _clean_git_garbage(r["git_dir"])
             raise RuntimeError(f"snapshot {r['prefix'] or '/'}: git timeout {GIT_TIMEOUT}s") from None
     return trees
+
+
+def _untrack_ignored(git_dir: str, work_tree: str) -> int:
+    """Снимает с индекса файлы, которые уже попали в снимок, а теперь исключены
+    (вырос размер, новый venv, правило поменялось). Иначе `add -A` продолжает
+    обновлять их и копит версии. Рабочие файлы не трогает (--cached)."""
+    out = _git(git_dir, work_tree, "ls-files", "-z", "-c", "-i", "--exclude-standard", check=False)
+    paths = [p for p in out.split("\0") if p]
+    if paths:
+        # -f: в теневом git нет HEAD, без него rm отказывается снимать «staged» файл
+        _git(git_dir, work_tree, "rm", "-q", "-r", "-f", "--cached", "--ignore-unmatch",
+             "--pathspec-from-file=-", "--pathspec-file-nul", check=False, stdin="\0".join(paths))
+    return len(paths)
 
 
 def _clone_base(ws_path: str, prefix: str) -> tuple[str, bool]:
@@ -630,3 +702,97 @@ def diff_trees(ws_path: str, base: dict, cur: dict, cloned: list | None = None) 
             rec["patch_truncated"] = True
     return {"files": files, "files_count": files_count, "add": total_add, "del": total_del,
             "truncated": files_count > len(files), "cloned": list(cloned or [])}
+
+
+# ── сжатие теневых git-dir ─────────────────────────────────────────
+#
+# gc.auto=0, поэтому каждая версия каждого файла остаётся loose-объектом навсегда,
+# даже когда запрос, который на неё ссылался, вытеснен из state.json (KEEP_REQUESTS).
+# compact(): деревья из state.json → refs/ws-keep/*, repack -a -d -l (дельты, без копий
+# объектов из alternates пользовательских репо), prune --expire=now. Всё под _Lock:
+# снимок в это время ждёт, зато prune не увидит дерево, на которое ещё нет ref.
+
+def _state_trees(st: dict) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+
+    def add(m: dict | None) -> None:
+        for prefix, tree in (m or {}).items():
+            if tree and tree != EMPTY_TREE:
+                out.setdefault(prefix, set()).add(tree)
+
+    for req in (st.get("requests") or {}).values():
+        add(req.get("base"))
+        add(req.get("prev"))
+        for o in (req.get("open") or {}).values():
+            add(o.get("t"))
+        for s in (req.get("steps") or {}).values():
+            add(s.get("a"))
+            add(s.get("b"))
+    return out
+
+
+def _count_objects(git_dir: str) -> dict:
+    out = _git(git_dir, None, "count-objects", "-v", check=False)
+    d = {}
+    for line in out.splitlines():
+        k, _, v = line.partition(":")
+        try:
+            d[k.strip()] = int(v.strip())
+        except ValueError:
+            pass
+    # size / size-pack в КиБ
+    return {"loose": d.get("count", 0), "loose_bytes": d.get("size", 0) * 1024,
+            "packs": d.get("packs", 0), "pack_bytes": d.get("size-pack", 0) * 1024}
+
+
+def _needs_compact(c: dict) -> bool:
+    return c["loose_bytes"] > COMPACT_LOOSE_BYTES or c["packs"] > COMPACT_MAX_PACKS
+
+
+def _set_keep_refs(git_dir: str, trees: set[str]) -> None:
+    old = _git(git_dir, None, "for-each-ref", "--format=%(refname)", KEEP_REF_PREFIX, check=False).split()
+    cmds = [f"delete {r}" for r in old if r[len(KEEP_REF_PREFIX):] not in trees]
+    have = {r[len(KEEP_REF_PREFIX):] for r in old}
+    for t in sorted(trees - have):
+        if subprocess.run(["git", "--git-dir", git_dir, "cat-file", "-e", t],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            cmds.append(f"create {KEEP_REF_PREFIX}{t} {t}")
+    if cmds:
+        _git(git_dir, None, "update-ref", "--stdin", stdin="\n".join(cmds) + "\n")
+
+
+def compact(ws_path: str, force: bool = False) -> dict:
+    """Сжимает теневые git-dir области. Возвращает {gitdir: {before, after}}."""
+    shadow = _shadow_dir(ws_path)
+    if not os.path.isdir(shadow):
+        return {}
+    res: dict[str, dict] = {}
+    with _Lock(ws_path):
+        trees = _state_trees(_load_state(ws_path))
+        by_name = {_gitdir_name(p): t for p, t in trees.items()}
+        for name in sorted(os.listdir(shadow)):
+            gd = os.path.join(shadow, name)
+            if not name.endswith(".git") or not os.path.isfile(os.path.join(gd, "HEAD")):
+                continue
+            before = _count_objects(gd)
+            if not force and not _needs_compact(before):
+                continue
+            t0 = time.time()
+            try:
+                _clean_git_garbage(gd)
+                _set_keep_refs(gd, by_name.get(name, set()))
+                _git(gd, None, "repack", "-a", "-d", "-l", "-q", timeout=COMPACT_TIMEOUT)
+                _git(gd, None, "prune", "--expire=now", timeout=COMPACT_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                _clean_git_garbage(gd)
+                log.warning("[ws_diff] compact %s: timeout %ss", gd, COMPACT_TIMEOUT)
+                continue
+            except Exception as e:  # noqa: BLE001
+                log.warning("[ws_diff] compact %s: %s", gd, e)
+                continue
+            after = _count_objects(gd)
+            res[name] = {"before": before, "after": after, "sec": round(time.time() - t0, 1)}
+            log.info("[ws_diff] compact %s/%s: %.1f→%.1f МБ за %.1f с", os.path.basename(ws_path), name,
+                     (before["loose_bytes"] + before["pack_bytes"]) / 2**20,
+                     (after["loose_bytes"] + after["pack_bytes"]) / 2**20, res[name]["sec"])
+    return res

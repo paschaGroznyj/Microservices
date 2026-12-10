@@ -16,7 +16,13 @@
   const SLOTS = 4;
   const LOCK = 'augent-sse-slot-';
   const RETRY_MS = 1000;
+  // Канал, у которого забрали слот, переподключается сам (через своего владельца).
+  // Новый поток с тем же URL в это время не вытесняет других, иначе два канала
+  // будут бесконечно выбивать друг друга.
+  const EVICT_COOLDOWN_MS = 15000;
   const live = new Set(); // порядок вставки = от старых к новым
+  const evicted = new Map(); // url -> когда забрали слот
+  const recentlyEvicted = (url) => Date.now() - (evicted.get(url) || 0) < EVICT_COOLDOWN_MS;
 
   const sameOrigin = (url) => {
     try { return new URL(url, location.href).origin === location.origin; }
@@ -43,7 +49,7 @@
       this._closed = false;
       this._fwd = (e) => this._forward(e);
       live.add(this);
-      this._acquire(true);
+      this._acquire(!recentlyEvicted(this.url));
     }
 
     addEventListener(type, fn, opts) {
@@ -99,10 +105,20 @@
       if (this._release) { this._release(); this._release = null; }
     }
 
+    // Слот забрали (вкладка скрыта или вытеснение). События, пришедшие на сервер
+    // за паузу, этот поток уже не получит, поэтому молча возобновлять его нельзя:
+    // закрываем окончательно и сообщаем error с readyState CLOSED, как при обрыве.
+    // chat-transport.js закроет канал, app.js и groupChat.js переподключатся
+    // с досинхронизацией. Канал, который ещё ждёт слот, событий не терял: его не трогаем.
     _suspend() {
-      if (this._closed) return;
+      if (this._closed || !this._es) return;
+      this._closed = true;
+      live.delete(this);
       this._drop();
-      this.readyState = 0; // для приложения это «переподключается»
+      this.readyState = 2;
+      const ev = new Event('error');
+      this.dispatchEvent(ev);
+      if (typeof this.onerror === 'function') this.onerror.call(this, ev);
     }
 
     _tryLock(i) {
@@ -138,8 +154,8 @@
     _preempt() {
       for (const other of live) {
         if (other !== this && other._es) {
+          evicted.set(other.url, Date.now());
           other._suspend();
-          setTimeout(() => other._acquire(false), RETRY_MS * 3);
           return true;
         }
       }
@@ -151,11 +167,15 @@
   Object.assign(SlottedEventSource.prototype, { CONNECTING: 0, OPEN: 1, CLOSED: 2 });
   window.EventSource = SlottedEventSource;
 
+  // Копия множества: обработчики error внутри _suspend могут создать новые потоки.
   document.addEventListener('visibilitychange', () => {
-    live.forEach((s) => (canRun() ? s._acquire(false) : s._suspend()));
+    [...live].forEach((s) => (canRun() ? s._acquire(false) : s._suspend()));
   });
-  // F5, закрытие, уход в bfcache: освобождаем соединения сразу
-  addEventListener('pagehide', () => live.forEach((s) => s._suspend()));
+  // F5 и закрытие: освобождаем соединения сразу, страница уже не нужна.
+  // Уход в bfcache: как скрытие, после возврата каналы переподключатся с досинхронизацией.
+  addEventListener('pagehide', (e) => {
+    [...live].forEach((s) => (e.persisted ? s._suspend() : s._drop()));
+  });
   addEventListener('pageshow', (e) => {
     if (e.persisted) live.forEach((s) => s._acquire(false));
   });

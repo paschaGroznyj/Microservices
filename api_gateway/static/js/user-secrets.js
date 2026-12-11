@@ -7,12 +7,8 @@
   if (!mount) return;
 
   const PROVIDERS = {
-    cloudru:  { label: 'Cloud.ru', sub: 'Модели агента за счёт вашего ключа. Без него запросы идут через общий ключ',
-                ph: 'Ключ API Foundation Models', max: 512, link: 'https://console.cloud.ru',
-                delWarn: 'Запросы к моделям пойдут через общий ключ.' },
     routerai: { label: 'RouterAPI', sub: 'Видео, речь и музыка за счёт вашего ключа',
-                ph: 'sk-…', max: 256, link: 'https://routerai.ru',
-                delWarn: 'Генерация видео и аудио перестанет работать.' },
+                ph: 'sk-…', link: 'https://routerai.ru' },
   };
   const KEY_IC = '<svg class="us-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3"/><path d="m16 7 3 3"/><path d="m14 9 2 2"/></svg>';
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -32,7 +28,7 @@
       items = {};
       (data.items || []).forEach(it => { if (it.name === 'default') items[it.provider] = it; });
     } catch (e) {
-      msg[Object.keys(PROVIDERS)[0]] = { text: 'Не удалось загрузить ключи', warn: true };
+      msg.routerai = { text: 'Не удалось загрузить ключи', warn: true };
     }
     render();
   }
@@ -55,7 +51,7 @@
     const form = ed ? `
       <form class="us-form" data-p="${p}" autocomplete="off">
         <input class="us-input" type="password" name="secret" placeholder="${esc(spec.ph)}" autocomplete="new-password"
-               spellcheck="false" autocapitalize="off" aria-label="Ключ ${esc(spec.label)}" maxlength="${spec.max || 256}" required>
+               spellcheck="false" autocapitalize="off" aria-label="Ключ ${esc(spec.label)}" maxlength="256" required>
         <button type="submit" class="us-btn us-btn--accent"${busy ? ' disabled' : ''}>Сохранить</button>
         <button type="button" class="us-btn" data-act="cancel">Отмена</button>
       </form>` : '';
@@ -74,7 +70,6 @@
   }
 
   async function save(p, secret) {
-    let keep = '';
     busy = true; msg[p] = { text: 'Сохраняю…' }; render();
     try {
       const r = await fetch('/api/profile/secrets', {
@@ -84,22 +79,16 @@
       });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.detail || 'Не удалось сохранить ключ');
-      items[p] = data; editing = null;
-      msg[p] = { text: data.checked === true ? `${PROVIDERS[p].label} принял ключ, он сохранён в зашифрованном виде`
-        : data.checked === null && p === 'cloudru' ? 'Ключ сохранён, но проверить его у Cloud.ru сейчас не удалось'
-        : 'Ключ сохранён в зашифрованном виде', warn: data.checked === null && p === 'cloudru' };
+      items[p] = data; editing = null; msg[p] = { text: 'Ключ сохранён в зашифрованном виде' };
     } catch (e) {
       msg[p] = { text: String(e.message || e), warn: true };
-      keep = secret;   // ключ остаётся в поле: проверить и поправить, не вставляя заново
     } finally {
       busy = false; render();
-      const inp = keep && mount.querySelector(`.us-form[data-p="${p}"] .us-input`);
-      if (inp) { inp.value = keep; inp.select(); }
     }
   }
 
   async function del(p) {
-    if (!confirm(`Удалить ключ ${PROVIDERS[p].label}? ${PROVIDERS[p].delWarn || ''}`.trim())) return;
+    if (!confirm(`Удалить ключ ${PROVIDERS[p].label}? Генерация видео и аудио перестанет работать.`)) return;
     try {
       const r = await fetch('/api/profile/secrets', {
         method: 'DELETE', credentials: 'include',

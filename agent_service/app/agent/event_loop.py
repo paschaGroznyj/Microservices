@@ -38,12 +38,8 @@ from .core.agent_provider import (
     get_model_labels,
     get_model_spec,
     get_real_model_name,
-    lite_chain_for_key,
-    llm_key_source,
     resolve_model_tag,
-    RequestScopedModels,
 )
-from .core.user_secrets import CLOUD_KEY_ERROR_MSG, is_llm_key_error, resolve_cloud_llm_key
 from .flow_tools import tool_flow_fields
 from .core.config import (
     PORT_GATEWAY_PORT, PORT_GATEWAY_SIGMA_PORT, ADMINS_INFO,
@@ -911,12 +907,6 @@ async def _astream_collect(llm, messages, on_chunk=None, iteration: int = 0, err
                 f"[iteration={iteration}] astream попытка {attempt + 1}/{MAX_ATTEMPTS} упала: "
                 f"{type(e).__name__}: {e}"
             )
-            if is_llm_key_error(e):
-                # ключ не принят (401/403, invalid api key): повтор и ainvoke не помогут
-                if error_info is not None:
-                    error_info["reason"] = f"{type(e).__name__}: {e}"
-                    error_info["key_error"] = True
-                return None
             # Close any reasoning already emitted by the failed attempt. The
             # next attempt must not concatenate onto an abandoned live block.
             if on_chunk is not None:
@@ -976,14 +966,11 @@ class HarnessAgent:
         # Фоновая rolling-саммаризация: lock+task per chat_id (одна реплика)
         self._summary_locks = {}
         self._summary_tasks = {}
-        _base_models = build_agent_models(builder_overrides=globals())
-        # лайт-модели (заголовки, саммари, журнал): под личный ключ запроса — в _lite_chain()
+        self.AGENT_MODELS = build_agent_models(builder_overrides=globals())
         self.llm_lite, self.llm_lite_fallbacks = build_lite_models(
-            agent_models=_base_models,
+            agent_models=self.AGENT_MODELS,
             builder_overrides=globals(),
         )
-        # личный ключ cloud.ru запроса (ctx "cloud_llm_key") подменяет модели на лету
-        self.AGENT_MODELS = RequestScopedModels(_base_models, lambda: self._ctx_get("cloud_llm_key"))
         self.services = {"parsers": {"url": f"http://parsers_service:{PORT_PARSERS_SERVICE}",}}
         # Память: последние 10 сообщений (5 пар human/ai)
         self._memories: Dict[str, ConversationBufferWindowMemory] = {}
@@ -1435,8 +1422,7 @@ class HarnessAgent:
         Возвращает ответ первой успешной модели. Если упали все —
         пробрасывает последнее исключение.
         """
-        chain = self._lite_chain()
-        user_key = self._ctx_get("cloud_llm_key") is not None
+        chain = [self.llm_lite, *getattr(self, "llm_lite_fallbacks", [])]
         last_error: Exception | None = None
         for i, model in enumerate(chain):
             try:
@@ -1454,26 +1440,8 @@ class HarnessAgent:
                     f"({getattr(model, 'model_name', getattr(model, 'model', '?'))}) "
                     f"упала: {type(e).__name__}: {e}"
                 )
-                if user_key and is_llm_key_error(e):
-                    break  # личный ключ отвергнут: фолбэки на том же ключе тоже упадут
         # Все модели цепочки провалились
         raise last_error if last_error else RuntimeError("Лайт-модель: пустая цепочка")
-
-    def _lite_chain(self) -> list:
-        """[llm_lite, *fallbacks] под личный ключ cloud.ru запроса (ctx cloud_llm_key).
-
-        Нет ключа (или вне запроса: оркестратор групп, фон без ctx) — общий ключ.
-        """
-        chain = [self.llm_lite, *getattr(self, "llm_lite_fallbacks", [])]
-        return lite_chain_for_key(chain, self._ctx_get("cloud_llm_key"))
-
-    def lite_llm(self):
-        """Основная лайт-модель под ключ запроса (для вызовов без цепочки фолбэков)."""
-        return self._lite_chain()[0]
-
-    def llm_key_source(self, tag: str | None) -> str:
-        """tokens_usage["llm_key"]: "user" — ход за личный ключ, "shared" — за общий."""
-        return llm_key_source(tag, self._ctx_get("cloud_llm_key"))
 
     async def _main_ainvoke(self, messages: list[BaseMessage], *, llm_role: str = "auxiliary"):
         """Служебный вызов основной LLM из контекста текущего запроса.
@@ -1691,21 +1659,6 @@ class HarnessAgent:
         else:
             lines.append(f"\nМожно переключиться на: {', '.join(up_list)}.")
         return "\n".join(lines)
-
-    async def _apply_cloud_llm_key(self) -> bool:
-        """Кладёт личный ключ cloud.ru владельца запроса в ctx (cloud_llm_key).
-
-        Владелец — media_key_owner из ctx. Ошибка чтения не валит запрос: общий ключ.
-        """
-        try:
-            key = await resolve_cloud_llm_key(getattr(self.db, "pool", None),
-                                              self._ctx_get("media_key_owner"))
-        except Exception as e:
-            logging.warning(f"[cloud_llm_key] не удалось прочитать ключ: {type(e).__name__}")
-            key = None
-        self._request_ctx.set({**(self._request_ctx.get() or {}), "cloud_llm_key": key})
-        log_event("agent.llm_key", source="user" if key else "shared")
-        return key is not None
 
     def _ctx_get(self, key: str, default=None):
         """Читает request-local значение из ContextVar."""
@@ -2181,9 +2134,6 @@ class HarnessAgent:
                                        initiated=initiated, trigger_owner=trigger_owner,
                                        messenger_owner_id=_msg_owner,
                                        messenger_chat_id=tg_chat_id)})
-            # личный ключ cloud.ru того же владельца: без него — общий CLOUD_LLM_ACCESS_KEY
-            await self._apply_cloud_llm_key()
-            llm = self.AGENT_MODELS[agent_model]
             if initiated:
                 # владелец воркспейсов триггера (create_workspace, workspace_access)
                 _trig_chat_owner = (await _resolve_messenger_owner(self.db, tg_chat_id, is_telegram)
@@ -2551,9 +2501,6 @@ class HarnessAgent:
                             )
                         _err_reason = _llm_error.get("reason", "unknown")
                         logging.error(f"[iteration={iteration}] Все попытки llm провалены, прерываю цикл: {_err_reason}")
-                        if _llm_error.get("key_error") and self._ctx_get("cloud_llm_key"):
-                            final_response = CLOUD_KEY_ERROR_MSG
-                            break
                         _is_provider_down = any(kw in str(_err_reason).lower() for kw in (
                             "all providers failed", "503", "service unavailable",
                             "connection", "timeout", "unreachable"
@@ -2891,8 +2838,6 @@ class HarnessAgent:
                 }
             # Время хода (мс от начала process_query до финала): «Размышления · N с» в истории после F5.
             tokens_usage["run_ms"] = int((time.monotonic() - run_t0) * 1000)
-            # чей ключ cloud.ru оплатил ход (основная модель и лайт-модели того же запроса)
-            tokens_usage["llm_key"] = self.llm_key_source(agent_model)
             _tools_usage = self._ctx_get("tool_usage") or {}
             if _tools_usage:
                 tokens_usage["tools"] = _tools_usage

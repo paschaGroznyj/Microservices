@@ -307,6 +307,8 @@ class LLModel:
             tokens_usage.update(context_tokens=usage["input_tokens"],
                                 context_cache_read_tokens=(usage["cache_read_tokens"] if cache_read_known(response) else None),
                                 context_breakdown=scale_breakdown(prompt_estimate, usage["input_tokens"]))
+            if hasattr(agent, "llm_key_source"):
+                tokens_usage["llm_key"] = agent.llm_key_source(tag)
             logger.info(
                 f"[tokens] type_query=model in={usage['input_tokens']} out={usage['output_tokens']} "
                 f"cached={usage['cache_read_tokens']}"

@@ -103,3 +103,95 @@ def test_model_opt_out(monkeypatch):
 ])
 def test_is_llm_key_error(err, ok):
     assert us.is_llm_key_error(err) is ok
+
+
+def _fake_build(monkeypatch, built):
+    def fake_build(spec, api_key=None):
+        built.append((spec.tag, api_key))
+        return SimpleNamespace(tag=spec.tag, key=api_key)
+    monkeypatch.setattr(ap, "build_llm_from_spec", fake_build)
+
+
+def test_lite_models_take_user_key_by_default():
+    reg = ap._REGISTRY
+    assert reg.lite_primary.user_key_provider == "cloudru"
+    assert all(fb.user_key_provider == "cloudru" for fb in reg.lite_fallbacks if isinstance(fb, ap.ModelSpec))
+    tags = ap.lite_chain_tags()
+    assert tags[0] == reg.lite_primary.tag and len(tags) == 1 + len(reg.lite_fallbacks)
+
+
+def test_lite_chain_for_key(monkeypatch):
+    built = []
+    _fake_build(monkeypatch, built)
+    tags = ap.lite_chain_tags()
+    shared = [SimpleNamespace(tag=t, key=None) for t in tags]
+    # без ключа — общая цепочка как есть
+    assert ap.lite_chain_for_key(shared, None) == shared
+    user = ap.lite_chain_for_key(shared, us.LLMKey(KEY))
+    assert [m.tag for m in user] == tags and all(m.key == KEY for m in user)
+    # кэш по (tag, sha256): повтор не пересоздаёт инстансы
+    n = len(built)
+    ap.lite_chain_for_key(shared, us.LLMKey(KEY))
+    assert len(built) == n
+    # чужой провайдер ключа — общая цепочка; подменённая цепочка другой длины — не трогаем
+    assert ap.lite_chain_for_key(shared, us.LLMKey(KEY, "routerai")) == shared
+    assert ap.lite_chain_for_key(shared[:1], us.LLMKey(KEY)) == shared[:1]
+
+
+def test_lite_opt_out(monkeypatch):
+    built = []
+    _fake_build(monkeypatch, built)
+    prim = ap._REGISTRY.lite_primary
+    monkeypatch.setattr(ap._REGISTRY, "lite_primary", type(prim)(**{**prim.__dict__, "user_key_provider": ""}))
+    tags = ap.lite_chain_tags()
+    shared = [SimpleNamespace(tag=t, key=None) for t in tags]
+    user = ap.lite_chain_for_key(shared, us.LLMKey(KEY))
+    assert user[0] is shared[0] and all(m.key == KEY for m in user[1:])
+
+
+def test_llm_key_source():
+    tag = next(iter(ap._REGISTRY.models))
+    assert ap.llm_key_source(tag, us.LLMKey(KEY)) == "user"
+    assert ap.llm_key_source(ap._REGISTRY.lite_primary.tag, us.LLMKey(KEY)) == "user"
+    assert ap.llm_key_source(tag, None) == "shared"
+    assert ap.llm_key_source(tag, us.LLMKey(KEY, "routerai")) == "shared"
+    assert ap.llm_key_source("no_such_model", us.LLMKey(KEY)) == "shared"
+    assert ap.llm_key_source(None, us.LLMKey(KEY)) == "shared"
+
+
+def _lite_agent(chain, key):
+    from agent.event_loop import HarnessAgent
+    a = SimpleNamespace(_ctx_get=lambda k: key if k == "cloud_llm_key" else None)
+    a._lite_chain = lambda: chain
+    a._lite_ainvoke = HarnessAgent._lite_ainvoke.__get__(a)
+    return a
+
+
+def test_lite_key_error_stops_fallbacks():
+    bad = SimpleNamespace(ainvoke=AsyncMock(side_effect=Exception("Error code: 400 - invalid api key secret")))
+    fb = SimpleNamespace(ainvoke=AsyncMock(return_value="ok"))
+    with pytest.raises(Exception, match="invalid api key"):
+        asyncio.run(_lite_agent([bad, fb], us.LLMKey(KEY))._lite_ainvoke([]))
+    fb.ainvoke.assert_not_awaited()
+    # общий ключ или не ключевая ошибка — фолбэки как раньше
+    assert asyncio.run(_lite_agent([bad, fb], None)._lite_ainvoke([])) == "ok"
+    slow = SimpleNamespace(ainvoke=AsyncMock(side_effect=Exception("Error code: 429 - rate limit")))
+    assert asyncio.run(_lite_agent([slow, fb], us.LLMKey(KEY))._lite_ainvoke([])) == "ok"
+
+
+def test_agent_lite_chain_and_source(monkeypatch):
+    from agent.event_loop import HarnessAgent
+    built = []
+    _fake_build(monkeypatch, built)
+    tags = ap.lite_chain_tags()
+    cur = {"k": None}
+    a = SimpleNamespace(llm_lite=SimpleNamespace(tag=tags[0], key=None),
+                        llm_lite_fallbacks=[SimpleNamespace(tag=t, key=None) for t in tags[1:]],
+                        _ctx_get=lambda k: cur["k"] if k == "cloud_llm_key" else None)
+    for name in ("_lite_chain", "lite_llm", "llm_key_source"):
+        setattr(a, name, getattr(HarnessAgent, name).__get__(a))
+    tag = next(iter(ap._REGISTRY.models))
+    assert a.lite_llm() is a.llm_lite and a.llm_key_source(tag) == "shared"
+    cur["k"] = us.LLMKey(KEY)
+    assert a.lite_llm().key == KEY and all(m.key == KEY for m in a._lite_chain())
+    assert a.llm_key_source(tag) == "user"

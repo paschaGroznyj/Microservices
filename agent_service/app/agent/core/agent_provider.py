@@ -307,9 +307,42 @@ _USER_LLM_CACHE_MAX = int(os.getenv("USER_LLM_CACHE_MAX", "64"))
 _USER_LLM_LOCK = threading.Lock()
 
 
+def _spec_for_tag(tag: str) -> ModelSpec | None:
+    """Спека по тегу: модели агента и лайт-модели (primary и fallbacks с tag)."""
+    spec = _REGISTRY.models.get(tag)
+    if spec is not None:
+        return spec
+    if tag == _REGISTRY.lite_primary.tag:
+        return _REGISTRY.lite_primary
+    for fb in _REGISTRY.lite_fallbacks:
+        if isinstance(fb, ModelSpec) and fb.tag == tag:
+            return fb
+    return None
+
+
+def lite_chain_tags() -> list[str]:
+    """Теги цепочки лайт-моделей в порядке build_lite_models: primary, затем fallbacks."""
+    tags = [_REGISTRY.lite_primary.tag]
+    for fb in _REGISTRY.lite_fallbacks:
+        tags.append(fb if isinstance(fb, str) else fb.tag)
+    return tags
+
+
+def uses_user_key(tag: str | None, key) -> bool:
+    """Пойдёт ли модель tag за личный ключ key (LLMKey или None)."""
+    spec = _spec_for_tag(tag) if tag else None
+    return bool(spec is not None and key is not None and getattr(key, "value", None)
+                and spec.user_key_provider == getattr(key, "provider", None))
+
+
+def llm_key_source(tag: str | None, key) -> str:
+    """Чей ключ у модели tag в этом запросе: "user" (личный) или "shared" (общий)."""
+    return "user" if uses_user_key(tag, key) else "shared"
+
+
 def llm_for_user_key(tag: str, api_key: str, provider: str = "cloudru"):
     """LLM модели tag под личный ключ или None, если модели этот ключ не подходит."""
-    spec = _REGISTRY.models.get(tag)
+    spec = _spec_for_tag(tag)
     if spec is None or not api_key or spec.user_key_provider != provider:
         return None
     ck = (tag, hashlib.sha256(api_key.encode()).hexdigest())
@@ -367,6 +400,21 @@ class RequestScopedModels(MutableMapping):
 
     def __repr__(self):
         return f"RequestScopedModels({list(self._base)})"
+
+
+def lite_chain_for_key(chain: list[Any], key) -> list[Any]:
+    """Цепочка лайт-моделей под личный ключ key; без ключа — как есть (общий).
+
+    chain — [llm_lite, *llm_lite_fallbacks] в порядке lite_chain_tags(). Если
+    длина не совпала (тесты подменили цепочку), цепочку не трогаем.
+    Звено, которому ключ не подходит (user_key_provider: ""), остаётся общим.
+    """
+    if key is None or not getattr(key, "value", None):
+        return list(chain)
+    tags = lite_chain_tags()
+    if len(tags) != len(chain):
+        return list(chain)
+    return [llm_for_user_key(t, key.value, key.provider) or m for t, m in zip(tags, chain)]
 
 
 def build_agent_models(builder_overrides: dict[str, Any] | None = None) -> dict[str, Any]:

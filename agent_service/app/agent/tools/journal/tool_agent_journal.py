@@ -119,7 +119,7 @@ def make_journal_tool(agent, chat_id: str, user_id: int):
         from .journal_handler import handle_journal_operation
         result = await handle_journal_operation(
             db=agent.db,
-            llm=agent.llm_lite,
+            llm=agent.lite_llm() if hasattr(agent, "lite_llm") else agent.llm_lite,
             chat_id=chat_id,
             action=action,
             entry_type=entry_type,

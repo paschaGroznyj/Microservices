@@ -38,6 +38,8 @@ from .core.agent_provider import (
     get_model_labels,
     get_model_spec,
     get_real_model_name,
+    lite_chain_for_key,
+    llm_key_source,
     resolve_model_tag,
     RequestScopedModels,
 )
@@ -975,7 +977,7 @@ class HarnessAgent:
         self._summary_locks = {}
         self._summary_tasks = {}
         _base_models = build_agent_models(builder_overrides=globals())
-        # лайт-модели (заголовки, саммари, журнал) всегда на общем ключе
+        # лайт-модели (заголовки, саммари, журнал): под личный ключ запроса — в _lite_chain()
         self.llm_lite, self.llm_lite_fallbacks = build_lite_models(
             agent_models=_base_models,
             builder_overrides=globals(),
@@ -1433,7 +1435,8 @@ class HarnessAgent:
         Возвращает ответ первой успешной модели. Если упали все —
         пробрасывает последнее исключение.
         """
-        chain = [self.llm_lite, *getattr(self, "llm_lite_fallbacks", [])]
+        chain = self._lite_chain()
+        user_key = self._ctx_get("cloud_llm_key") is not None
         last_error: Exception | None = None
         for i, model in enumerate(chain):
             try:
@@ -1451,8 +1454,26 @@ class HarnessAgent:
                     f"({getattr(model, 'model_name', getattr(model, 'model', '?'))}) "
                     f"упала: {type(e).__name__}: {e}"
                 )
+                if user_key and is_llm_key_error(e):
+                    break  # личный ключ отвергнут: фолбэки на том же ключе тоже упадут
         # Все модели цепочки провалились
         raise last_error if last_error else RuntimeError("Лайт-модель: пустая цепочка")
+
+    def _lite_chain(self) -> list:
+        """[llm_lite, *fallbacks] под личный ключ cloud.ru запроса (ctx cloud_llm_key).
+
+        Нет ключа (или вне запроса: оркестратор групп, фон без ctx) — общий ключ.
+        """
+        chain = [self.llm_lite, *getattr(self, "llm_lite_fallbacks", [])]
+        return lite_chain_for_key(chain, self._ctx_get("cloud_llm_key"))
+
+    def lite_llm(self):
+        """Основная лайт-модель под ключ запроса (для вызовов без цепочки фолбэков)."""
+        return self._lite_chain()[0]
+
+    def llm_key_source(self, tag: str | None) -> str:
+        """tokens_usage["llm_key"]: "user" — ход за личный ключ, "shared" — за общий."""
+        return llm_key_source(tag, self._ctx_get("cloud_llm_key"))
 
     async def _main_ainvoke(self, messages: list[BaseMessage], *, llm_role: str = "auxiliary"):
         """Служебный вызов основной LLM из контекста текущего запроса.
@@ -2870,6 +2891,8 @@ class HarnessAgent:
                 }
             # Время хода (мс от начала process_query до финала): «Размышления · N с» в истории после F5.
             tokens_usage["run_ms"] = int((time.monotonic() - run_t0) * 1000)
+            # чей ключ cloud.ru оплатил ход (основная модель и лайт-модели того же запроса)
+            tokens_usage["llm_key"] = self.llm_key_source(agent_model)
             _tools_usage = self._ctx_get("tool_usage") or {}
             if _tools_usage:
                 tokens_usage["tools"] = _tools_usage

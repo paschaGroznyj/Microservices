@@ -407,11 +407,20 @@ async def secrets_set(request: Request):
     data = await request.json()
     user_id, provider, name = _secret_args(data)
     try:
-        item = await db.set_user_secret(user_id, provider, str(data.get("secret") or ""), name)
+        secret = user_secrets.validate(provider, str(data.get("secret") or ""), name)
     except user_secrets.SecretError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    logging.info(f"user_secret set: user_id={user_id} provider={provider} name={name}")
-    return item
+    checked = await user_secrets.check_remote(provider, secret)
+    if checked is False:
+        label = user_secrets.PROVIDERS[provider]["label"]
+        logging.info(f"user_secret rejected by provider: user_id={user_id} provider={provider}")
+        raise HTTPException(status_code=400, detail=f"{label} не принял ключ. Проверьте, что он скопирован целиком")
+    try:
+        item = await db.set_user_secret(user_id, provider, secret, name)
+    except user_secrets.SecretError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    logging.info(f"user_secret set: user_id={user_id} provider={provider} name={name} checked={checked}")
+    return {**item, "checked": checked}
 
 
 @app.post("/profile/secrets/delete")

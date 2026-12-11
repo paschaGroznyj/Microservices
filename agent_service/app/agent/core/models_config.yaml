@@ -9,6 +9,10 @@ defaults:
   base_url_openai: "https://foundation-models.api.cloud.ru/v1"
   base_url_anthropic: "https://foundation-models.api.cloud.ru"
   prompt_cache: true
+  # Личный ключ из профиля («Ключи API» → Cloud.ru, vault.user_secrets provider=cloudru).
+  # Есть у пользователя — модель идёт за его счёт, нет — общий CLOUD_LLM_ACCESS_KEY.
+  # Модель не с шлюза cloud.ru: поставить ей user_key_provider: "" (только общий ключ).
+  user_key_provider: "cloudru"
 
 models:
   coder:

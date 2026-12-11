@@ -170,7 +170,8 @@ class LLModel:
         timezone_name: str | None = None,
         **_ignored,
     ) -> Dict[str, Any]:
-        from .event_loop import _astream_collect  # ленивый импорт: без цикла модулей
+        from .event_loop import _astream_collect, media_key_owner  # ленивый импорт: без цикла модулей
+        from .core.user_secrets import CLOUD_KEY_ERROR_MSG
 
         agent = self.agent
         target = (gateway_target or "main").lower()
@@ -184,6 +185,11 @@ class LLModel:
             agent._flow_last[request_id] = time.monotonic()
         await agent._send_flow(request_id, "agent_start")
         try:
+            # «Модель» только из веба: user_id — web id, ключ cloud.ru его default
+            agent._request_ctx.set({**agent._request_ctx.get(), "media_key_owner": media_key_owner(
+                user_id, is_telegram=False, is_max=False, initiated=False, trigger_owner=None)})
+            if hasattr(agent, "_apply_cloud_llm_key"):
+                await agent._apply_cloud_llm_key()
             tag = resolve_model_tag(agent_model, agent.AGENT_MODELS)
             llm = agent.AGENT_MODELS[tag]
             real_model = get_real_model_name(llm)
@@ -251,11 +257,12 @@ class LLModel:
             from .common.context_usage import prompt_weights, scale_breakdown
             prompt_estimate = prompt_weights(messages)
             response, final = None, ""
+            llm_error: dict = {}
             for attempt in range(MODEL_EMPTY_RETRIES + 1):
                 if attempt:
                     await reset_stream()
                 try:
-                    response = await _astream_collect(llm, messages, on_chunk=on_chunk, error_info={})
+                    response = await _astream_collect(llm, messages, on_chunk=on_chunk, error_info=llm_error)
                 except Exception as e:
                     logger.error(f"[model] вызов модели упал: {type(e).__name__}: {e}")
                     response = None
@@ -284,7 +291,9 @@ class LLModel:
                     f"{_shape_of(response)}"
                 )
 
-            if response is None:
+            if response is None and llm_error.get("key_error") and agent._ctx_get("cloud_llm_key"):
+                final = CLOUD_KEY_ERROR_MSG
+            elif response is None:
                 final = "⚠️ Модель сейчас недоступна. Попробуйте повторить запрос через пару минут."
             elif not final:
                 final = MODEL_EMPTY_FALLBACK

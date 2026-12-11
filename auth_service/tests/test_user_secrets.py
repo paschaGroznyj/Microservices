@@ -97,3 +97,60 @@ def test_endpoints_never_return_secret(client, fake_db):
 def test_endpoints_validate_user_id(client):
     assert client.post("/profile/secrets/list", json={"user_id": "x"}).status_code == 400
     assert client.post("/profile/secrets/list", json={}).status_code == 400
+
+
+# ── Cloud.ru: проверка ключа у шлюза при сохранении ──────────────────
+import asyncio
+import httpx
+
+CKEY = "Y2xvdWQ" + "x9" * 20
+
+
+def _check(status, body):
+    tr = httpx.MockTransport(lambda req: httpx.Response(status, json=body))
+    async def run():
+        async with httpx.AsyncClient(transport=tr) as c:
+            return await us.check_remote("cloudru", CKEY, client=c)
+    return asyncio.run(run())
+
+
+def test_cloudru_check_remote():
+    # ответы шлюза cloud.ru на неверный ключ и без ключа (сняты curl 11.12.2026)
+    assert _check(400, {"code": "InvalidArgument", "message": "invalid api key secret"}) is False
+    assert _check(401, {"message": "Missing authorization in request"}) is False
+    # ключ принят, отвергнуто пустое тело
+    assert _check(400, {"message": "messages: field required"}) is True
+    assert _check(422, {"detail": "model is required"}) is True
+    assert _check(503, {}) is None
+
+
+def test_cloudru_check_network_error():
+    def boom(req): raise httpx.ConnectError("down")
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(boom)) as c:
+            return await us.check_remote("cloudru", CKEY, client=c)
+    assert asyncio.run(run()) is None
+    assert asyncio.run(us.check_remote("routerai", KEY)) is None
+
+
+def test_cloudru_set_rejected_not_saved(client, fake_db, monkeypatch):
+    async def bad(p, s, client=None): return False
+    monkeypatch.setattr(us, "check_remote", bad)
+    r = client.post("/profile/secrets/set", json={"user_id": 5, "provider": "cloudru", "secret": CKEY})
+    assert r.status_code == 400 and "Cloud.ru" in r.json()["detail"] and CKEY not in r.text
+    fake_db.set_user_secret.assert_not_awaited()
+
+
+def test_cloudru_set_ok_and_unchecked(client, fake_db, monkeypatch):
+    fake_db.set_user_secret.return_value = {"provider": "cloudru", "name": "default",
+                                           "last4": CKEY[-4:], "updated_at": None, "last_used_at": None}
+    for res in (True, None):
+        async def chk(p, s, client=None, _r=res): return _r
+        monkeypatch.setattr(us, "check_remote", chk)
+        r = client.post("/profile/secrets/set", json={"user_id": 5, "provider": "cloudru", "secret": CKEY})
+        assert r.status_code == 200 and r.json()["checked"] is res and CKEY not in r.text
+
+
+def test_cloudru_in_providers():
+    assert us.PROVIDERS["cloudru"]["label"] == "Cloud.ru"
+    assert us.validate("cloudru", CKEY) == CKEY

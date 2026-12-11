@@ -11,7 +11,7 @@
     chat_sidebar_meta  название, избранное, удалён ли чат в сайдбаре
     chat_types_agent   тип агента чата
     chat_files         вложения и файлы агента (file_thumbs висит на chat_files.id)
-    generated_images   картинки generate_image (BYTEA)
+    generated_images   картинки generate_image (метаданные + obs_key, у старых BYTEA)
     chats_forks        ветки чата (по child_chat_id)
     chat_poll_answers  ответы на опросы
     agent_journal      бортовой журнал чата

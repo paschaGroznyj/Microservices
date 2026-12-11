@@ -423,7 +423,6 @@ STATEFUL_TOOLS = {
     "search_internet",
     "parse_web_page",
     "generate_image",
-    "find_generated_image",
     "analyze_image",
     "transcribe_media",
     "list_tree",
@@ -476,11 +475,6 @@ def _summarize_tool_call(tc: dict, result: Any) -> str | None:
         return (
             f"generate_image(prompt='{gi_prompt}', aspect_ratio={gi_aspect}, "
             f"n={args.get('n', 1)}) →\n{str(result)[:1200]}"
-        )
-    if name == "find_generated_image":
-        return (
-            f"find_generated_image(query={args.get('query')!r}, "
-            f"file_path={args.get('file_path')!r}) →\n{str(result)[:1200]}"
         )
     if name == "analyze_image":
         # Запоминаем, что именно спрашивали у vision-модели и её вывод —
@@ -1311,15 +1305,8 @@ class HarnessAgent:
         # Тул генерации изображений (gemini-3.1-flash-image-preview).
         # Пресет качества из карточки #127. Сгенерированные файлы копятся
         # в agent._pending_generated_images и авто-отправляются пользователю.
-        from .tools.content.tool_generate_image import (
-            make_generate_image_tool,
-            make_find_generated_image_tool,
-        )
+        from .tools.content.tool_generate_image import make_generate_image_tool
         generate_image = make_generate_image_tool(agent, images)
-        # Поиск ранее сгенерированных картинок БЕЗ SQL (хардкод-запросы в туле):
-        # по ключевым словам из промпта или по точному пути. Так агент помнит,
-        # что он рисовал, и может вернуться к картинке (image-to-image).
-        find_generated_image = make_find_generated_image_tool(agent)
 
         # Admin-only paid media generation via RouterAPI (routerai.ru):
         # text-to-video (async task + polling) and text-to-speech. Gated by
@@ -1350,7 +1337,6 @@ class HarnessAgent:
             analyze_image,
             transcribe_media,
             generate_image,
-            find_generated_image,
             check_router_balance,
             generate_heygen_video,
             generate_veo_video,

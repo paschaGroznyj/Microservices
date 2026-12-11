@@ -335,15 +335,16 @@ async def _source_bytes(local_path, workspace_id, workspace_path, image_key, age
         if pool is None:
             raise _FileError('Generated image storage is unavailable.')
         # Same generated_images source as upload_to_workspace/send_file_to_user,
-        # but owner-scoped and size-filtered before fetching BYTEA.
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                'SELECT image_data FROM generated_images WHERE image_key::text = $1 '
-                'AND user_id = $2 AND octet_length(image_data) <= $3 LIMIT 1',
-                image_key, owner, MAX_FILE_BYTES)
-        if not row or row['image_data'] is None:
+        # but owner-scoped and size-filtered before fetching the binary.
+        from agent.core import generated_images as gen_store
+        row = await gen_store.load(
+            pool,
+            'image_key::text = $1 AND user_id = $2 '
+            'AND COALESCE(byte_size, octet_length(image_data)) <= $3',
+            image_key, owner, MAX_FILE_BYTES, max_bytes=MAX_FILE_BYTES)
+        if not row:
             raise _FileError('Generated image not found for this user or exceeds 10 MiB.')
-        content = bytes(row['image_data'])
+        content = row['data']
     else:
         content = _local_source(local_path, owner)
     if len(content) > MAX_FILE_BYTES:

@@ -459,7 +459,7 @@ async def test_generated_image_owner_scoped(gateway):
         {'device_id': DEVICE, 'destination_path': 'image.png', 'image_key': IMAGE})
     assert result['ok'], result
     sql, key, owner, limit = conn.fetchrow.call_args.args
-    assert 'user_id = $2' in sql and 'octet_length(image_data) <= $3' in sql
+    assert 'user_id = $2' in sql and 'octet_length(image_data)) <= $3' in sql
     assert key == IMAGE and owner == 73 and limit == bridge.MAX_FILE_BYTES
     conn.fetchrow.return_value = None
     result = await tools(agent=agent)['send_file_to_device'].ainvoke(

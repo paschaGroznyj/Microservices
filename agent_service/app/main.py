@@ -37,6 +37,7 @@ from agent.mobile.action_parser import parse_mobile_response
 from agent.tools.content.tool_generate_audio import audio_generator
 from agent.core.db import AgentDB
 from agent.core import obs_file_storage
+from agent.core import generated_images as gen_store
 from agent.core import sandbox_scripts_cleaner
 from agent.media import attachments
 from agent.media.thumbhash import media_meta_for_file, image_meta
@@ -547,13 +548,13 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                             # Картинки тоже: PNG на 4.9 МБ в base64 (~6.5 МБ) ронял весь ответ.
                             entry.update(tg_file_payload(_fpath, _size, chat_id))
                         else:
-                            # Сгенерированные картинки (generate_image) лежат НЕ на диске,
-                            # а в БД generated_images (bytea), path=None.
+                            # Сгенерированные картинки (generate_image) идут без path:
+                            # бинарник в OBS по generated_images.obs_key.
                             # ВАЖНО: base64 картинки (~1+ МБ) В payload ломает Kafka
                             # (MessageSizeTooLargeError, дефолтный лимит 1 МБ). Поэтому
                             # бинарник СЮДА НЕ кладём — оставляем только image_key.
                             # chats-consumer перед отправкой в Telegram сам достанет
-                            # картинку из generated_images по image_key и b64-закодирует.
+                            # картинку по image_key (OBS) и b64-закодирует.
                             _img_key = entry.get("image_key")
                             if entry.get("kind") == "image" and _img_key:
                                 logging.info(
@@ -567,8 +568,8 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
 
                 attached_files.append(entry)
 
-        # Картинки generate_image лежат в generated_images без файла на диске:
-        # размер (chat_files.file_size), thumbhash и width/height считаем по байтам из БД.
+        # Картинки generate_image приходят без path: размер (chat_files.file_size) —
+        # из byte_size, thumbhash и width/height — по байтам (локальная копия или OBS).
         if attached_files:
             _need = [f.get("image_key") for f in attached_files
                      if f.get("image_key") and (f.get("size") is None or not f.get("thumbhash") or not f.get("width"))]
@@ -576,7 +577,8 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                 try:
                     async with db.pool.acquire() as conn:
                         _rows = await conn.fetch(
-                            "SELECT image_key::text AS k, octet_length(image_data) AS n, image_data AS d "
+                            "SELECT image_key::text AS k, "
+                            "COALESCE(byte_size, octet_length(image_data)) AS n, obs_key, image_data "
                             "FROM generated_images WHERE image_key::text = ANY($1::text[])",
                             [str(k) for k in _need],
                         )
@@ -588,8 +590,11 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                             continue
                         if f.get("size") is None:
                             f["size"] = r["n"]
-                        if (not f.get("thumbhash") or not f.get("width")) and r["d"]:
-                            _meta = await asyncio.to_thread(image_meta, bytes(r["d"]))
+                        if not f.get("thumbhash") or not f.get("width"):
+                            _raw = await gen_store.row_bytes(r)
+                            if not _raw:
+                                continue
+                            _meta = await asyncio.to_thread(image_meta, _raw)
                             for _k, _v in _meta.items():
                                 f.setdefault(_k, _v)
                 except Exception as size_err:

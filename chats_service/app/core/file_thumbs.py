@@ -4,7 +4,7 @@ WebP, длинная сторона до THUMB_SIDE (384) px, с учётом EX
   - общий чат: при загрузке (group_chat.upload), байты уже в памяти;
   - чаты агента: после записи chat_files chats-consumer дёргает POST /internal/thumbs/chat_message,
     chats_service строит в фоне (schedule_message);
-    оригинал из generated_images (image_key) или agent_service /web/file;
+    оригинал generate_image по image_key (OBS/БД) или agent_service /web/file;
   - старые файлы без превью: при первом запросе (thumbs.py), потом из таблицы.
 data IS NULL — превью сделать нельзя (не картинка, битый файл): повторно не пытаемся.
 Сетевые ошибки и недоступный оригинал в таблицу не пишутся, следующий запрос попробует снова.
@@ -112,12 +112,12 @@ async def put(pool, src: str, file_id: int, res: tuple[bytes, int, int] | None) 
 # ── Оригиналы ────────────────────────────────────────────────────────────────
 
 async def _chat_original(pool, client: httpx.AsyncClient, f) -> bytes | None:
-    """Оригинал файла чата агента: generated_images по image_key, иначе файл через agent_service."""
+    """Оригинал файла чата агента: generate_image по image_key, иначе файл через agent_service."""
     if f["image_key"]:
-        d = await pool.fetchval("SELECT image_data FROM generated_images WHERE image_key::text = $1 LIMIT 1",
-                                str(f["image_key"]))
+        from app.core import generated_images
+        d, _ = await generated_images.load_bytes(pool, f["image_key"])
         if d:
-            return bytes(d)
+            return d
     path = f["file_path"]
     if not path and f["source"] == "user":
         path = (f"/app/generated_files/{os.path.basename(str(f['message_id']))}/"

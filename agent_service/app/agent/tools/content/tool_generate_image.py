@@ -19,12 +19,11 @@ tools/content/tool_generate_image.py
   - дефолтный quality-промпт добавляется к system, чтобы результат был
     качественным даже при коротком пользовательском промпте
 
-Хранение (по требованию Павла): ЕДИНСТВЕННЫЙ источник истины —
-таблица generated_images (бинарник BYTEA + метаданные). Постоянного
-накопления в /app/generated_files больше нет. На диск кладётся ТОЛЬКО
-эфемерный файл текущего хода — он нужен транспорту, который отдаёт превью
-фронту через files_to_send/web/file. При возврате к старой картинке
-(find_generated_image) бинарник материализуется из БД во временный файл.
+Хранение: бинарник в OBS (catchpm/{chat_id}/_img_keys__gi_<image_key><ext>),
+в таблице generated_images только метаданные и obs_key, image_data = NULL.
+Локальная копия в /app/generated_files/_img_keys эфемерна (TTL-клинер).
+Чтение по image_key — agent.core.generated_images. Если залить в OBS не
+удалось, бинарник пишется в image_data, чтобы картинка не потерялась.
 """
 
 import os
@@ -33,12 +32,12 @@ import uuid
 import base64
 import logging
 import mimetypes
-import tempfile
 
 import httpx
 from langchain.tools import tool
 
 from ...core.agent_provider import get_image_gen_config
+from ...core import generated_images as gen_store
 
 log = logging.getLogger(__name__)
 
@@ -217,23 +216,6 @@ def _coerce_int_list(val) -> list[int]:
         return out
 
 
-def _materialize_from_db(image_data, file_name: str | None, rec_id) -> str | None:
-    """Пишет бинарник из БД во временный файл (для передачи в source_images).
-    Возвращает путь или None. Файл эфемерный — БД остаётся источником истины."""
-    if not image_data:
-        return None
-    try:
-        raw = bytes(image_data)
-        ext = os.path.splitext(file_name or "")[1].lower() or ".jpg"
-        fd, path = tempfile.mkstemp(prefix=f"img_{rec_id}_", suffix=ext)
-        with os.fdopen(fd, "wb") as f:
-            f.write(raw)
-        return path
-    except Exception as e:
-        log.error("find_generated_image: не смог материализовать id=%s из БД: %s", rec_id, e)
-        return None
-
-
 def _read_image_as_data_uri(path: str) -> str | None:
     """Читает картинку с диска (СТРОГО из whitelist-корней) и возвращает
     data-URL или None при ошибке.
@@ -296,10 +278,11 @@ async def _persist_generated_image(
     aspect_ratio: str,
     temperature: float,
 ) -> tuple[int | None, str | None]:
-    """Пишет сгенерированную картинку (бинарник + метаданные) в generated_images.
+    """Заливает картинку в OBS и пишет метаданные + obs_key в generated_images.
 
-    Возвращает кортеж (id, image_key) новой строки или (None, None) при ошибке.
-    Ошибка записи в БД НЕ должна ронять генерацию.
+    Бинарник в БД (image_data) попадает только если OBS не принял файл.
+    Возвращает (id, image_key) новой строки или (None, None) при ошибке.
+    Ошибка записи НЕ должна ронять генерацию.
     """
     db = getattr(agent, "db", None)
     pool = getattr(db, "pool", None) if db else None
@@ -307,18 +290,28 @@ async def _persist_generated_image(
         log.warning("generate_image: нет пула БД — картинка не записана в generated_images")
         return None, None
 
+    chat_id = agent._ctx_get("chat_id", getattr(agent, "current_chat_id", None))
+    image_key = str(uuid.uuid4())
     mime = mimetypes.guess_type(fname)[0] or ("image/jpeg" if ext in (".jpg", ".jpeg") else "image/png")
+    try:
+        obs_key = await gen_store.store(raw, image_key, ext, chat_id)
+    except Exception as e:
+        log.error("generate_image: не смог сохранить файл %s: %s", image_key, e, exc_info=True)
+        obs_key = None
+    if not obs_key:
+        log.warning("generate_image: OBS не принял %s — бинарник пишу в image_data", image_key)
     try:
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
                 INSERT INTO generated_images
                     (image_key, chat_id, user_id, message_id, file_name, mime_type,
-                     prompt, model, aspect_ratio, temperature, image_data, byte_size)
-                VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                     prompt, model, aspect_ratio, temperature, obs_key, image_data, byte_size)
+                VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 RETURNING id, image_key;
                 """,
-                agent._ctx_get("chat_id", getattr(agent, "current_chat_id", None)),
+                image_key,
+                chat_id,
                 agent._ctx_get("user_id", getattr(agent, "current_user_id", None)),
                 agent._ctx_get("message_id", getattr(agent, "current_message_id", None)),
                 fname,
@@ -327,12 +320,13 @@ async def _persist_generated_image(
                 model,
                 aspect_ratio,
                 float(temperature),
-                raw,
+                obs_key,
+                None if obs_key else raw,
                 len(raw),
             )
         new_id = row["id"] if row else None
-        image_key = str(row["image_key"]) if row and row.get("image_key") else None
-        log.info("generate_image: записано в generated_images id=%s key=%s (%d байт)", new_id, image_key, len(raw))
+        log.info("generate_image: записано в generated_images id=%s key=%s obs=%s (%d байт)",
+                 new_id, image_key, obs_key, len(raw))
         return new_id, image_key
     except Exception as e:
         log.error("generate_image: не смог записать в generated_images: %s", e, exc_info=True)
@@ -463,22 +457,17 @@ def make_generate_image_tool(agent, images: list[dict] | None = None):
             if pool is None:
                 log.warning("generate_image: нет пула БД для source_image_keys")
             else:
-                async with pool.acquire() as conn:
-                    for k in source_image_keys:
-                        try:
-                            row = await conn.fetchrow(
-                                "SELECT image_data, mime_type FROM generated_images WHERE image_key::text = $1 LIMIT 1",
-                                str(k).strip(),
-                            )
-                            if not row or not row["image_data"]:
-                                log.warning("generate_image: image_key=%s не найден", k)
-                                continue
-                            raw = bytes(row["image_data"])
-                            mime = row["mime_type"] or "image/jpeg"
-                            b64 = base64.b64encode(raw).decode("ascii")
-                            source_data_uris.append(f"data:{mime};base64,{b64}")
-                        except Exception as e:
-                            log.warning("generate_image: не смог прочитать image_key=%s: %s", k, e)
+                for k in source_image_keys:
+                    try:
+                        img = await gen_store.load_by_key(pool, k)
+                        if not img:
+                            log.warning("generate_image: image_key=%s не найден", k)
+                            continue
+                        mime = img["mime_type"] or "image/jpeg"
+                        b64 = base64.b64encode(img["data"]).decode("ascii")
+                        source_data_uris.append(f"data:{mime};base64,{b64}")
+                    except Exception as e:
+                        log.warning("generate_image: не смог прочитать image_key=%s: %s", k, e)
         if source_user_image_indexes:
             for idx in source_user_image_indexes:
                 if 0 <= idx < len(images):
@@ -550,7 +539,7 @@ def make_generate_image_tool(agent, images: list[dict] | None = None):
         }
         url = cfg["base_url"].rstrip("/") + "/chat/completions"
 
-        # Источник истины — БД. На диск для generated_images ничего не пишем.
+        # Бинарник в OBS, в generated_images метаданные.
         db_records: list[dict] = []   # [{id, image_key, file_name}] — для отчёта/памяти
         errors: list[str] = []
 
@@ -578,10 +567,9 @@ def make_generate_image_tool(agent, images: list[dict] | None = None):
                     raw, ext = _data_uri_to_bytes(data_uri)
                     fname = f"{uuid.uuid4().hex[:20]}{ext}"
 
-                    # Пишем бинарник + метаданные ТОЛЬКО в БД (без file_path).
-                    # Для текущего ответа фронту передаём image_key + name, а загрузка
-                    # превью идёт через /api/chats/{chat}/image/{message_id}/{file_name}
-                    # → agent_service /web/db_image.
+                    # Бинарник в OBS, метаданные + obs_key в generated_images.
+                    # Фронту передаём image_key + name, превью идёт через
+                    # /api/chats/{chat}/image/{message_id}/{file_name} → /web/db_image.
                     rec_id, image_key = await _persist_generated_image(
                         agent,
                         raw=raw, ext=ext, fname=fname,
@@ -589,7 +577,7 @@ def make_generate_image_tool(agent, images: list[dict] | None = None):
                         aspect_ratio=aspect_ratio, temperature=temperature,
                     )
                     if rec_id is None or not image_key:
-                        errors.append(f"#{i}: не удалось сохранить картинку в БД")
+                        errors.append(f"#{i}: не удалось сохранить картинку")
                         continue
 
                     db_records.append({"id": rec_id, "image_key": image_key, "file_name": fname})
@@ -598,7 +586,7 @@ def make_generate_image_tool(agent, images: list[dict] | None = None):
                         "name": fname,
                         "kind": "image",
                     })
-                    log.info("generate_image: сохранено в БД id=%s key=%s (%d байт)", rec_id, image_key, len(raw))
+                    log.info("generate_image: сохранено id=%s key=%s (%d байт)", rec_id, image_key, len(raw))
                 except Exception as e:
                     log.error("generate_image: ошибка генерации #%d: %s", i, e, exc_info=True)
                     errors.append(f"#{i}: {type(e).__name__}: {e}")
@@ -625,151 +613,13 @@ def make_generate_image_tool(agent, images: list[dict] | None = None):
             lines.append("Часть генераций не удалась:")
             lines.extend(f"  ! {e}" for e in errors)
         lines.append(
-            "Картинки сохранены во внутреннем хранилище (prompt + model + aspect_ratio + "
-            "created_at + сам бинарник). Чтобы вернуться к ранее сгенерированному "
-            "изображению в следующих ходах — вызови тул find_generated_image: либо по "
-            "ключевым словам из описания (query), либо по image_key из отчёта выше. "
-            "Он вернёт image_key и при необходимости подготовит временный путь, который "
-            "можно передать в source_images для правки (image-to-image). НЕ используй SQL "
+            "Картинки сохранены (prompt + model + aspect_ratio + created_at). "
+            "Чтобы вернуться к картинке в следующих ходах, используй её image_key из "
+            "этого отчёта: source_image_keys для правки (image-to-image), image_keys "
+            "в send_file_to_user / upload_to_workspace / analyze_image. НЕ используй SQL "
             "для доступа к этому хранилищу. "
             "Нужно отправить изображение пользователю."
         )
         return "\n".join(lines)
 
     return generate_image
-
-
-def make_find_generated_image_tool(agent):
-    """
-    Фабрика тула поиска РАНЕЕ сгенерированных изображений.
-
-    Даёт агенту доступ к таблице generated_images БЕЗ SQL: все запросы —
-    хардкод внутри тула через пул агента (agent.db.pool). Для обычного
-    сценария пользователя это единственный способ вернуться к картинке —
-    прямой execute_sql_query в generated_images делать не нужно (это
-    админский путь).
-
-    Агент может искать несколькими способами:
-      • по ключевым словам из описания (query → ILIKE по prompt);
-      • по уникальному ключу image_key;
-      • по id записи generated_images.
-    Поиск ограничен текущим чатом (request-local chat_id), если он известен.
-    """
-
-    @tool
-    async def find_generated_image(
-        query: str | None = None,
-        image_key: str | None = None,
-        image_id: int | None = None,
-        limit: int = 5,
-    ) -> str:
-        """
-        Ищет ранее сгенерированные (тобой же) изображения во внутреннем
-        хранилище и возвращает image_key/метаданные, чтобы вернуться к картинке
-        (например передать image_key в source_image_keys тула generate_image для
-        правки — image-to-image).
-
-        Параметры:
-          query     — ключевые слова из описания картинки (напр. "поп-арт кот").
-                      Ищет по тексту промпта, по которому картинка была создана.
-          image_key — точный UUID-ключ картинки (из прошлого отчёта).
-          image_id  — точный id строки generated_images.
-          limit     — сколько последних совпадений вернуть (1–20, по умолчанию 5).
-
-        Если оба аргумента пусты — вернёт последние сгенерированные картинки
-        в текущем чате (по времени, свежие первыми).
-
-        Возвращает список: путь, промпт, модель, соотношение сторон, время.
-        НЕ требует и НЕ использует SQL — всё внутри тула.
-        """
-        db = getattr(agent, "db", None)
-        pool = getattr(db, "pool", None) if db else None
-        if pool is None:
-            return "Хранилище сгенерированных изображений недоступно (нет пула БД)."
-
-        try:
-            limit = int(limit)
-        except (TypeError, ValueError):
-            limit = 5
-        limit = max(1, min(limit, 20))
-
-        chat_id = agent._ctx_get("chat_id", getattr(agent, "current_chat_id", None))
-
-        # ── Хардкод-запросы, параметризованные, без пользовательского SQL ──
-        conds: list[str] = []
-        params: list = []
-        idx = 1
-
-        if image_key and str(image_key).strip():
-            conds.append(f"image_key::text = ${idx}")
-            params.append(str(image_key).strip())
-            idx += 1
-        if image_id is not None:
-            conds.append(f"id = ${idx}")
-            params.append(int(image_id))
-            idx += 1
-        if query and query.strip():
-            conds.append(f"prompt ILIKE ${idx}")
-            params.append(f"%{query.strip()}%")
-            idx += 1
-        if chat_id is not None:
-            # По цепочке форков: в ветке видны картинки родителей до точки форка.
-            conds.append(
-                f"EXISTS (SELECT 1 FROM chat_chain_until(${idx}) cc "
-                f"WHERE cc.chat_id = generated_images.chat_id "
-                f"AND (cc.upto_at IS NULL OR generated_images.created_at <= cc.upto_at))"
-            )
-            params.append(str(chat_id))
-            idx += 1
-
-        where = (" WHERE " + " AND ".join(conds)) if conds else ""
-        sql = (
-            "SELECT id, image_key, file_name, prompt, model, aspect_ratio, "
-            "       temperature, byte_size, image_data, created_at "
-            "FROM generated_images"
-            + where
-            + f" ORDER BY created_at DESC LIMIT {limit};"
-        )
-
-        try:
-            async with pool.acquire() as conn:
-                rows = await conn.fetch(sql, *params)
-        except Exception as e:
-            log.error("find_generated_image: ошибка запроса: %s", e, exc_info=True)
-            return f"Не удалось обратиться к хранилищу изображений: {type(e).__name__}: {e}"
-
-        if not rows:
-            hint = []
-            if query:
-                hint.append(f"по ключевым словам «{query}»")
-            if image_key:
-                hint.append(f"по image_key «{image_key}»")
-            if image_id is not None:
-                hint.append(f"по id={image_id}")
-            scope = " ".join(hint) if hint else "в этом чате"
-            return (
-                f"Ранее сгенерированных изображений {scope} не нашёл. "
-                "Возможно, картинка ещё не создавалась — используй generate_image."
-            )
-
-        out = [f"Найдено сгенерированных изображений: {len(rows)}"]
-        for r in rows:
-            # Хранилище — БД, а не диск. Если файла на диске нет (его почистили
-            # или это другой инстанс) — материализуем бинарник из image_data во
-            # временный файл, чтобы его можно было передать в source_images.
-            usable_path = _materialize_from_db(r["image_data"], r["file_name"], r["id"])
-            flag = "" if usable_path else "  [бинарник недоступен]"
-            prompt_short = (r["prompt"] or "")[:160]
-            out.append(
-                f"\n• id={r['id']}  image_key={r['image_key']}  {usable_path or '(нет пути)'}{flag}\n"
-                f"  промпт: {prompt_short}\n"
-                f"  модель: {r['model']}  aspect: {r['aspect_ratio']}  "
-                f"temp: {r['temperature']}  создано: {r['created_at']}"
-            )
-        out.append(
-            "\nЧтобы отредактировать одну из них — передай image_key в аргумент "
-            "source_image_keys тула generate_image."
-        )
-        return "\n".join(out)
-
-    return find_generated_image

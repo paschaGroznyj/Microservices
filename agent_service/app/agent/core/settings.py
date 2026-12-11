@@ -10,7 +10,6 @@ TOOLS_SETTINGS: dict[str, list[str]] = {
         "save_to_code_library",
         "send_file_to_user",
         "generate_image",
-        "find_generated_image",
         "transcribe_media",
         "submit_task",
         "check_task_status",

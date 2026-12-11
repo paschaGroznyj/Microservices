@@ -100,7 +100,8 @@ CREATE TABLE IF NOT EXISTS generated_images (
     model        TEXT,
     aspect_ratio TEXT,
     temperature  REAL,
-    image_data   BYTEA NOT NULL,
+    obs_key      TEXT,
+    image_data   BYTEA,
     byte_size    INTEGER,
     created_at   TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
@@ -109,6 +110,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_generated_images_image_key ON generated_ima
 CREATE INDEX IF NOT EXISTS ix_generated_images_chat_id ON generated_images(chat_id);
 CREATE INDEX IF NOT EXISTS ix_generated_images_message_id ON generated_images(message_id);
 CREATE INDEX IF NOT EXISTS ix_generated_images_created_at ON generated_images(created_at DESC);
+-- Бинарник новых картинок в OBS (obs_key), image_data только у старых записей.
+ALTER TABLE generated_images ADD COLUMN IF NOT EXISTS obs_key TEXT;
+ALTER TABLE generated_images ALTER COLUMN image_data DROP NOT NULL;
 
 -- Самоцикл агента (утилизация ресурсов / фоновые задачи в чате)
 CREATE TABLE IF NOT EXISTS agent_loop_tasks (

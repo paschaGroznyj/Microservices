@@ -1384,7 +1384,7 @@ async def get_chat_db_image(chat_id: str, message_id: str, file_name: str, reque
 
     В отличие от /files/... (который резолвит путь и стримит файл с диска —
     а он живёт лишь ~30 мин), этот эндпоинт проксирует /web/db_image
-    agent_service и берёт бинарник напрямую из таблицы. Привязка — по
+    agent_service: тот берёт бинарник по image_key (OBS, у старых записей БД). Привязка — по
     message_id (последняя по времени картинка сообщения); file_name в поиске
     НЕ участвует (он всегда generated_0.jpg). file_name остаётся в пути роута
     лишь ради обратной совместимости старых URL, в agent_service не передаётся.

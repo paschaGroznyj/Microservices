@@ -8,6 +8,7 @@ from agent.core.db import AgentDB
 from agent.media import media_store
 from agent.media import attachments
 from agent.core import obs_file_storage
+from agent.core import generated_images as gen_store
 from fastapi.responses import StreamingResponse
 
 from schemas.common import StopMessagePayload
@@ -501,8 +502,10 @@ async def get_db_image(
             logging.error(f"/web/db_image: ошибка запроса: {e}", exc_info=True)
             raise HTTPException(status_code=500, detail="DB query failed")
 
-    def _db_response(row):
-        raw = bytes(row["image_data"])
+    async def _db_response(row):
+        raw = await gen_store.row_bytes(row)
+        if not raw:
+            return None
         img_key = str(row["image_key"]) if row["image_key"] else ""
         return Response(
             content=raw,
@@ -516,14 +519,16 @@ async def get_db_image(
             },
         )
 
-    _cols = "SELECT file_name, mime_type, image_data, image_key FROM generated_images "
+    _cols = f"SELECT {gen_store.COLS} FROM generated_images "
     row = None
     if image_key:
         row = await _fetch(_cols + "WHERE image_key::text = $1 LIMIT 1", str(image_key).strip())
     elif image_id is not None:
         row = await _fetch(_cols + "WHERE id = $1", image_id)
-    if row and row["image_data"]:
-        return _db_response(row)
+    if row:
+        resp = await _db_response(row)
+        if resp is not None:
+            return resp
 
     real_fp = await _resolve_chat_file_path(chat_id, message_id, file_name)
     if real_fp:
@@ -544,8 +549,10 @@ async def get_db_image(
             _cols + "WHERE message_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1",
             message_id,
         )
-        if row and row["image_data"]:
-            return _db_response(row)
+        if row:
+            resp = await _db_response(row)
+            if resp is not None:
+                return resp
 
     raise HTTPException(status_code=404, detail="Image not found in DB, disk or OBS")
 

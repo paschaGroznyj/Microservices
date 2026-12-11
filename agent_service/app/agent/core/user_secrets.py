@@ -21,12 +21,6 @@ from .config import ROUTER_API_KEY
 log = logging.getLogger(__name__)
 
 ROUTERAI = "routerai"
-CLOUDRU = "cloudru"
-
-CLOUD_KEY_ERROR_MSG = (
-    "⚠️ Cloud.ru не принял ваш личный ключ API. Замените его в Профиль → «Ключи API» → Cloud.ru "
-    "или удалите, тогда запросы пойдут через общий ключ."
-)
 
 NO_KEY_MSG = (
     "RouterAPI key is not set for this user. Tell the user to add their own "
@@ -117,52 +111,3 @@ async def resolve_router_api_key(agent) -> tuple[str | None, str | None]:
     if owner.get("is_admin") and ROUTER_API_KEY:
         return ROUTER_API_KEY, None
     return None, (NO_KEY_MSG if uid else NO_OWNER_MSG)
-
-
-class LLMKey:
-    """Личный ключ LLM текущего запроса (лежит в request-local контексте агента).
-
-    repr маскирует значение: контекст запроса может попасть в лог или трейс.
-    """
-    __slots__ = ("value", "provider")
-
-    def __init__(self, value: str, provider: str = CLOUDRU):
-        self.value = value
-        self.provider = provider
-
-    def __repr__(self) -> str:
-        return f"LLMKey({self.provider}, ****{self.value[-4:] if len(self.value) >= 12 else ''})"
-
-    __str__ = __repr__
-
-
-async def resolve_cloud_llm_key(pool, owner: dict | None) -> LLMKey | None:
-    """Личный ключ cloud.ru для моделей из models_config.yaml или None.
-
-    Владелец тот же, что у RouterAPI (media_key_owner):
-    - TG/MAX-чат (есть secret_name): только ключ этого чата, без отката на web-default;
-    - web, «Модель», автотриггер: ключ default владельца.
-    None — работаем на общем CLOUD_LLM_ACCESS_KEY (для всех, не только для админа).
-    """
-    owner = owner if isinstance(owner, dict) else {}
-    uid = owner.get("user_id")
-    if not uid:
-        return None
-    key = await get_user_secret(pool, uid, CLOUDRU, owner.get("secret_name") or "default")
-    return LLMKey(key, CLOUDRU) if key else None
-
-
-def is_llm_key_error(err) -> bool:
-    """Ошибка ключа (повтор не поможет): 401/403 или «invalid api key» от шлюза cloud.ru."""
-    if err is None:
-        return False
-    status = getattr(err, "status_code", None)
-    if status is None:
-        status = getattr(getattr(err, "response", None), "status_code", None)
-    if status in (401, 403):
-        return True
-    text = str(err).lower()
-    return any(m in text for m in (
-        "invalid api key", "missing authorization", "authenticationerror", "permissiondeniederror",
-        "error code: 401", "error code: 403",
-    ))

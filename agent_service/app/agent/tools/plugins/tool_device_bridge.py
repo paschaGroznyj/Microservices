@@ -237,6 +237,13 @@ _LOCAL_SOURCE_ERROR = ('local_path only accepts files previously downloaded thro
                        'or image_key instead.')
 
 
+def _png_size(content):
+    """Width and height from the PNG IHDR chunk, or None."""
+    if len(content) >= 24 and content[:8] == b'\x89PNG\r\n\x1a\n' and content[12:16] == b'IHDR':
+        return int.from_bytes(content[16:20], 'big'), int.from_bytes(content[20:24], 'big')
+    return None
+
+
 def _save_download(content, filename, owner):
     """Only trusted device-download results may acquire local-source provenance."""
     if type(owner) is not int or owner <= 0:
@@ -561,7 +568,15 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
                     content = await request('GET', ticket_path, binary=True)
                     _check_metadata(metadata, content)
                     filename = 'screenshot.png' if operation == 'screenshot' else path
-                    return _save_download(content, filename, owner)
+                    saved = _save_download(content, filename, owner)
+                    size = _png_size(content) if operation == 'screenshot' else None
+                    if size:
+                        # analyze_image may see a downscaled copy; control_pointer
+                        # needs pixels of THIS image (the physical screen).
+                        saved['width'], saved['height'] = size
+                        saved['hint'] += (f' control_pointer uses this image\'s pixels ({size[0]}x{size[1]}): '
+                                          'if an analysis reports a smaller size, convert via fractions.')
+                    return saved
                 finally:
                     # Best effort; the gateway TTL is a fallback if cleanup is unavailable.
                     try:
@@ -632,15 +647,24 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         capture_screenshot and pick coordinates on that image. Coordinates are
         physical screen pixels of the screenshot, (0,0) is the top-left corner
         of the primary monitor. Requires "pointer" in list_devices capabilities
-        (the user enabled "Управление курсором" in the client, full mode).
+        (the user enabled «Доступ к компьютеру» + «Курсор» in the client).
 
         actions: 1..50 steps executed in order, at most 30 s in total:
           {"op":"move","x":X,"y":Y,"duration_ms":0..3000}
           {"op":"click","x"?:X,"y"?:Y,"button":"left|right|middle","count":1..3}
-          {"op":"down"|"up","x"?:X,"y"?:Y,"button":...}   (drag = down, move, up)
+          {"op":"down"|"up","x"?:X,"y"?:Y,"button":...}
+          {"op":"drag","points":[[X,Y],...],"button"?:"left","smooth"?:bool,"duration_ms"?:0..10000}
+              one press along 2..200 points (<=1000 per script), densely
+              interpolated; smooth=true draws a Catmull-Rom spline THROUGH the
+              points (curves, handwriting). Use it for any drawing/selection
+              drag instead of down/move/up.
           {"op":"scroll","x"?:X,"y"?:Y,"dy":-50..50,"dx":-50..50}  (dy>0 = up)
           {"op":"wait","ms":0..5000}
+          {"op":"focus","title":"Paint"}  bring the window whose title matches
+              (exact, then suffix, then substring, case-insensitive) to the front
           {"op":"position"}  returns the current cursor position
+        The result JSON has x, y, screen, scale (DPI factor) and foreground
+        (title of the active window): check it before drawing or clicking.
         If the user moves the mouse, the script stops at once and pressed
         buttons are released; do not retry against the user, ask instead.
         Clicks do not reach windows running as administrator, UAC or the lock

@@ -118,8 +118,12 @@ POINTER_KEYS = {
     'scroll': {'x', 'y', 'dy', 'dx'},
     'wait': {'ms'},
     'position': set(),
+    'drag': {'points', 'button', 'duration_ms', 'smooth'},
+    'focus': {'title'},
 }
 POINTER_BUTTONS = ('left', 'right', 'middle')
+MAX_POINTER_POINTS = 200
+MAX_POINTER_TITLE = 128
 
 
 def _check_pointer_actions(actions) -> None:
@@ -137,6 +141,17 @@ def _check_pointer_actions(actions) -> None:
             if key == 'button':
                 if value not in POINTER_BUTTONS:
                     raise ValueError(f'step {i}: button must be left, right or middle')
+            elif key == 'points':
+                if not isinstance(value, list) or not 2 <= len(value) <= MAX_POINTER_POINTS or any(
+                        not isinstance(p, list) or len(p) != 2
+                        or any(type(c) is not int or abs(c) > 100000 for c in p) for p in value):
+                    raise ValueError(f'step {i}: points must be 2..{MAX_POINTER_POINTS} [x, y] integer pairs')
+            elif key == 'smooth':
+                if type(value) is not bool:
+                    raise ValueError(f'step {i}: smooth must be a boolean')
+            elif key == 'title':
+                if not isinstance(value, str) or not value.strip() or len(value) > MAX_POINTER_TITLE:
+                    raise ValueError(f'step {i}: title must be 1..{MAX_POINTER_TITLE} characters')
             elif type(value) is not int or abs(value) > 100000:
                 raise ValueError(f'step {i}: {key} must be an integer')
 

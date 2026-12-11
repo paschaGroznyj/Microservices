@@ -140,7 +140,7 @@ def test_registry_and_schema():
         assert 'transfer_token' not in tool.args
         assert 'url' not in tool.args
     assert '10 MiB' in registered['send_file_to_device'].description
-    assert 'FULL mode' in registered['capture_screenshot'].description
+    assert '«Снимки экрана»' in registered['capture_screenshot'].description
     assert 'PRIVACY' in registered['capture_screenshot'].description
 
 
@@ -759,3 +759,16 @@ async def test_control_pointer_posts_actions(monkeypatch):
     assert 'Ошибка' in await tools['control_pointer'].ainvoke({'device_id': did, 'actions': []})
     off = {t.name: t for t in m.make_device_tools(7, enabled=False)}
     assert 'веб-чате' in await off['control_pointer'].ainvoke({'device_id': did, 'actions': acts})
+
+
+def test_png_size_reads_ihdr_only_for_png():
+    png = b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\rIHDR' + (2880).to_bytes(4, 'big') + (1800).to_bytes(4, 'big') + b'\x08\x06'
+    assert bridge._png_size(png) == (2880, 1800)
+    assert bridge._png_size(b'GIF89a' + b'\x00' * 30) is None
+    assert bridge._png_size(png[:20]) is None
+
+
+def test_control_pointer_doc_lists_drag_and_focus():
+    tools = {t.name: t for t in bridge.make_device_tools(7)}
+    doc = tools['control_pointer'].description
+    assert '"op":"drag"' in doc and '"op":"focus"' in doc and 'foreground' in doc

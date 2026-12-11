@@ -981,3 +981,60 @@ def test_capabilities_frame_before_hello_closes(gateways):
         assert error.value.code == 1008
     finally:
         close_ws(context, ws)
+
+
+def test_pointer_requires_capability_and_relays_actions(gateways):
+    device = create_device(gateways.alice)
+    device_id = device['device_id']
+    actions = [{'op': 'move', 'x': 10, 'y': -20, 'duration_ms': 200},
+               {'op': 'click', 'button': 'right', 'count': 2}, {'op': 'position'}]
+    context, ws, hello = open_device_ws(gateways.bob, device['token'])
+    try:
+        # exec only: pointer rejected, capability not listed.
+        ws.send_json({'type': 'hello', 'protocol': 1, 'capabilities': ['ping', 'exec']})
+        _wait_field(gateways, device_id, 'exec_session')
+        assert post_command(gateways.alice, device_id, operation='pointer', actions=actions).status_code == 409
+        assert 'pointer' not in gateways.alice.get('/api/devices').json()['devices'][0]['capabilities']
+
+        # pointer without exec is not honoured either.
+        ws.send_json({'type': 'capabilities', 'capabilities': ['ping', 'pointer']})
+        _wait_field(gateways, device_id, 'exec_session', present=False)
+        assert post_command(gateways.alice, device_id, operation='pointer', actions=actions).status_code == 409
+
+        ws.send_json({'type': 'capabilities', 'capabilities': ['ping', 'exec', 'pointer']})
+        _wait_field(gateways, device_id, 'pointer_session')
+        assert 'pointer' in gateways.alice.get('/api/devices').json()['devices'][0]['capabilities']
+        thread, result = call_in_thread(lambda: gateways.alice.post(
+            f'/internal/devices/{device_id}/commands', headers=SERVICE_HEADERS,
+            json={'user_id': 101, 'operation': 'pointer', 'actions': actions, 'timeout': 40}))
+        command = receive_until(ws, 'command')
+        assert command['operation'] == 'pointer' and command['actions'] == actions
+        assert command['timeout'] == 40 and 'command' not in command
+        ws.send_json({'type': 'result', 'job_id': command['job_id'], 'session_id': hello['session_id'],
+                      'status': 'ok', 'output': '{"x": 10, "y": -20}', 'exit_code': 0})
+        response = thread_result(thread, result)
+        assert response.status_code == 200 and response.json()['status'] == 'ok'
+
+        # Toggle OFF in the client: rejected again.
+        ws.send_json({'type': 'capabilities', 'capabilities': ['ping', 'exec']})
+        _wait_field(gateways, device_id, 'pointer_session', present=False)
+        assert post_command(gateways.alice, device_id, operation='pointer', actions=actions).status_code == 409
+    finally:
+        close_ws(context, ws)
+
+
+def test_pointer_schema_limits(gateways):
+    did = create_device(gateways.alice)['device_id']
+    ok = [{'op': 'wait', 'ms': 10}]
+    for body in ({'operation': 'pointer'}, {'operation': 'pointer', 'actions': []},
+                 {'operation': 'pointer', 'actions': ok * 51},
+                 {'operation': 'pointer', 'actions': [{'op': 'type', 'text': 'x'}]},
+                 {'operation': 'pointer', 'actions': [{'op': 'click', 'cmd': 'x'}]},
+                 {'operation': 'pointer', 'actions': [{'op': 'click', 'button': 'side'}]},
+                 {'operation': 'pointer', 'actions': [{'op': 'move', 'x': 1.5, 'y': 2}]},
+                 {'operation': 'pointer', 'actions': [{'op': 'move', 'x': True, 'y': 2}]},
+                 {'operation': 'pointer', 'actions': ok, 'timeout': 61},
+                 {'operation': 'pointer', 'actions': ok, 'command': 'ls'},
+                 {'operation': 'exec', 'command': 'ls', 'actions': ok},
+                 {'operation': 'ping', 'actions': ok}):
+        assert post_command(gateways.alice, did, **body).status_code == 422, body

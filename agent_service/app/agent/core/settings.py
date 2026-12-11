@@ -43,6 +43,7 @@ TOOLS_SETTINGS: dict[str, list[str]] = {
         "send_file_to_device",
         "get_file_from_device",
         "capture_screenshot",
+        "control_pointer",
     ],
     "admin": [
         "get_db_schema",
@@ -95,6 +96,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "send_file_to_device": "Отправляет файл до 10 МиБ из generated_files/workspace или image_key на устройство пользователя.",
     "get_file_from_device": "Скачивает файл до 10 МиБ с устройства в generated_files; затем send_file_to_user/analyze_image.",
     "capture_screenshot": "Снимок экрана устройства до 10 МиБ; только по запросу пользователя, нужен full mode (приватные данные).",
+    "control_pointer": "Двигает курсор, кликает и прокручивает на ПК пользователя (Windows, нужно разрешение «Управление курсором»); координаты как на capture_screenshot.",
     # --- internet ---
     "parse_web_page": "Парсит содержимое веб-страницы по URL и возвращает её текст.",
     "search_internet": "Ищет информацию в интернете и возвращает список релевантных ссылок/сниппетов.",

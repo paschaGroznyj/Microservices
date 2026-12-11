@@ -131,7 +131,7 @@ def deleted(gateway):
 def test_registry_and_schema():
     registered = tools()
     assert set(registered) == {'list_devices', 'run_on_device', 'send_file_to_device',
-                               'get_file_from_device', 'capture_screenshot'}
+                               'get_file_from_device', 'capture_screenshot', 'control_pointer'}
     assert set(registered) <= set(settings.TOOLS_SETTINGS['plugins'])
     assert not set(registered) & set(settings.TOOLS_SETTINGS['content'])
     for name, tool in registered.items():
@@ -212,6 +212,8 @@ async def test_unavailable_owner_no_source_or_http(gateway, owner, enabled):
             args.update(destination_path='file', image_key=IMAGE)
         if tool.name == 'get_file_from_device':
             args['path'] = 'file'
+        if tool.name == 'control_pointer':
+            args['actions'] = [{'op': 'position'}]
         result = await tool.ainvoke(args)
         assert 'веб-чате' in str(result)
     assert not gateway.requests
@@ -705,3 +707,35 @@ async def test_registry_owner_checked_not_only_directory(gateway, env):
     result = await invoke('send_file_to_device', destination_path='file', local_path=str(env))
     assert not result['ok'] and 'this user' in result['error']
     assert not gateway.requests
+
+
+@pytest.mark.asyncio
+async def test_control_pointer_posts_actions(monkeypatch):
+    import app.agent.tools.plugins.tool_device_bridge as m
+    seen = {}
+
+    class _Resp:
+        status_code = 200
+        def json(self):
+            return {'job_id': 'j', 'status': 'ok', 'output': '{"x": 5, "y": 6}', 'exit_code': 0}
+
+    class _Client:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def request(self, method, url, **kw):
+            seen.update(method=method, url=url, json=kw.get('json'))
+            return _Resp()
+
+    monkeypatch.setattr(m, '_config', lambda: ('http://gw', 'tok'))
+    monkeypatch.setattr(m.httpx, 'AsyncClient', _Client)
+    tools = {t.name: t for t in m.make_device_tools(7)}
+    did = '11111111-1111-4111-8111-111111111111'
+    acts = [{'op': 'click', 'x': 5, 'y': 6}, {'op': 'position'}]
+    out = await tools['control_pointer'].ainvoke({'device_id': did, 'actions': acts, 'timeout': 999})
+    assert out.startswith('status: ok') and '"x": 5' in out
+    assert seen['url'] == f'http://gw/internal/devices/{did}/commands'
+    assert seen['json'] == {'user_id': 7, 'operation': 'pointer', 'timeout': 60, 'actions': acts}
+    assert 'Ошибка' in await tools['control_pointer'].ainvoke({'device_id': did, 'actions': []})
+    off = {t.name: t for t in m.make_device_tools(7, enabled=False)}
+    assert 'веб-чате' in await off['control_pointer'].ainvoke({'device_id': did, 'actions': acts})

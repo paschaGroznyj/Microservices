@@ -608,4 +608,49 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         """
         return await _files(device_id, 'screenshot', timeout=timeout)
 
-    return [list_devices, run_on_device, send_file_to_device, get_file_from_device, capture_screenshot]
+    @tool
+    async def control_pointer(device_id: str, actions: list[dict], timeout: int = 40) -> str:
+        """Move the mouse, click and scroll on the user's Windows desktop.
+
+        Use only for a task the user asked for, and look first: call
+        capture_screenshot and pick coordinates on that image. Coordinates are
+        physical screen pixels of the screenshot, (0,0) is the top-left corner
+        of the primary monitor. Requires "pointer" in list_devices capabilities
+        (the user enabled "Управление курсором" in the client, full mode).
+
+        actions: 1..50 steps executed in order, at most 30 s in total:
+          {"op":"move","x":X,"y":Y,"duration_ms":0..3000}
+          {"op":"click","x"?:X,"y"?:Y,"button":"left|right|middle","count":1..3}
+          {"op":"down"|"up","x"?:X,"y"?:Y,"button":...}   (drag = down, move, up)
+          {"op":"scroll","x"?:X,"y"?:Y,"dy":-50..50,"dx":-50..50}  (dy>0 = up)
+          {"op":"wait","ms":0..5000}
+          {"op":"position"}  returns the current cursor position
+        If the user moves the mouse, the script stops at once and pressed
+        buttons are released; do not retry against the user, ask instead.
+        Clicks do not reach windows running as administrator, UAC or the lock
+        screen. After acting, take a new screenshot to check the result."""
+        if not available:
+            return 'Устройства доступны только в веб-чате AuGent.'
+        try:
+            device_id = _identifier(device_id)
+        except _FileError as exc:
+            return 'Ошибка: ' + str(exc)
+        if not isinstance(actions, list) or not actions:
+            return 'Ошибка: actions должен быть непустым списком шагов.'
+        try:
+            t = max(1, min(int(timeout), 60))
+        except (TypeError, ValueError):
+            t = 40
+        body = {'user_id': owner, 'operation': 'pointer', 'timeout': t, 'actions': actions}
+        logger.info('device_bridge.pointer user=%s device=%s steps=%s', owner, device_id, len(actions))
+        data, err = await _request('POST', f'/internal/devices/{device_id}/commands',
+                                   json=body, timeout=t + 15)
+        if err:
+            return err
+        status, output = data.get('status'), str(data.get('output') or '')
+        if status == 'ok':
+            return 'status: ok' + ('\n' + _clip(output) if output else '')
+        return f'status: {status} | {_clip(output) or "устройство отклонило команду"}'
+
+    return [list_devices, run_on_device, send_file_to_device, get_file_from_device, capture_screenshot,
+            control_pointer]

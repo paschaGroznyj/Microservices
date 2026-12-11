@@ -1,7 +1,9 @@
 # Agent Device Bridge files
 
 The `content` and `plugins` categories expose `list_devices`, `run_on_device`,
-`send_file_to_device`, `get_file_from_device`, and `capture_screenshot`.
+`send_file_to_device`, `get_file_from_device`, `capture_screenshot`, and
+`control_pointer` (mouse moves/clicks/scroll, Windows client with the "pointer"
+capability; protocol in augent-device-bridge docs-protocol.md).
 All are bound to the web request owner. Messenger/trigger contexts remain disabled.
 
 * Send: provide `device_id`, `destination_path`, and exactly one source:

@@ -9,8 +9,15 @@
   const GC_PAGE = 40;
   const GC_LOAD_EDGE = 400;
   const GC_STICK_EDGE = 120;   // ближе к низу, чем столько px — лента «прилипает»
+  const GC_SERIES_GAP_MS = 10 * 60 * 1000;
   const ROOM_UID = 'global';
-  const IS_SIGMA = () => document.body?.dataset?.gateway === 'sigma' || /(?:^|\.)cds\./i.test(location.hostname) || /sigma/i.test(location.hostname);
+  // data-gateway ставит сам шаблон (cache_bust.is_sigma). Хост проверяем, только если атрибута нет:
+  // main тоже бывает на *.cds.*, и тогда SSE /stream (есть только у sigma) отвечал 404.
+  const IS_SIGMA = () => {
+    const g = document.body?.dataset?.gateway;
+    if (g) return g === 'sigma';
+    return /(?:^|\.)cds\./i.test(location.hostname) || /sigma/i.test(location.hostname);
+  };
   const COLLAPSE_MAX = 240; // px — порог сворачивания длинных сообщений (как у user-message)
 
   const GroupChat = {
@@ -143,7 +150,7 @@
         if (isOpen) {
           // Сайдбар открыли на мобилке: убираем 5px полосу слева и показываем анимацию только на «Общем чате»
           this._stopMobileEdgeNotify();
-          if (this._hasUnreadNotify && !this._isGroupTabActive()) {
+          if (this._hasUnreadNotify && !this._isGroupTabActive() && !window.GroupNotify) {
             this._startNavItemShimmer(5000);
           }
         }
@@ -279,10 +286,17 @@
       }, 1400);
     },
 
-    _triggerNavNotification() {
+    _triggerNavNotification(msg) {
       const navEl = this._ensureNavElements();
       if (!navEl) return;
+      if (msg && String(msg.user_id) === String(this.userId)) return;   // своё с другого устройства
       this._hasUnreadNotify = true;
+      if (window.GroupNotify) {
+        // стопка авторов + облачко у сайдбара / плашка над вводом (group-notify.js)
+        this._playNotifySound();
+        window.GroupNotify.push(msg);
+        return;
+      }
       const dot = navEl.querySelector('.gc-nav-dot');
       if (dot) dot.hidden = false;
 
@@ -304,6 +318,7 @@
       this._notifyTimer = null;
       this._stopNavGraph();
       this._stopMobileEdgeNotify();
+      window.GroupNotify?.hide();
       const navEl = document.querySelector('.nav-item[data-tab="group"]');
       if (!navEl) return;
       navEl.classList.remove('bg-ready', 'gc-nav-notify');
@@ -413,7 +428,7 @@
 
     _onConnected() {
       // первое подключение уже покрыто init/_loadHistory; после обрыва — догоняем
-      if (this._connectedOnce) this._loadUnread();
+      if (this._connectedOnce) { this._loadUnread(); window.Avatars?.revalidate(); }
       this._connectedOnce = true;
     },
 
@@ -425,6 +440,8 @@
         const data = await res.json();
         if (!data?.reads) return;
         window.GroupInteraction?.onHistory(data);
+        // авторы и последнее сообщение для стопки и облачка — до счётчика
+        if (data.preview) window.GroupNotify?.hydrate(data.preview);
         this._setUnreadBase(data.reads);
       } catch (e) { /* счётчик не критичен */ }
     },
@@ -485,6 +502,7 @@
         cnt.textContent = n > 0 ? txt : '';
         navEl.classList.toggle('gc-has-count', n > 0);
       }
+      window.GroupNotify?.count(n);
       const arrowCnt = document.querySelector('#gc-scroll-to-bottom-btn .gc-arrow-count');
       if (arrowCnt) {
         arrowCnt.hidden = n <= 0;
@@ -870,6 +888,9 @@
         window.GroupInteraction?.onEvent(data);
       } else if (ev === 'read') {
         window.GroupInteraction?.onRead(data);
+      } else if (ev === 'avatar' && data.user_id != null) {
+        // кто-то сменил фото: комнату global слушают все вкладки, отсюда и realtime для аватаров
+        window.Avatars?.refresh(data.user_id, data.sha ?? null);
       }
     },
 
@@ -1251,6 +1272,7 @@
         chunks.push(this._msgHtml(m, di));
       }
       box.innerHTML = chunks.join('');
+      this._markSeries(box);
       this._bindMsgActions(box);
       this._bindCollages(box);
       this._initCollapsibles(box);
@@ -1272,6 +1294,22 @@
       this._syncFloatingDate(box, false);
     },
 
+    // Серия — подряд идущие чужие сообщения одного автора без разделителя даты/непрочитанных
+    // и с паузой не больше GC_SERIES_GAP_MS. Как в Telegram: имя у первого, аватар у последнего.
+    _markSeries(box) {
+      let prev = null;
+      for (const el of box.children) {
+        if (!el.classList.contains('gc-row')) { prev = null; continue; }
+        const same = !!prev && el.dataset.mine === '0' && prev.dataset.mine === '0'
+          && !!el.dataset.uid && el.dataset.uid === prev.dataset.uid
+          && Math.abs(Number(el.dataset.ts) - Number(prev.dataset.ts)) <= GC_SERIES_GAP_MS;
+        el.classList.toggle('gc-row--cont', same);
+        el.classList.remove('gc-row--more');
+        if (prev) prev.classList.toggle('gc-row--more', same);
+        prev = el;
+      }
+    },
+
     _msgHtml(m) {
       const mine = String(m.user_id) === String(this.userId);
       const cls = mine ? 'gc-msg gc-msg--mine' : 'gc-msg gc-msg--other';
@@ -1279,6 +1317,9 @@
       const edited = m.edited_at ? '<span class="gc-edited">изменено</span>' : '';
       const pin = m.is_pinned ? '<span class="gc-pin-flag" title="Закреплено">★</span>' : '';
       const author = mine ? '' : `<div class="gc-author">${this._esc(m.username || 'Аноним')}</div>`;
+      // аватар у чужих сообщений (avatars.js): серию подряд размечает _markSeries —
+      // имя только у первого (gc-row--cont прячет), аватар только у последнего (gc-row--more прячет)
+      const avatar = !mine && window.Avatars ? window.Avatars.chipHtml(m.user_id, m.username || 'Аноним', 'gc-av') : '';
       const canDel = mine || canAdmin;
       const canEdit = mine && !m._optimistic;
       const canPin = canAdmin;
@@ -1326,8 +1367,8 @@
         ? `<div class="${cls} gc-msg--has-images gc-msg--media-only gc-msg--attachment"><div class="gc-msg__media">${mediaTop}${attachmentMeta}</div></div>`
         : '';
       const topAudios = (!audioOnly && hasAudios) ? `<div class="${cls} gc-msg--audio-only gc-msg--attachment">${audiosHtml}${attachmentMeta}</div>` : '';
-      return `<div class="gc-row ${mine ? 'gc-row--mine' : ''}" data-id="${m.id}" data-mine="${mine ? 1 : 0}" data-pinned="${m.is_pinned ? 1 : 0}" data-can-del="${canDel ? 1 : 0}" data-can-edit="${canEdit ? 1 : 0}" data-can-pin="${canPin ? 1 : 0}">
-        ${author}
+      return `<div class="gc-row ${mine ? 'gc-row--mine' : ''}${avatar ? ' gc-row--av' : ''}" data-id="${m.id}" data-uid="${this._esc(String(m.user_id ?? ''))}" data-ts="${new Date(m.created_at).getTime() || 0}" data-mine="${mine ? 1 : 0}" data-pinned="${m.is_pinned ? 1 : 0}" data-can-del="${canDel ? 1 : 0}" data-can-edit="${canEdit ? 1 : 0}" data-can-pin="${canPin ? 1 : 0}">
+        ${avatar}${author}
         ${topAudios}
         ${mediaBubble}
         <div class="${cls}${bubbleMod}">

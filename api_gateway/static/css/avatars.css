@@ -1,0 +1,176 @@
+/* Аватары: фото поверх инициалов, скелетон пока грузится. Хост — любой [data-av-uid]. */
+.av-host { position: relative; isolation: isolate; }
+.av-host > .av-img, .av-host > .av-skel {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  border-radius: inherit; z-index: 1; pointer-events: none;
+}
+.av-host > .av-img { object-fit: cover; opacity: 0; transition: opacity .22s ease; }
+.av-host > .av-img.is-on { opacity: 1; }
+.av-host.av-ready, .av-host.av-sk { color: transparent !important; }
+.av-host.av-ready > svg, .av-host.av-sk > svg { opacity: 0; }
+.av-host.av-ready { background: var(--surface, #fff) !important; }
+.av-host > .av-skel {
+  --sk-base: color-mix(in srgb, var(--text-muted) 44%, var(--surface, #fff));
+  background: var(--sk-base); animation: skPulse 1.5s ease-in-out infinite;
+}
+[data-theme="dark"] .av-host > .av-skel { --sk-base: color-mix(in srgb, #fff 17%, var(--surface, #222)); }
+.av-host.av-sk > .av-img { opacity: 0 !important; }
+/* бейджи поверх фото */
+.presence-top .pt-rank, #modal-avatar .avatar-badge, .sidebar .lvl-badge { z-index: 2; }
+@media (prefers-reduced-motion: reduce) {
+  .av-host > .av-skel { animation: none; }
+  .av-host > .av-img { transition: none; }
+}
+
+/* ── общий чат: аватар у чужих сообщений ──
+   Как в Telegram: аватар прижат к низу последнего облачка серии, имя — над первым.
+   Разметку серии (gc-row--cont / gc-row--more) ставит GroupChat._markSeries. */
+.gc-row.gc-row--av { position: relative; padding-left: 64px; }
+.gc-row--av > .gc-av {
+  --av: #3f80b0;
+  position: absolute; left: 24px; bottom: 0; width: 32px; height: 32px; border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: .72rem; font-weight: 700; line-height: 1; color: #fff; background: var(--av);
+}
+/* реакции под медиа идут отдельной строкой ниже облачка — аватар держим у низа облачка */
+.gc-row--av:has(> .gc-msg__reacts:not(:empty)) > .gc-av { bottom: 30px; }  /* 6px отступ + 24px плашка */
+.gc-row--av.gc-row--more > .gc-av { visibility: hidden; }
+.gc-row--av.gc-row--cont > .gc-author { display: none; }
+.gc-row--av > .gc-author { margin-left: 12px; line-height: 16px; }
+.gc-av[data-tone="0"] { --av: #2f8580; } .gc-av[data-tone="1"] { --av: #8a7428; }
+.gc-av[data-tone="2"] { --av: #c05a3c; } .gc-av[data-tone="3"] { --av: #3f9152; }
+.gc-av[data-tone="4"] { --av: #5a68c0; } .gc-av[data-tone="5"] { --av: #a84f8f; }
+.gc-av[data-tone="6"] { --av: #b97c16; } .gc-av[data-tone="7"] { --av: #3f80b0; }
+@media (max-width: 768px) {
+  .gc-row.gc-row--av { padding-left: 58px; }
+  .gc-row--av > .gc-av { width: 28px; height: 28px; border-radius: 9px; font-size: .64rem; }
+}
+
+/* ── модалка профиля: кнопка смены фото ── */
+.av-edit-wrap { position: relative; display: inline-flex; align-self: flex-start; }
+#profile-panel .av-edit-wrap { margin-top: -42px; }
+#profile-panel .av-edit-wrap > .avatar-lg { margin-top: 0; cursor: pointer; }
+.av-edit {
+  position: absolute; z-index: 3; left: 4px; top: 4px; width: calc(100% - 8px); height: calc(100% - 8px);
+  border: 0; border-radius: 11px; padding: 0; cursor: pointer;
+  display: grid; place-items: center; color: #fff;
+  background: rgba(0, 0, 0, .42); opacity: 0; transition: opacity .15s ease;
+}
+.av-edit-wrap:hover .av-edit, .av-edit:focus-visible { opacity: 1; }
+.av-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* тач: маленькая постоянная кнопка в верхнем правом углу */
+@media (hover: none) {
+  .av-edit {
+    left: auto; top: -6px; right: -8px; width: 28px; height: 28px; border-radius: 50%; opacity: 1;
+    background: var(--accent); box-shadow: 0 0 0 3px var(--surface);
+  }
+  .av-edit svg { width: 15px; height: 15px; }
+}
+#profile-panel .av-edit-wrap .avatar-lg { margin-top: 0; }
+@media (max-width: 768px) { #profile-panel .av-edit-wrap { margin-top: -36px; } }
+
+.av-menu {
+  position: absolute; z-index: 20; bottom: 50%; left: calc(100% + 12px); min-width: 188px;
+  padding: 5px; border-radius: 12px; background: var(--surface, #fff);
+  border: 1px solid var(--border-color, rgba(0,0,0,.1)); box-shadow: 0 12px 32px rgba(0,0,0,.18);
+  display: flex; flex-direction: column; animation: avMenu .14s ease-out both;
+}
+@keyframes avMenu { from { opacity: 0; transform: translateY(4px); } }
+.av-menu[hidden] { display: none; }
+.av-menu button {
+  text-align: left; border: 0; background: none; color: var(--text-primary); font: inherit; font-size: .86rem;
+  padding: 8px 10px; border-radius: 8px; cursor: pointer;
+}
+.av-menu button:hover, .av-menu button:focus-visible { background: color-mix(in srgb, var(--text-primary) 7%, transparent); outline: none; }
+.av-menu .is-danger { color: #d0453b; border-top: 1px solid var(--border-color, rgba(0,0,0,.08)); border-radius: 0 0 8px 8px; margin-top: 3px; padding-top: 9px; }
+
+/* ── редактор фото как в Telegram Desktop ── */
+.avc {
+  --avc-ac: #b65e3d; position: fixed; inset: 0; z-index: 3000; display: flex; flex-direction: column;
+  background: rgba(8, 10, 14, .78); -webkit-backdrop-filter: blur(22px) saturate(.7); backdrop-filter: blur(22px) saturate(.7);
+  animation: avcIn .18s ease-out both; color: #fff; user-select: none;
+}
+.avc.is-out { animation: avcOut .18s ease-in both; }
+@keyframes avcIn { from { opacity: 0; } }
+@keyframes avcOut { to { opacity: 0; } }
+.avc-stage {
+  position: relative; flex: 1; min-height: 0; margin: 28px 40px 0; display: grid; place-items: center;
+  touch-action: none; cursor: default;
+}
+.avc-box { position: relative; overflow: hidden; animation: avcPop .22s cubic-bezier(.2,.8,.3,1) both; }
+@keyframes avcPop { from { transform: scale(.96); opacity: 0; } }
+.avc.is-turn .avc-box { animation: avcPop .18s ease-out both; }
+.avc-img { display: block; width: 100%; height: 100%; }
+.avc-frame {
+  position: absolute; border-radius: 17%; pointer-events: none;
+  box-shadow: 0 0 0 1.5px rgba(255,255,255,.88), 0 0 0 3px rgba(0,0,0,.2), 0 0 0 9999px rgba(0,0,0,.58);
+}
+.avc-hand { position: absolute; cursor: move; outline: none; border-radius: 17%; }
+.avc-hand:focus-visible { box-shadow: 0 0 0 2px var(--avc-ac); }
+.avc.is-move .avc-hand { cursor: grabbing; }
+/* угловые скобки по радиусу рамки (--r ставит JS): видимая дуга + плечо 12px, зона захвата 44×44 */
+.avc-hand > i { position: absolute; width: 44px; height: 44px; }
+.avc-hand > i::before {
+  content: ''; position: absolute; width: calc(var(--r, 12px) + 12px); height: calc(var(--r, 12px) + 12px);
+  border: 0 solid #fff; filter: drop-shadow(0 0 2px rgba(0,0,0,.35));
+}
+.avc-hand > i[data-c="nw"] { left: -22px; top: -22px; cursor: nwse-resize; }
+.avc-hand > i[data-c="se"] { right: -22px; bottom: -22px; cursor: nwse-resize; }
+.avc-hand > i[data-c="ne"] { right: -22px; top: -22px; cursor: nesw-resize; }
+.avc-hand > i[data-c="sw"] { left: -22px; bottom: -22px; cursor: nesw-resize; }
+.avc-hand > i[data-c="nw"]::before { left: 20.5px; top: 20.5px; border-top-width: 3px; border-left-width: 3px; border-top-left-radius: calc(var(--r, 12px) + 1.5px); }
+.avc-hand > i[data-c="ne"]::before { right: 20.5px; top: 20.5px; border-top-width: 3px; border-right-width: 3px; border-top-right-radius: calc(var(--r, 12px) + 1.5px); }
+.avc-hand > i[data-c="sw"]::before { left: 20.5px; bottom: 20.5px; border-bottom-width: 3px; border-left-width: 3px; border-bottom-left-radius: calc(var(--r, 12px) + 1.5px); }
+.avc-hand > i[data-c="se"]::before { right: 20.5px; bottom: 20.5px; border-bottom-width: 3px; border-right-width: 3px; border-bottom-right-radius: calc(var(--r, 12px) + 1.5px); }
+.avc-hint { display: none; text-align: center; font-size: .82rem; color: rgba(255,255,255,.74); margin-top: 14px; }
+.avc-bar {
+  align-self: center; display: flex; align-items: center; gap: 8px; height: 52px; box-sizing: border-box;
+  margin: 26px 0 calc(20px + env(safe-area-inset-bottom, 0px)); padding: 0 6px; border-radius: 16px;
+  background: rgba(34, 36, 40, .88); border: 1px solid rgba(255,255,255,.08); box-shadow: 0 10px 30px rgba(0,0,0,.35);
+  animation: avcBar .22s .04s cubic-bezier(.2,.8,.3,1) both;
+}
+@keyframes avcBar { from { transform: translateY(14px); opacity: 0; } }
+.avc-tools { display: flex; gap: 8px; }
+.avc-ic {
+  width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; color: rgba(255,255,255,.9);
+  display: grid; place-items: center; cursor: pointer; transition: background .15s, color .15s;
+}
+@media (hover: hover) { .avc-ic:hover { background: rgba(255,255,255,.1); color: #fff; } }
+.avc-ic:active { background: rgba(255,255,255,.14); }
+.avc-save {
+  height: 40px; padding: 0 18px; border: 0; border-radius: 10px; cursor: pointer;
+  background: var(--avc-ac); color: #fff !important;
+  font: inherit; font-size: .92rem; font-weight: 600; transition: background .15s;
+}
+@media (hover: hover) { .avc-save:hover { filter: brightness(1.08); } }
+.avc-save:active { filter: brightness(.94); }
+.avc-ic:focus-visible, .avc-save:focus-visible { outline: 2px solid var(--avc-ac); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .avc-stage { margin: calc(24px + env(safe-area-inset-top, 0px)) 24px 0; }
+  .avc-bar { align-self: stretch; margin: 18px 12px calc(12px + env(safe-area-inset-bottom, 0px)); height: 56px;
+    display: grid; grid-template-columns: 44px 1fr auto; padding: 0 6px; }
+  .avc-tools { justify-content: center; gap: 18px; }
+  .avc-ic { width: 44px; height: 44px; }
+  .avc-save { height: 44px; font-size: .95rem; }
+}
+@media (prefers-reduced-motion: reduce) { .avc, .avc-box, .avc-bar { animation: none !important; } }
+/* мобила: кнопка «Выбрать фото» в стиле .info-btn.att-open-btn.is-on справа от аватара */
+.av-pick { display: none; }
+@media (hover: none) {
+  .avc-hint { display: block; }
+  .av-edit { display: none; }
+  .av-pick {
+    display: inline-flex; position: absolute; left: calc(100% + 10px); bottom: 0;
+    background: color-mix(in srgb, var(--text-primary) 9%, transparent); color: var(--text-primary);
+  }
+  .av-pick.info-btn:hover, .av-pick.info-btn:active { background: color-mix(in srgb, var(--text-primary) 9%, transparent); border: 0; color: var(--text-primary); }
+  .av-pick::after { content: ''; position: absolute; inset: -8px; }
+  /* меню открывается вниз от кнопки */
+  .av-edit-wrap .av-menu { bottom: auto; top: calc(100% + 6px); left: calc(100% + 10px); }
+}
+.av-toast {
+  position: fixed; left: 50%; bottom: 24px; z-index: 3100; transform: translate(-50%, 10px); opacity: 0;
+  padding: 9px 14px; border-radius: 10px; background: #222; color: #fff; font-size: .84rem;
+  transition: opacity .18s, transform .18s; pointer-events: none;
+}
+.av-toast.is-on { opacity: 1; transform: translate(-50%, 0); }

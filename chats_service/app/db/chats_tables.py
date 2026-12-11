@@ -1444,7 +1444,8 @@ class DataBaseChats:
                 """)
                 return {
                     "top_users": [
-                        {"username": r["username"], "messages": int(r["msg_count"])}
+                        {"user_id": int(r["user_id"]), "username": r["username"],
+                         "messages": int(r["msg_count"])}
                         for r in rows
                     ],
                     "messages_today": int(total or 0),

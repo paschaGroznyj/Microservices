@@ -115,8 +115,8 @@ async def peak_today(gw: str) -> int:
 
 
 # ── Топ пользователей для оверлея: без логинов ───────────────────
-# Наружу уходят только место (порядок), число сообщений, оттенок значка
-# и флаг «это вы». Логины остаются внутри гейтвея.
+# Наружу уходят только место (порядок), число сообщений, оттенок значка,
+# флаг «это вы» и user_id (для фото из /api/avatars). Логины остаются внутри гейтвея.
 AVATAR_TONES = 8
 
 
@@ -141,5 +141,12 @@ def public_top_users(top_users, me=None) -> list:
                 break
             tone = (tone + 1) % AVATAR_TONES
         used.add(tone)
-        out.append({"messages": msgs, "tone": tone, "is_me": bool(me) and name == me})
+        item = {"messages": msgs, "tone": tone, "is_me": bool(me) and name == me}
+        try:
+            uid = int(u.get("user_id"))
+            if uid > 0:
+                item["user_id"] = uid
+        except (TypeError, ValueError):
+            pass
+        out.append(item)
     return out

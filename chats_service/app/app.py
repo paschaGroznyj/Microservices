@@ -20,6 +20,7 @@ from app import group_chat as group_chat_module
 from app import attachments as attachments_module
 from app import group_attachments as group_attachments_module
 from app import thumbs as thumbs_module
+from app import avatars as avatars_module
 from app import messenger_secrets as messenger_secrets_module
 from app.core import file_thumbs
 from app.db.telegram_db import TelegramDB
@@ -106,6 +107,7 @@ app = FastAPI(title="Chats Service")
 group_db = GroupChatDB(None)  # pool проставится на startup
 editor_db = EditorDB(None)  # pool проставится на startup
 app.include_router(thumbs_module.router)
+app.include_router(avatars_module.router)
 app.include_router(group_chat_module.router)
 app.include_router(attachments_module.router)
 app.include_router(group_attachments_module.router)
@@ -208,6 +210,12 @@ async def startup():
     except Exception as e:
         logging.error(f"file_thumbs schema: {e}")
     thumbs_module.bind(db.pool)
+    # Аватары пользователей (user_avatars + OBS catchpm/avatars/).
+    try:
+        await avatars_module.ensure_schema(db.pool)
+    except Exception as e:
+        logging.error(f"user_avatars schema: {e}")
+    avatars_module.bind(db.pool)
 
     # Editor: тот же пул (таблица editor_workspaces создаётся миграцией).
     editor_db.pool = db.pool

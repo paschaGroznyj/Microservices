@@ -120,10 +120,14 @@ POINTER_KEYS = {
     'position': set(),
     'drag': {'points', 'button', 'duration_ms', 'smooth'},
     'focus': {'title'},
+    'key': {'keys', 'count'},
+    'type': {'text'},
 }
 POINTER_BUTTONS = ('left', 'right', 'middle')
 MAX_POINTER_POINTS = 200
 MAX_POINTER_TITLE = 128
+MAX_POINTER_KEYS = 40
+MAX_POINTER_TEXT = 500
 
 
 def _check_pointer_actions(actions) -> None:
@@ -152,6 +156,12 @@ def _check_pointer_actions(actions) -> None:
             elif key == 'title':
                 if not isinstance(value, str) or not value.strip() or len(value) > MAX_POINTER_TITLE:
                     raise ValueError(f'step {i}: title must be 1..{MAX_POINTER_TITLE} characters')
+            elif key == 'keys':
+                if not isinstance(value, str) or not value.strip() or len(value) > MAX_POINTER_KEYS:
+                    raise ValueError(f'step {i}: keys must be a shortcut like "ctrl+z"')
+            elif key == 'text':
+                if not isinstance(value, str) or not 0 < len(value) <= MAX_POINTER_TEXT:
+                    raise ValueError(f'step {i}: text must be 1..{MAX_POINTER_TEXT} characters')
             elif type(value) is not int or abs(value) > 100000:
                 raise ValueError(f'step {i}: {key} must be an integer')
 

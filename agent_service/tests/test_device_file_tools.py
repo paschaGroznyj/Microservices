@@ -772,3 +772,9 @@ def test_control_pointer_doc_lists_drag_and_focus():
     tools = {t.name: t for t in bridge.make_device_tools(7)}
     doc = tools['control_pointer'].description
     assert '"op":"drag"' in doc and '"op":"focus"' in doc and 'foreground' in doc
+
+
+def test_control_pointer_doc_lists_keyboard():
+    tools = {t.name: t for t in bridge.make_device_tools(7)}
+    doc = tools['control_pointer'].description
+    assert '"op":"key"' in doc and '"op":"type"' in doc and 'SendKeys' in doc

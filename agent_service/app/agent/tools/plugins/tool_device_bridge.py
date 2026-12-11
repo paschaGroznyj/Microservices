@@ -641,13 +641,13 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
 
     @tool
     async def control_pointer(device_id: str, actions: list[dict], timeout: int = 40) -> str:
-        """Move the mouse, click and scroll on the user's Windows desktop.
+        """Mouse and keyboard on the user's Windows desktop: move, click, drag, scroll, shortcuts, typing.
 
         Use only for a task the user asked for, and look first: call
         capture_screenshot and pick coordinates on that image. Coordinates are
         physical screen pixels of the screenshot, (0,0) is the top-left corner
         of the primary monitor. Requires "pointer" in list_devices capabilities
-        (the user enabled «Доступ к компьютеру» + «Курсор» in the client).
+        (the user enabled «Доступ к компьютеру» + «Мышь и клавиатура» in the client).
 
         actions: 1..50 steps executed in order, at most 30 s in total:
           {"op":"move","x":X,"y":Y,"duration_ms":0..3000}
@@ -663,6 +663,17 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
           {"op":"focus","title":"Paint"}  bring the window whose title matches
               (exact, then suffix, then substring, case-insensitive) to the front
           {"op":"position"}  returns the current cursor position
+          {"op":"key","keys":"ctrl+z","count"?:1..20}  shortcut to the ACTIVE
+              window: modifiers ctrl/shift/alt/win + one key (a-z, 0-9, f1-f24,
+              enter, esc, tab, space, backspace, delete, insert, home, end,
+              pageup, pagedown, left/right/up/down, apps, plus, minus, comma,
+              period). Works in any keyboard layout. Do not use run_on_device
+              SendKeys for this: it does not reach modern apps.
+          {"op":"type","text":"..."}  types up to 500 characters into the
+              active window as Unicode (Cyrillic ok); "\n" = Enter, "\t" = Tab.
+        Before key/type, call focus and check foreground in the result: keys
+        go to whatever window is active. Keyboard steps refuse to run while the
+        user holds Ctrl/Alt/Shift/Win.
         The result JSON has x, y, screen, scale (DPI factor) and foreground
         (title of the active window): check it before drawing or clicking.
         If the user moves the mouse, the script stops at once and pressed

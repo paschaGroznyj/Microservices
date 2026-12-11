@@ -9,8 +9,11 @@ u/p/n сверяются при расшифровке, поэтому шифр�
 Значение ключа наружу не отдаётся: профиль получает только last4 и даты.
 """
 import json
+import logging
 import os
 import re
+
+import httpx
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
@@ -18,7 +21,15 @@ from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 # и в agent_service, где ключ используется.
 PROVIDERS = {
     "routerai": {"label": "RouterAPI", "min_len": 16, "max_len": 256},
+    # ключ Foundation Models cloud.ru: модели агента из models_config.yaml за счёт юзера
+    "cloudru": {"label": "Cloud.ru", "min_len": 20, "max_len": 512},
 }
+
+# Проверка ключа при сохранении: POST с пустым телом. Шлюз сначала проверяет ключ
+# (неверный → 400 «invalid api key secret», без ключа → 401), потом тело (→ 4xx),
+# до модели запрос не доходит и не тарифицируется.
+CLOUDRU_CHECK_URL = os.getenv("CLOUDRU_CHECK_URL",
+                              "https://foundation-models.api.cloud.ru/v1/chat/completions")
 
 _NAME_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 _SECRET_RE = re.compile(r"^[\x21-\x7e]+$")  # печатный ASCII без пробелов
@@ -78,3 +89,32 @@ def decrypt(user_id: int, provider: str, name: str, token: str) -> str | None:
 
 def last4(secret: str) -> str:
     return secret[-4:] if len(secret) >= 12 else ""
+
+
+async def check_remote(provider: str, secret: str, client: httpx.AsyncClient | None = None) -> bool | None:
+    """True — провайдер принял ключ, False — отверг, None — проверить не удалось
+    (сеть, 5xx, провайдер без проверки). Значение ключа не логируется."""
+    if provider != "cloudru":
+        return None
+    own = client is None
+    client = client or httpx.AsyncClient(timeout=8.0)
+    try:
+        r = await client.post(CLOUDRU_CHECK_URL, json={},
+                              headers={"Authorization": f"Bearer {secret}"})
+    except httpx.HTTPError as e:
+        logging.warning(f"user_secret check cloudru: {type(e).__name__}")
+        return None
+    finally:
+        if own:
+            await client.aclose()
+    if r.status_code in (401, 403):
+        return False
+    if r.status_code >= 500:
+        return None
+    try:
+        msg = str((r.json() or {}).get("message") or "").lower()
+    except ValueError:
+        msg = ""
+    if "api key" in msg or "authorization" in msg:
+        return False
+    return True

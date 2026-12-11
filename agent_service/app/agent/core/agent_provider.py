@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import os
+import threading
+from collections import OrderedDict
+from collections.abc import MutableMapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -43,6 +47,8 @@ class ModelSpec:
     prompt_cache: bool = True
     # prompt_tokens у провайдера без cached_tokens (GigaChat 4) — досчитываем в адаптере
     prompt_tokens_exclude_cached: bool = False
+    # провайдер личного ключа из профиля (vault.user_secrets), "" — только общий ключ
+    user_key_provider: str = "cloudru"
     legacy_builder: str | None = None
     setting_key: str = ""
     hint: str = ""
@@ -111,6 +117,7 @@ def _parse_model_spec(tag: str, raw: dict[str, Any], defaults: dict[str, Any]) -
         base_url=str(raw.get("base_url") or default_url).strip(),
         prompt_cache=bool(raw.get("prompt_cache", defaults.get("prompt_cache", True))),
         prompt_tokens_exclude_cached=bool(raw.get("prompt_tokens_exclude_cached", False)),
+        user_key_provider=str(raw.get("user_key_provider", defaults.get("user_key_provider", "cloudru")) or "").strip(),
         legacy_builder=str(raw["legacy_builder"]).strip() if raw.get("legacy_builder") else None,
         setting_key=str(raw.get("setting_key") or (aliases[0] if aliases else tag)).strip(),
         hint=str(raw.get("hint") or "").strip(),
@@ -194,15 +201,19 @@ def build_openai_cache_headers(chat_id: Any = None, model_tag: str = "") -> dict
     }
 
 
-def build_llm_from_spec(spec: ModelSpec):
-    """Создаёт экземпляр LLM (ChatOpenAI или ChatAnthropic) по декларативному ModelSpec."""
+def build_llm_from_spec(spec: ModelSpec, api_key: str | None = None):
+    """Создаёт экземпляр LLM (ChatOpenAI или ChatAnthropic) по декларативному ModelSpec.
+
+    api_key — личный ключ пользователя; без него общий CLOUD_LLM_ACCESS_KEY.
+    """
+    api_key = api_key or CLOUD_LLM_ACCESS_KEY
     if spec.provider == "anthropic":
         cls = ChatAnthropic
         if cls is None:
             from langchain_anthropic import ChatAnthropic as cls  # type: ignore[no-redef]
         kwargs: dict[str, Any] = {
             "model": spec.model,
-            "anthropic_api_key": CLOUD_LLM_ACCESS_KEY,
+            "anthropic_api_key": api_key,
             "anthropic_api_url": spec.base_url,
             "max_tokens_to_sample": spec.max_tokens,
         }
@@ -231,7 +242,7 @@ def build_llm_from_spec(spec: ModelSpec):
     result = ChatOpenAI(
         model=spec.model,
         base_url=spec.base_url,
-        api_key=CLOUD_LLM_ACCESS_KEY,
+        api_key=api_key,
         max_tokens=spec.max_tokens,
         # без stream_usage astream не присылает usage -> в логах [tokens] нули
         stream_usage=True,
@@ -286,6 +297,124 @@ def get_model_by_tag(tag: str):
         return builder()
     spec = _REGISTRY.models[resolved]
     return build_llm_from_spec(spec)
+
+
+# ── Личный ключ пользователя (cloud.ru) ────────────────────────────
+# Инстансы под личный ключ кэшируются по (tag, sha256(key)): HTTP-клиенты
+# не пересоздаются на каждый запрос. Значение ключа в ключах кэша не хранится.
+_USER_LLM_CACHE: "OrderedDict[tuple[str, str], Any]" = OrderedDict()
+_USER_LLM_CACHE_MAX = int(os.getenv("USER_LLM_CACHE_MAX", "64"))
+_USER_LLM_LOCK = threading.Lock()
+
+
+def _spec_for_tag(tag: str) -> ModelSpec | None:
+    """Спека по тегу: модели агента и лайт-модели (primary и fallbacks с tag)."""
+    spec = _REGISTRY.models.get(tag)
+    if spec is not None:
+        return spec
+    if tag == _REGISTRY.lite_primary.tag:
+        return _REGISTRY.lite_primary
+    for fb in _REGISTRY.lite_fallbacks:
+        if isinstance(fb, ModelSpec) and fb.tag == tag:
+            return fb
+    return None
+
+
+def lite_chain_tags() -> list[str]:
+    """Теги цепочки лайт-моделей в порядке build_lite_models: primary, затем fallbacks."""
+    tags = [_REGISTRY.lite_primary.tag]
+    for fb in _REGISTRY.lite_fallbacks:
+        tags.append(fb if isinstance(fb, str) else fb.tag)
+    return tags
+
+
+def uses_user_key(tag: str | None, key) -> bool:
+    """Пойдёт ли модель tag за личный ключ key (LLMKey или None)."""
+    spec = _spec_for_tag(tag) if tag else None
+    return bool(spec is not None and key is not None and getattr(key, "value", None)
+                and spec.user_key_provider == getattr(key, "provider", None))
+
+
+def llm_key_source(tag: str | None, key) -> str:
+    """Чей ключ у модели tag в этом запросе: "user" (личный) или "shared" (общий)."""
+    return "user" if uses_user_key(tag, key) else "shared"
+
+
+def llm_for_user_key(tag: str, api_key: str, provider: str = "cloudru"):
+    """LLM модели tag под личный ключ или None, если модели этот ключ не подходит."""
+    spec = _spec_for_tag(tag)
+    if spec is None or not api_key or spec.user_key_provider != provider:
+        return None
+    ck = (tag, hashlib.sha256(api_key.encode()).hexdigest())
+    with _USER_LLM_LOCK:
+        llm = _USER_LLM_CACHE.get(ck)
+        if llm is not None:
+            _USER_LLM_CACHE.move_to_end(ck)
+            return llm
+    llm = build_llm_from_spec(spec, api_key=api_key)
+    with _USER_LLM_LOCK:
+        _USER_LLM_CACHE[ck] = llm
+        while len(_USER_LLM_CACHE) > _USER_LLM_CACHE_MAX:
+            _USER_LLM_CACHE.popitem(last=False)
+    return llm
+
+
+class RequestScopedModels(MutableMapping):
+    """AGENT_MODELS с учётом личного ключа текущего запроса.
+
+    key_getter() возвращает объект с .value и .provider (core/user_secrets.LLMKey)
+    или None. С ключом отдаётся инстанс под этот ключ, без ключа — общий.
+    Так личный ключ подхватывают все, кто берёт модель из AGENT_MODELS: основной
+    цикл, режим «Модель», субагенты, analyze_image и супервизор.
+    Запись и удаление идут в общий словарь (тесты подменяют модели).
+    """
+
+    def __init__(self, base: dict[str, Any], key_getter: Callable[[], Any]):
+        self._base = base
+        self._key_getter = key_getter
+
+    def _key(self):
+        try:
+            return self._key_getter()
+        except Exception:
+            return None
+
+    def __getitem__(self, tag):
+        llm = self._base[tag]
+        key = self._key()
+        if key is None:
+            return llm
+        return llm_for_user_key(tag, key.value, key.provider) or llm
+
+    def __setitem__(self, tag, value):
+        self._base[tag] = value
+
+    def __delitem__(self, tag):
+        del self._base[tag]
+
+    def __iter__(self):
+        return iter(self._base)
+
+    def __len__(self):
+        return len(self._base)
+
+    def __repr__(self):
+        return f"RequestScopedModels({list(self._base)})"
+
+
+def lite_chain_for_key(chain: list[Any], key) -> list[Any]:
+    """Цепочка лайт-моделей под личный ключ key; без ключа — как есть (общий).
+
+    chain — [llm_lite, *llm_lite_fallbacks] в порядке lite_chain_tags(). Если
+    длина не совпала (тесты подменили цепочку), цепочку не трогаем.
+    Звено, которому ключ не подходит (user_key_provider: ""), остаётся общим.
+    """
+    if key is None or not getattr(key, "value", None):
+        return list(chain)
+    tags = lite_chain_tags()
+    if len(tags) != len(chain):
+        return list(chain)
+    return [llm_for_user_key(t, key.value, key.provider) or m for t, m in zip(tags, chain)]
 
 
 def build_agent_models(builder_overrides: dict[str, Any] | None = None) -> dict[str, Any]:

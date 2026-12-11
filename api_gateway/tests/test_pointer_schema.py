@@ -10,6 +10,8 @@ from gw_shared.device_bridge import _check_pointer_actions
     [{'op': 'focus', 'title': 'Paint'}, {'op': 'click', 'x': 1, 'y': 2}],
     [{'op': 'key', 'keys': 'ctrl+z'}, {'op': 'key', 'keys': 'delete', 'count': 3}],
     [{'op': 'type', 'text': 'Привет\nмир'}],
+    [{'op': 'click', 'x': 1, 'y': 2, 'mods': 'shift'}, {'op': 'scroll', 'dy': -1, 'mods': 'ctrl'},
+     {'op': 'drag', 'points': [[0, 0], [9, 9]], 'mods': 'ctrl+shift'}],
 ])
 def test_accepts(actions):
     _check_pointer_actions(actions)
@@ -34,6 +36,11 @@ def test_accepts(actions):
     [{'op': 'key', 'keys': 'ctrl+z', 'count': 1.5}],
     [{'op': 'key', 'keys': 'ctrl+z', 'text': 'a'}],
     [{'op': 'press', 'keys': 'ctrl+z'}],
+    [{'op': 'click', 'mods': ''}],
+    [{'op': 'click', 'mods': 5}],
+    [{'op': 'move', 'x': 1, 'y': 1, 'mods': 'shift'}],
+    [{'op': 'down', 'mods': 'shift'}],
+    [{'op': 'key', 'keys': 'z', 'mods': 'ctrl'}],
 ])
 def test_rejects(actions):
     with pytest.raises(ValueError):

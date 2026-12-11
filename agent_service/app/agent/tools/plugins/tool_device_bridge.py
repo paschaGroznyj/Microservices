@@ -651,23 +651,28 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
 
         actions: 1..50 steps executed in order, at most 30 s in total:
           {"op":"move","x":X,"y":Y,"duration_ms":0..3000}
-          {"op":"click","x"?:X,"y"?:Y,"button":"left|right|middle","count":1..3}
+          {"op":"click","x"?:X,"y"?:Y,"button":"left|right|middle","count":1..3,"mods"?:"shift"}
           {"op":"down"|"up","x"?:X,"y"?:Y,"button":...}
-          {"op":"drag","points":[[X,Y],...],"button"?:"left","smooth"?:bool,"duration_ms"?:0..10000}
+          {"op":"drag","points":[[X,Y],...],"button"?:"left","smooth"?:bool,"duration_ms"?:0..10000,"mods"?:"ctrl"}
               one press along 2..200 points (<=1000 per script), densely
               interpolated; smooth=true draws a Catmull-Rom spline THROUGH the
               points (curves, handwriting). Use it for any drawing/selection
               drag instead of down/move/up.
-          {"op":"scroll","x"?:X,"y"?:Y,"dy":-50..50,"dx":-50..50}  (dy>0 = up)
+          {"op":"scroll","x"?:X,"y"?:Y,"dy":-50..50,"dx":-50..50,"mods"?:"ctrl"}  (dy>0 = up)
           {"op":"wait","ms":0..5000}
           {"op":"focus","title":"Paint"}  bring the window whose title matches
               (exact, then suffix, then substring, case-insensitive) to the front
           {"op":"position"}  returns the current cursor position
+          mods on click/drag/scroll: modifiers held during that step only
+              ("shift", "ctrl", "alt", "win", "ctrl+shift"): Shift+click to
+              extend a selection, Ctrl+click to add, Ctrl+scroll to zoom,
+              Shift+drag to constrain. Released automatically, even on abort.
           {"op":"key","keys":"ctrl+z","count"?:1..20}  shortcut to the ACTIVE
               window: modifiers ctrl/shift/alt/win + one key (a-z, 0-9, f1-f24,
               enter, esc, tab, space, backspace, delete, insert, home, end,
               pageup, pagedown, left/right/up/down, apps, plus, minus, comma,
-              period). Works in any keyboard layout. Do not use run_on_device
+              period; X11 names Return, Page_Up, BackSpace, super also work).
+              Works in any keyboard layout. Do not use run_on_device
               SendKeys for this: it does not reach modern apps.
           {"op":"type","text":"..."}  types up to 500 characters into the
               active window as Unicode (Cyrillic ok); "\n" = Enter, "\t" = Tab.

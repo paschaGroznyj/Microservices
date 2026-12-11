@@ -112,13 +112,13 @@ MAX_POINTER_ACTIONS = 50
 # ranges and the total duration, the gateway only rejects malformed shapes.
 POINTER_KEYS = {
     'move': {'x', 'y', 'duration_ms'},
-    'click': {'x', 'y', 'button', 'count'},
+    'click': {'x', 'y', 'button', 'count', 'mods'},
     'down': {'x', 'y', 'button'},
     'up': {'x', 'y', 'button'},
-    'scroll': {'x', 'y', 'dy', 'dx'},
+    'scroll': {'x', 'y', 'dy', 'dx', 'mods'},
     'wait': {'ms'},
     'position': set(),
-    'drag': {'points', 'button', 'duration_ms', 'smooth'},
+    'drag': {'points', 'button', 'duration_ms', 'smooth', 'mods'},
     'focus': {'title'},
     'key': {'keys', 'count'},
     'type': {'text'},
@@ -156,9 +156,9 @@ def _check_pointer_actions(actions) -> None:
             elif key == 'title':
                 if not isinstance(value, str) or not value.strip() or len(value) > MAX_POINTER_TITLE:
                     raise ValueError(f'step {i}: title must be 1..{MAX_POINTER_TITLE} characters')
-            elif key == 'keys':
+            elif key in ('keys', 'mods'):
                 if not isinstance(value, str) or not value.strip() or len(value) > MAX_POINTER_KEYS:
-                    raise ValueError(f'step {i}: keys must be a shortcut like "ctrl+z"')
+                    raise ValueError(f'step {i}: {key} must be a shortcut like "ctrl+z" / "shift"')
             elif key == 'text':
                 if not isinstance(value, str) or not 0 < len(value) <= MAX_POINTER_TEXT:
                     raise ValueError(f'step {i}: text must be 1..{MAX_POINTER_TEXT} characters')

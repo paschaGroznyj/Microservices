@@ -778,3 +778,9 @@ def test_control_pointer_doc_lists_keyboard():
     tools = {t.name: t for t in bridge.make_device_tools(7)}
     doc = tools['control_pointer'].description
     assert '"op":"key"' in doc and '"op":"type"' in doc and 'SendKeys' in doc
+
+
+def test_control_pointer_doc_lists_mods():
+    tools = {t.name: t for t in bridge.make_device_tools(7)}
+    doc = tools['control_pointer'].description
+    assert '"mods"?:"shift"' in doc and 'Page_Up' in doc

@@ -50,10 +50,13 @@ def _clip(text: str) -> str:
     return text[:MAX_RETURN] + f'\n…[обрезано, всего {len(text)} символов]'
 
 
+_GATEWAY_REFUSED = re.compile(r'Gateway refused file transfer \(HTTP (\d{3})\)')
+
+
 _ERRORS = {
     401: 'сервисный ключ Device Bridge не принят gateway (проверь DEVICE_BRIDGE_SERVICE_TOKEN у agent_service и gateway)',
     404: 'устройство не найдено у этого пользователя',
-    409: 'устройство offline или на нём выключен переключатель «Allow agent commands» (для exec)',
+    409: 'устройство offline или на нём выключен «Доступ к компьютеру» или нужное разрешение (Команды, Файлы, Снимки экрана, Курсор)',
     422: 'неверные параметры команды',
     429: 'очередь команд устройства заполнена, повтори позже',
     503: 'Device Bridge недоступен (секрет не настроен или нет Redis)',
@@ -509,7 +512,13 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
                             'Screenshot capture failed: no GUI or OS screen recording permission':
                                 'Скриншот отклонён Windows: нет разрешения захвата экрана или GUI.',
                             'Command execution is disabled on this device':
-                                'На устройстве выключен переключатель Allow agent commands.',
+                                'На устройстве выключен «Доступ к компьютеру».',
+                            'File operations are turned off on this device':
+                                'На устройстве выключено разрешение «Файлы».',
+                            'Screenshots are turned off on this device':
+                                'На устройстве выключено разрешение «Снимки экрана».',
+                            'Destination already exists; overwrite is forbidden':
+                                'Файл назначения уже существует, перезапись запрещена.',
                             'Path is outside the workspace folder':
                                 'Путь отклонён политикой: он вне рабочей папки устройства.',
                             'Path is inside a protected folder':
@@ -530,7 +539,14 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
                                 if prefix.endswith(':') and output.startswith(prefix):
                                     safe = message
                                     break
-                        raise _FileError(safe or 'Устройство отклонило файловую операцию. Проверь Allow agent commands и локальную политику файлов.')
+                        if safe is None and isinstance(output, str):
+                            # Client could not reach /api/device-transfers/: only the
+                            # numeric status is exposed, never the rest of the output.
+                            refused = _GATEWAY_REFUSED.fullmatch(output.strip())
+                            if refused:
+                                safe = (f'Шлюз отклонил передачу файла (HTTP {refused.group(1)}). '
+                                        'Проверь, что nginx пропускает /api/device-transfers/ без SSO.')
+                        raise _FileError(safe or 'Устройство отклонило файловую операцию. Проверь «Доступ к компьютеру», разрешения «Файлы» и «Снимки экрана» и локальную политику файлов.')
                     try:
                         metadata = json.loads(result['output'])
                     except (KeyError, TypeError, ValueError):
@@ -576,7 +592,7 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         image_key of a generated image. Factory /tmp/exec/workspaces/... paths
         are recognized as workspace sources and require verified ownership. URLs are not accepted. destination_path is on the
         device; relative paths use its configured workspace (no cwd override).
-        Requires Allow agent commands and the device's file policy. Existing
+        Requires «Доступ к компьютеру» + «Файлы» permissions and the device's file policy. Existing
         files are not overwritten; parent directory must exist. Ask the user
         before sending sensitive files or affecting their real computer.
         """
@@ -588,7 +604,7 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         """Get one file (maximum 10 MiB) from the user's desktop device.
 
         path is the device source path; relative paths use its configured
-        workspace, subject to Allow agent commands and local file policy.
+        workspace, subject to «Доступ к компьютеру» + «Файлы» permissions and local file policy.
         Access only files the user requested. Returns a local generated_files
         path, not binary content. Use send_file_to_user(path=...) to deliver it,
         or analyze_image(local_path=...) to inspect an image.
@@ -600,9 +616,9 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         """Capture the user's desktop screenshot (maximum 10 MiB).
 
         PRIVACY: may expose private windows, credentials and personal data.
-        Only capture when the user requests it. Requires client FULL mode,
-        Allow agent commands, a graphical desktop and OS capture permissions;
-        workspace-only mode refuses screenshots. Returns a local PNG path,
+        Only capture when the user requests it. Requires «Доступ к компьютеру» +
+        «Снимки экрана» permissions, a graphical desktop and OS capture
+        permission (older clients: Full mode). Returns a local PNG path,
         never binary/base64. Use analyze_image(local_path=...) to inspect it or
         send_file_to_user(path=...) to deliver it to the user.
         """

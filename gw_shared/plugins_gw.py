@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 KEY = 'plugins:snippets'
 VERSION_KEY = 'plugins:snippets:version'
-DEFAULT_VERSION = '4'
+DEFAULT_VERSION = '5'
 MAX_ITEMS = 50
 
 # This is the default shipped before the snippets became self-contained.  It
@@ -250,7 +250,7 @@ DEFAULT_SNIPPETS = [
   });
   console.info('exec:', result);
 """, id='exec', title='Выполнить команду (проверка exec)',
-             description='Нужна capability exec: включите Allow agent commands в настройках/config клиента. '
+             description='Нужна capability exec: в клиенте включите «Доступ к компьютеру» и «Команды». '
                          'Windows — PowerShell, macOS — zsh, Linux — bash. Не запускайте недоверенные команды.'),
     _snippet("""  // Always choose explicitly from all devices, offline duplicates included.
   const previous = [state.deviceId, state.token];
@@ -375,9 +375,13 @@ _V3_DEFAULT_SNIPPETS = json.loads(
     (Path(__file__).with_name('plugins_snippets_v3.json')).read_text(encoding='utf-8'))
 
 
+_V4_DEFAULT_SNIPPETS = json.loads(
+    (Path(__file__).with_name('plugins_snippets_v4.json')).read_text(encoding='utf-8'))
+
+
 def _is_legacy_default(items: list[dict[str, str]]) -> bool:
     return (items == _LEGACY_DEFAULT_SNIPPETS or items == _V2_DEFAULT_SNIPPETS
-            or items == _V3_DEFAULT_SNIPPETS)
+            or items == _V3_DEFAULT_SNIPPETS or items == _V4_DEFAULT_SNIPPETS)
 
 
 # Compare-and-set both value and migration metadata in one Redis operation.

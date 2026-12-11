@@ -290,6 +290,12 @@ async def test_bad_device_result(gateway, bad):
     ('Screenshot capture failed: no GUI or OS screen recording permission', 'отклонён Windows'),
     ('Path is inside a protected folder', 'защищённая папка'),
     ('Path is outside the workspace folder', 'вне рабочей папки'),
+    ('Command execution is disabled on this device', '«Доступ к компьютеру»'),
+    ('File operations are turned off on this device', '«Файлы»'),
+    ('Screenshots are turned off on this device', '«Снимки экрана»'),
+    ('Destination already exists; overwrite is forbidden', 'перезапись запрещена'),
+    ('Gateway refused file transfer (HTTP 302)', 'Шлюз отклонил передачу файла (HTTP 302)'),
+    ('Gateway refused file transfer (HTTP 413)', 'Шлюз отклонил передачу файла (HTTP 413)'),
 ])
 async def test_known_device_policy_errors_are_explained_without_raw_output(gateway, device_output, expected):
     gateway.command_result = {'status': 'error', 'exit_code': 1, 'output': device_output}
@@ -298,6 +304,20 @@ async def test_known_device_policy_errors_are_explained_without_raw_output(gatew
     assert device_output not in result['error']
     assert SECRET not in str(result) and CREDENTIAL not in str(result)
     assert len(deleted(gateway)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('device_output', [
+    'Gateway refused file transfer (HTTP 302) secret=' + SECRET,
+    'Gateway refused file transfer (HTTP ' + SECRET + ')',
+    'Gateway refused file transfer (HTTP 3020)',
+])
+async def test_gateway_refused_only_exact_status_is_exposed(gateway, device_output):
+    gateway.command_result = {'status': 'error', 'exit_code': 1, 'output': device_output}
+    result = await invoke('capture_screenshot')
+    assert not result['ok'] and 'Шлюз отклонил' not in result['error']
+    assert 'Устройство отклонило файловую операцию' in result['error']
+    assert SECRET not in str(result) and CREDENTIAL not in str(result)
 
 
 @pytest.mark.asyncio

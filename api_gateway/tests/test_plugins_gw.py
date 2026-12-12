@@ -8,6 +8,7 @@ from gw_shared.plugins_gw import (
     DEFAULT_SNIPPETS,
     DEFAULT_VERSION,
     _V3_DEFAULT_SNIPPETS,
+    _V4_DEFAULT_SNIPPETS,
     KEY,
     VERSION_KEY,
     _LEGACY_DEFAULT_SNIPPETS,
@@ -92,7 +93,26 @@ def test_v3_builtin_set_is_migrated_to_current():
     assert response.json()['snippets'] == DEFAULT_SNIPPETS
     assert json.loads(redis.values[KEY]) == DEFAULT_SNIPPETS
     assert redis.values[VERSION_KEY] == DEFAULT_VERSION
-    assert DEFAULT_SNIPPETS[1:] == _V3_DEFAULT_SNIPPETS[1:]
+    assert _V4_DEFAULT_SNIPPETS[1:] == _V3_DEFAULT_SNIPPETS[1:]
+
+
+def test_v4_builtin_set_is_migrated_to_current():
+    redis = MemoryRedis({KEY: json.dumps(_V4_DEFAULT_SNIPPETS), VERSION_KEY: '4'})
+    response = client_for(redis).get('/api/plugins/snippets')
+    assert response.json()['snippets'] == DEFAULT_SNIPPETS
+    assert redis.values[VERSION_KEY] == DEFAULT_VERSION
+    changed = [i for i, (old, new) in enumerate(zip(_V4_DEFAULT_SNIPPETS, DEFAULT_SNIPPETS)) if old != new]
+    assert [DEFAULT_SNIPPETS[i]['id'] for i in changed] == ['exec']
+    assert 'Allow agent commands' not in json.dumps(DEFAULT_SNIPPETS, ensure_ascii=False)
+
+
+def test_edited_v4_list_is_preserved():
+    edited = copy.deepcopy(_V4_DEFAULT_SNIPPETS)
+    edited[0]['code'] += '\n// custom'
+    raw = json.dumps(edited)
+    redis = MemoryRedis({KEY: raw, VERSION_KEY: '4'})
+    assert client_for(redis).get('/api/plugins/snippets').json()['snippets'] == edited
+    assert redis.values == {KEY: raw, VERSION_KEY: '4'}
 
 
 def test_edited_v3_list_is_preserved():

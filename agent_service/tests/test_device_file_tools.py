@@ -131,7 +131,7 @@ def deleted(gateway):
 def test_registry_and_schema():
     registered = tools()
     assert set(registered) == {'list_devices', 'run_on_device', 'send_file_to_device',
-                               'get_file_from_device', 'capture_screenshot'}
+                               'get_file_from_device', 'capture_screenshot', 'control_pointer'}
     assert set(registered) <= set(settings.TOOLS_SETTINGS['plugins'])
     assert not set(registered) & set(settings.TOOLS_SETTINGS['content'])
     for name, tool in registered.items():
@@ -140,7 +140,7 @@ def test_registry_and_schema():
         assert 'transfer_token' not in tool.args
         assert 'url' not in tool.args
     assert '10 MiB' in registered['send_file_to_device'].description
-    assert 'FULL mode' in registered['capture_screenshot'].description
+    assert '«Снимки экрана»' in registered['capture_screenshot'].description
     assert 'PRIVACY' in registered['capture_screenshot'].description
 
 
@@ -212,6 +212,8 @@ async def test_unavailable_owner_no_source_or_http(gateway, owner, enabled):
             args.update(destination_path='file', image_key=IMAGE)
         if tool.name == 'get_file_from_device':
             args['path'] = 'file'
+        if tool.name == 'control_pointer':
+            args['actions'] = [{'op': 'position'}]
         result = await tool.ainvoke(args)
         assert 'веб-чате' in str(result)
     assert not gateway.requests
@@ -288,6 +290,12 @@ async def test_bad_device_result(gateway, bad):
     ('Screenshot capture failed: no GUI or OS screen recording permission', 'отклонён Windows'),
     ('Path is inside a protected folder', 'защищённая папка'),
     ('Path is outside the workspace folder', 'вне рабочей папки'),
+    ('Command execution is disabled on this device', '«Доступ к компьютеру»'),
+    ('File operations are turned off on this device', '«Файлы»'),
+    ('Screenshots are turned off on this device', '«Снимки экрана»'),
+    ('Destination already exists; overwrite is forbidden', 'перезапись запрещена'),
+    ('Gateway refused file transfer (HTTP 302)', 'Шлюз отклонил передачу файла (HTTP 302)'),
+    ('Gateway refused file transfer (HTTP 413)', 'Шлюз отклонил передачу файла (HTTP 413)'),
 ])
 async def test_known_device_policy_errors_are_explained_without_raw_output(gateway, device_output, expected):
     gateway.command_result = {'status': 'error', 'exit_code': 1, 'output': device_output}
@@ -296,6 +304,20 @@ async def test_known_device_policy_errors_are_explained_without_raw_output(gatew
     assert device_output not in result['error']
     assert SECRET not in str(result) and CREDENTIAL not in str(result)
     assert len(deleted(gateway)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('device_output', [
+    'Gateway refused file transfer (HTTP 302) secret=' + SECRET,
+    'Gateway refused file transfer (HTTP ' + SECRET + ')',
+    'Gateway refused file transfer (HTTP 3020)',
+])
+async def test_gateway_refused_only_exact_status_is_exposed(gateway, device_output):
+    gateway.command_result = {'status': 'error', 'exit_code': 1, 'output': device_output}
+    result = await invoke('capture_screenshot')
+    assert not result['ok'] and 'Шлюз отклонил' not in result['error']
+    assert 'Устройство отклонило файловую операцию' in result['error']
+    assert SECRET not in str(result) and CREDENTIAL not in str(result)
 
 
 @pytest.mark.asyncio
@@ -705,3 +727,60 @@ async def test_registry_owner_checked_not_only_directory(gateway, env):
     result = await invoke('send_file_to_device', destination_path='file', local_path=str(env))
     assert not result['ok'] and 'this user' in result['error']
     assert not gateway.requests
+
+
+@pytest.mark.asyncio
+async def test_control_pointer_posts_actions(monkeypatch):
+    import app.agent.tools.plugins.tool_device_bridge as m
+    seen = {}
+
+    class _Resp:
+        status_code = 200
+        def json(self):
+            return {'job_id': 'j', 'status': 'ok', 'output': '{"x": 5, "y": 6}', 'exit_code': 0}
+
+    class _Client:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def request(self, method, url, **kw):
+            seen.update(method=method, url=url, json=kw.get('json'))
+            return _Resp()
+
+    monkeypatch.setattr(m, '_config', lambda: ('http://gw', 'tok'))
+    monkeypatch.setattr(m.httpx, 'AsyncClient', _Client)
+    tools = {t.name: t for t in m.make_device_tools(7)}
+    did = '11111111-1111-4111-8111-111111111111'
+    acts = [{'op': 'click', 'x': 5, 'y': 6}, {'op': 'position'}]
+    out = await tools['control_pointer'].ainvoke({'device_id': did, 'actions': acts, 'timeout': 999})
+    assert out.startswith('status: ok') and '"x": 5' in out
+    assert seen['url'] == f'http://gw/internal/devices/{did}/commands'
+    assert seen['json'] == {'user_id': 7, 'operation': 'pointer', 'timeout': 60, 'actions': acts}
+    assert 'Ошибка' in await tools['control_pointer'].ainvoke({'device_id': did, 'actions': []})
+    off = {t.name: t for t in m.make_device_tools(7, enabled=False)}
+    assert 'веб-чате' in await off['control_pointer'].ainvoke({'device_id': did, 'actions': acts})
+
+
+def test_png_size_reads_ihdr_only_for_png():
+    png = b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\rIHDR' + (2880).to_bytes(4, 'big') + (1800).to_bytes(4, 'big') + b'\x08\x06'
+    assert bridge._png_size(png) == (2880, 1800)
+    assert bridge._png_size(b'GIF89a' + b'\x00' * 30) is None
+    assert bridge._png_size(png[:20]) is None
+
+
+def test_control_pointer_doc_lists_drag_and_focus():
+    tools = {t.name: t for t in bridge.make_device_tools(7)}
+    doc = tools['control_pointer'].description
+    assert '"op":"drag"' in doc and '"op":"focus"' in doc and 'foreground' in doc
+
+
+def test_control_pointer_doc_lists_keyboard():
+    tools = {t.name: t for t in bridge.make_device_tools(7)}
+    doc = tools['control_pointer'].description
+    assert '"op":"key"' in doc and '"op":"type"' in doc and 'SendKeys' in doc
+
+
+def test_control_pointer_doc_lists_mods():
+    tools = {t.name: t for t in bridge.make_device_tools(7)}
+    doc = tools['control_pointer'].description
+    assert '"mods"?:"shift"' in doc and 'Page_Up' in doc

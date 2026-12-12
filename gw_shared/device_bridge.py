@@ -32,6 +32,9 @@ HTTP (JSON bodies reject extra fields and coercions):
   capability (desktop toggle ON), otherwise 409. Path policy lives on device.
   -> {job_id,status:"ok"|"error",output,exit_code?}; offline/disconnected 409,
   full queue 429, deadline 504. HTTP cancellation removes its outstanding job.
+  pointer: {actions:[1..50 steps]}, timeout 1..60; accepted only if the session
+  advertised "pointer" (together with "exec"). Steps are shape-checked here and
+  fully validated, bounded and executed by the device (docs-protocol.md).
 
 WS /api/devices/connect accepts ONLY Authorization: Bearer <device token>.
 No query-string authentication, cookies, or SSO authentication is consulted.
@@ -40,9 +43,10 @@ connections are rejected, not allowed to replace the existing session.
 Gateway -> {type:"hello",device_id,session_id,heartbeat_interval:5}.
 Gateway -> {type:"ping",nonce}; reply {type:"pong",nonce} within 15s.
 Client -> {type:"hello",protocol:1,capabilities:["ping","notify"]} (optional for legacy ping).
-Gateway -> {type:"command",job_id,session_id,deadline,operation,timeout,text?|command?,cwd?}; deadline is Unix seconds (Redis clock).
+Gateway -> {type:"command",job_id,session_id,deadline,operation,timeout,text?|command?,cwd?|actions?}; deadline is Unix seconds (Redis clock).
 Client -> {type:"capabilities",capabilities:[...]} after hello: mid-session update
-           (desktop exec toggle); exec requires the "exec" capability.
+           (desktop exec toggle); exec requires the "exec" capability,
+           pointer requires "exec" and "pointer".
 Device -> {type:"result",job_id,session_id,status:"ok"|"error",output:str,
            exit_code?:int,stderr?:str,truncated?:bool,duration_ms?:int}. Unknown/late/duplicate results receive
 {type:"error",error:"result_not_pending"}; malformed frames close 1008/1009.
@@ -102,14 +106,73 @@ class DeviceCreate(_StrictModel):
 
 MAX_EXEC_COMMAND = 16000
 MAX_EXEC_TIMEOUT = 300
+MAX_POINTER_TIMEOUT = 60
+MAX_POINTER_ACTIONS = 50
+# Mirrors the device schema (device_bridge/pointer.py); the device re-validates
+# ranges and the total duration, the gateway only rejects malformed shapes.
+POINTER_KEYS = {
+    'move': {'x', 'y', 'duration_ms'},
+    'click': {'x', 'y', 'button', 'count', 'mods'},
+    'down': {'x', 'y', 'button'},
+    'up': {'x', 'y', 'button'},
+    'scroll': {'x', 'y', 'dy', 'dx', 'mods'},
+    'wait': {'ms'},
+    'position': set(),
+    'drag': {'points', 'button', 'duration_ms', 'smooth', 'mods'},
+    'focus': {'title'},
+    'key': {'keys', 'count'},
+    'type': {'text'},
+}
+POINTER_BUTTONS = ('left', 'right', 'middle')
+MAX_POINTER_POINTS = 200
+MAX_POINTER_TITLE = 128
+MAX_POINTER_KEYS = 40
+MAX_POINTER_TEXT = 500
+
+
+def _check_pointer_actions(actions) -> None:
+    if not isinstance(actions, list) or not 0 < len(actions) <= MAX_POINTER_ACTIONS:
+        raise ValueError(f'pointer requires actions: a list of 1..{MAX_POINTER_ACTIONS} steps')
+    for i, step in enumerate(actions):
+        if not isinstance(step, dict) or step.get('op') not in POINTER_KEYS:
+            raise ValueError(f'step {i}: op must be one of ' + ', '.join(POINTER_KEYS))
+        extra = set(step) - POINTER_KEYS[step['op']] - {'op'}
+        if extra:
+            raise ValueError(f'step {i}: unexpected keys ' + ', '.join(sorted(extra)))
+        for key, value in step.items():
+            if key == 'op':
+                continue
+            if key == 'button':
+                if value not in POINTER_BUTTONS:
+                    raise ValueError(f'step {i}: button must be left, right or middle')
+            elif key == 'points':
+                if not isinstance(value, list) or not 2 <= len(value) <= MAX_POINTER_POINTS or any(
+                        not isinstance(p, list) or len(p) != 2
+                        or any(type(c) is not int or abs(c) > 100000 for c in p) for p in value):
+                    raise ValueError(f'step {i}: points must be 2..{MAX_POINTER_POINTS} [x, y] integer pairs')
+            elif key == 'smooth':
+                if type(value) is not bool:
+                    raise ValueError(f'step {i}: smooth must be a boolean')
+            elif key == 'title':
+                if not isinstance(value, str) or not value.strip() or len(value) > MAX_POINTER_TITLE:
+                    raise ValueError(f'step {i}: title must be 1..{MAX_POINTER_TITLE} characters')
+            elif key in ('keys', 'mods'):
+                if not isinstance(value, str) or not value.strip() or len(value) > MAX_POINTER_KEYS:
+                    raise ValueError(f'step {i}: {key} must be a shortcut like "ctrl+z" / "shift"')
+            elif key == 'text':
+                if not isinstance(value, str) or not 0 < len(value) <= MAX_POINTER_TEXT:
+                    raise ValueError(f'step {i}: text must be 1..{MAX_POINTER_TEXT} characters')
+            elif type(value) is not int or abs(value) > 100000:
+                raise ValueError(f'step {i}: {key} must be an integer')
 
 
 class CommandCreate(_StrictModel):
-    operation: Literal["ping", "notify", "exec", "file_download", "file_upload", "screenshot"]
+    operation: Literal["ping", "notify", "exec", "file_download", "file_upload", "screenshot", "pointer"]
     timeout: conint(strict=True, ge=1, le=MAX_EXEC_TIMEOUT) = 10
     text: Optional[StrictStr] = Field(None, max_length=2000)
     command: Optional[StrictStr] = Field(None, max_length=MAX_EXEC_COMMAND)
     cwd: Optional[StrictStr] = Field(None, max_length=1024)
+    actions: Optional[list] = None
 
     transfer_id: Optional[StrictStr] = None
     transfer_token: Optional[SecretStr] = Field(None, repr=False)
@@ -152,6 +215,16 @@ class CommandCreate(_StrictModel):
                 raise ValueError('notify requires 1..2000 nonblank safe text characters')
         elif 'text' in values:
             raise ValueError('text is only allowed for notify')
+        if values.get('operation') == 'pointer':
+            _check_pointer_actions(values.get('actions'))
+            if any(k in values for k in ('command', 'cwd')):
+                raise ValueError('command/cwd are only allowed for exec')
+            timeout = values.get('timeout', 10)
+            if type(timeout) is int and timeout > MAX_POINTER_TIMEOUT:
+                raise ValueError(f'pointer timeout must be 1..{MAX_POINTER_TIMEOUT}')
+            return values
+        if 'actions' in values:
+            raise ValueError('actions are only allowed for pointer')
         if values.get('operation') == 'exec':
             command, cwd = values.get('command'), values.get('cwd')
             # Shell text is relayed verbatim. The desktop client owns the
@@ -200,7 +273,7 @@ if redis.call('HGET',KEYS[1],'revoked') ~= '0'
 if redis.call('EXISTS',KEYS[2]) == 1 then return 2 end
 redis.call('SET',KEYS[2],ARGV[1],'EX',ARGV[4])
 redis.call('HSET',KEYS[1],'session_id',ARGV[1])
-redis.call('HDEL',KEYS[1],'notify_session','exec_session','files_session')
+redis.call('HDEL',KEYS[1],'notify_session','exec_session','files_session','pointer_session')
 return 1
 """
 _RENEW = _LIVE + """
@@ -215,6 +288,8 @@ if ARGV[5] == '1' then redis.call('HSET',KEYS[1],'exec_session',ARGV[1])
 else redis.call('HDEL',KEYS[1],'exec_session') end
 if ARGV[5] == '1' and ARGV[6] == '1' then redis.call('HSET',KEYS[1],'files_session',ARGV[1])
 else redis.call('HDEL',KEYS[1],'files_session') end
+if ARGV[5] == '1' and ARGV[7] == '1' then redis.call('HSET',KEYS[1],'pointer_session',ARGV[1])
+else redis.call('HDEL',KEYS[1],'pointer_session') end
 return 1
 """
 _REVOKE = """
@@ -252,6 +327,8 @@ if ARGV[11] == 'file_download' or ARGV[11] == 'file_upload' or ARGV[11] == 'scre
     if redis.call('HGET',KEYS[1],'exec_session') ~= ARGV[1]
         or redis.call('HGET',KEYS[1],'files_session') ~= ARGV[1] then return {5} end
 end
+if ARGV[11] == 'pointer' and (redis.call('HGET',KEYS[1],'exec_session') ~= ARGV[1]
+    or redis.call('HGET',KEYS[1],'pointer_session') ~= ARGV[1]) then return {6} end
 if redis.call('SCARD',KEYS[5]) >= tonumber(ARGV[10])
     or redis.call('LLEN',KEYS[4]) >= tonumber(ARGV[10]) then return {2} end
 local deadline = now + tonumber(ARGV[6])
@@ -307,7 +384,7 @@ _DISCONNECT = """
 -- Never erase a replacement connection's lease or session field.
 if redis.call('GET',KEYS[2]) == ARGV[1] then redis.call('DEL',KEYS[2]) end
 if redis.call('HGET',KEYS[1],'session_id') == ARGV[1] then
-    redis.call('HDEL',KEYS[1],'session_id','notify_session','exec_session','files_session') end
+    redis.call('HDEL',KEYS[1],'session_id','notify_session','exec_session','files_session','pointer_session') end
 local ids=redis.call('SMEMBERS',KEYS[3])
 for _,id in ipairs(ids) do
     local job=ARGV[2] .. id
@@ -504,6 +581,8 @@ class DeviceBridgeService:
                         caps.append('exec')
                     if d.get('files_session') == d.get('session_id') and 'exec' in caps:
                         caps.append('files')
+                    if d.get('pointer_session') == d.get('session_id') and 'exec' in caps:
+                        caps.append('pointer')
                     item['capabilities'] = caps
                 devices.append(item)
             if int(cursor) == 0:
@@ -550,6 +629,8 @@ class DeviceBridgeService:
             payload['command'] = body.command
             if body.cwd is not None:
                 payload['cwd'] = body.cwd
+        elif body.operation == 'pointer':
+            payload['actions'] = body.actions
         elif body.operation in ('file_download', 'file_upload', 'screenshot'):
             token = body.transfer_token.get_secret_value()
             await self.transfers.validate_command(body.transfer_id, token, device_id, owner,
@@ -575,6 +656,8 @@ class DeviceBridgeService:
                 raise HTTPException(409, 'Files or exec are disabled or not supported by this client')
             if code == 4:
                 raise HTTPException(409, 'Exec is disabled on this device or not supported by this client')
+            if code == 6:
+                raise HTTPException(409, 'Pointer control is disabled on this device or not supported by this client')
             if code == 2:
                 raise HTTPException(429, 'Device command queue is full')
             local_deadline = time.monotonic() + body.timeout
@@ -678,7 +761,8 @@ class DeviceBridgeService:
                             hello_seen = True
                             if not await self._eval(_ADVERTISE, live_keys, session, digest, device_id,
                                                     int('notify' in capabilities),
-                                                    int('exec' in capabilities), int('files' in capabilities)):
+                                                    int('exec' in capabilities), int('files' in capabilities),
+                                                int('pointer' in capabilities)):
                                 return 1008
                             continue
                         return 1008
@@ -691,7 +775,8 @@ class DeviceBridgeService:
                             return 1008
                         if not await self._eval(_ADVERTISE, live_keys, session, digest, device_id,
                                                 int('notify' in capabilities),
-                                                int('exec' in capabilities), int('files' in capabilities)):
+                                                int('exec' in capabilities), int('files' in capabilities),
+                                                int('pointer' in capabilities)):
                             return 1008
                         continue
                     if msg.get('type') == 'pong':

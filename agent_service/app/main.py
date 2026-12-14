@@ -333,8 +333,32 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
         # process_query НЕ вызывается. Если Haiku в JSON вернёт call_agent=true,
         # ниже (после парсинга) переключаем Redis-режим на agent (режим X:
         # Haiku всё равно отвечает этим же ответом «подключаю агента»).
+        # Режим без личного ключа (KEYLESS_MODEL): живой запрос с закрытой моделью
+        # (выбор в вебе или модель из настроек TG/MAX чата) не пускаем — просим
+        # переключиться. Триггеры, задачник и самоцикл не блокируем: process_query
+        # сам переведёт их на бесключевую модель.
+        model_gate = None
+        if not is_mobile and not loop_tick and not task_trigger and not tg_initiated:
+            try:
+                from agent.core.keyless import check_model_access
+                model_gate = await check_model_access(
+                    db, user_id=user_id, agent_model=agent_model,
+                    models=getattr(agent, "AGENT_MODELS", None),
+                    is_telegram=is_telegram, is_max=is_max, tg_chat_id=tg_chat_id)
+                if model_gate.access.mode != "off":
+                    log_event("agent.keyless_gate", mode=model_gate.access.mode,
+                              blocked=model_gate.blocked, model=agent_model)
+            except Exception as e:
+                logging.warning(f"[keyless] проверка доступа к модели упала: {type(e).__name__}: {e}")
+                from agent.core.keyless import ModelGate, ModelAccess
+                model_gate = ModelGate(ModelAccess(), blocked=True,
+                                       message="Не удалось проверить доступ к модели. Повторите запрос позже.")
         is_lite = is_mobile and agent_tier == "lite"
-        if is_lite:
+        if model_gate is not None and model_gate.blocked:
+            response = {}
+            response_text = model_gate.message
+            loop_flag = False  # самоцикл на закрытой модели не заводим
+        elif is_lite:
             response = {}
             lite_raw = await run_lite(text, persona=mobile_persona)
             lite_parsed = parse_mobile_response(lite_raw)
@@ -1344,9 +1368,46 @@ async def api_delete_skill(skill_id: int):
 
 @app.get("/internal/models")
 @app.get("/api/models")
-async def internal_get_models():
-    """Возвращает список моделей для фронта (id, label, hint, accent, svg, svgSm) из models_config.yaml."""
-    return get_frontend_models_payload()
+async def internal_get_models(user_id: Optional[int] = None, messenger: Optional[str] = None,
+                              chat_id: Optional[str] = None):
+    """Возвращает список моделей для фронта (id, label, hint, accent, svg, svgSm) из models_config.yaml.
+
+    С user_id (веб) или messenger+chat_id (настройки TG/MAX чата) добавляет access
+    и models[].locked — режим без личного ключа (core/keyless.py).
+    """
+    payload = get_frontend_models_payload()
+    if user_id is None and messenger is None and chat_id is None:
+        return payload
+    access = await _model_access(user_id, messenger, chat_id)
+    locked = set(access.get("locked") or [])
+    payload["models"] = [{**m, "locked": m.get("id") in locked} for m in payload.get("models", [])]
+    payload["access"] = access
+    if access.get("keyless") and access.get("model"):
+        payload["default_model"] = access["model"]
+    return payload
+
+
+async def _model_access(user_id, messenger, chat_id) -> dict:
+    from agent.core.keyless import access_for_request, ModelAccess
+    if messenger is not None and messenger not in ("tg", "max"):
+        raise HTTPException(status_code=400, detail="messenger must be tg|max")
+    if (messenger is not None or chat_id is not None) and not (messenger and chat_id):
+        raise HTTPException(status_code=400, detail="messenger and chat_id must be provided together")
+    try:
+        access = await access_for_request(db, user_id=user_id, messenger=messenger, chat_id=chat_id)
+    except Exception as e:
+        logging.warning(f"[keyless] access lookup failed: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=503, detail="Model access unavailable")
+    return (access or ModelAccess("off")).to_dict()
+
+
+@app.get("/internal/model-access")
+async def internal_model_access(user_id: Optional[int] = None, messenger: Optional[str] = None,
+                                chat_id: Optional[str] = None):
+    """Какие модели доступны: {mode: off|user|admin|keyless, keyless, model, label, locked}."""
+    if user_id is None and not (messenger and chat_id):
+        raise HTTPException(status_code=400, detail="user_id or messenger+chat_id required")
+    return await _model_access(user_id, messenger, chat_id)
 
 
 @app.get("/internal/providers_status/stream")

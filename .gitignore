@@ -61,3 +61,5 @@ releases/media/
 notice.md
 # Local browser UI harnesses; not part of the application.
 /pvport/
+# тексты вне Git (keyless-model.ru.json и т.п.)
+agent_service/local-copy/

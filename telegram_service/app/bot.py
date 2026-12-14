@@ -35,6 +35,7 @@ import base64
 import json
 import logging
 import os
+os.environ['OPENBLAS_NUM_THREADS'] = '1'
 import pathlib
 import random
 import re
@@ -65,11 +66,12 @@ from pydantic import BaseModel
 try:  # прод: python app/bot.py (app/ в sys.path); тесты: import app.bot
     import apikeys_ui
     import models_catalog
+    import model_access
     import emoji_kit
     import menu_ui
     import tg_net
 except ImportError:  # pragma: no cover
-    from app import apikeys_ui, models_catalog, emoji_kit, menu_ui, tg_net
+    from app import apikeys_ui, models_catalog, model_access, emoji_kit, menu_ui, tg_net
 KIT = emoji_kit.KIT
 
 # ── Config ─────────────────────────────────────────────────────────────────────
@@ -2399,12 +2401,18 @@ def _menu_keys(item: dict | None, error: str | None = None) -> InlineKeyboardMar
     return InlineKeyboardMarkup(rows)
 
 
-def _menu_model(current) -> InlineKeyboardMarkup:
-    """Модели по 2 в ряд, иконки из слотов model.<id>, выбранная — primary + галочка."""
+def _menu_model(current, access: model_access.ModelAccess | None = None) -> InlineKeyboardMarkup:
     cur = current or MODELS.default
-    btns = [menu_ui.choice(models_catalog.item_label(m), f"tg:set:model:{m.id}",
-                           m.id == cur, slot=f"model.{m.id}")
-            for m in MODELS.snapshot()]
+    btns = []
+    for m in MODELS.snapshot():
+        locked = access is not None and not access.allows(m.id)
+        if locked:
+            text = ("✓ " if m.id == cur else "") + "🔒 " + models_catalog.item_label(m)
+            button = menu_ui.btn(text, f"tg:set:model:{m.id}", slot=f"model.{m.id}")
+        else:
+            button = menu_ui.choice(models_catalog.item_label(m), f"tg:set:model:{m.id}",
+                                    m.id == cur, slot=f"model.{m.id}")
+        btns.append(button)
     rows = menu_ui.grid(btns, 2)
     rows.append([menu_ui.back()])
     return InlineKeyboardMarkup(rows)
@@ -2988,7 +2996,8 @@ async def _on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, answe
     if data == "tg:menu:model":
         await answer()
         await MODELS.refresh()
-        await _refresh(lambda s: _menu_model(s.get("agent_model")))
+        access = await model_access.fetch_access(AGENT_SERVICE_URL, "tg", chat_id)
+        await _refresh(lambda s: _menu_model(s.get("agent_model"), access))
         return
     if data == "tg:menu:tools":
         await answer()
@@ -3003,12 +3012,17 @@ async def _on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, answe
 
     if data.startswith("tg:set:model:"):
         model = data.split(":", 3)[3]
+        access = await model_access.fetch_access(AGENT_SERVICE_URL, "tg", chat_id)
         if not await MODELS.is_known(model):
             await answer("Неизвестная модель", show_alert=True)
             return
+        if not access.allows(model):
+            await answer(access.explanation(), show_alert=True)
+            await _refresh(lambda s: _menu_model(s.get("agent_model"), access))
+            return
         ok = await save_chat_settings(chat_id, {"agent_model": model})
         await answer("Сохранено" if ok else "Ошибка")
-        await _refresh(lambda s: _menu_model(s.get("agent_model")))
+        await _refresh(lambda s: _menu_model(s.get("agent_model"), access))
         return
 
     if data.startswith("tg:set:trigger:"):

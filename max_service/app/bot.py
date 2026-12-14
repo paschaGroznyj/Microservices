@@ -49,7 +49,7 @@ from app.media import (
     collect_message_items, upload_items_to_agent, AlbumBuffer,
     resolve_reply_body, with_reply_text, merge_items,
 )
-from app import apikeys_ui
+from app import apikeys_ui, model_access
 from app.menu import (
     settings_summary, menu_root, menu_model, menu_tools, menu_trigger,
     menu_alarms, menu_alarm_detail, menu_sessions, menu_keys,
@@ -1092,8 +1092,9 @@ async def handle_callback(update: dict) -> None:
     if data == "max:menu:model":
         await ack()
         await MODELS.refresh()
+        access = await model_access.fetch_access(AGENT_SERVICE_URL, "max", chat_id)
         s = await get_chat_settings(chat_id)
-        await rerender(menu_model(s.get("agent_model")), s)
+        await rerender(menu_model(s.get("agent_model"), access), s)
         return
     if data == "max:menu:tools":
         await ack()
@@ -1216,13 +1217,19 @@ async def handle_callback(update: dict) -> None:
 
     if data.startswith("max:set:model:"):
         model = data.split(":", 3)[3]
+        access = await model_access.fetch_access(AGENT_SERVICE_URL, "max", chat_id)
         if not await MODELS.is_known(model):
             await ack("Неизвестная модель")
+            return
+        if not access.allows(model):
+            await ack(access.explanation())
+            s = await get_chat_settings(chat_id)
+            await rerender(menu_model(s.get("agent_model"), access), s)
             return
         ok = await save_chat_settings(chat_id, {"agent_model": model})
         await ack("Сохранено" if ok else "Ошибка")
         s = await get_chat_settings(chat_id)
-        await rerender(menu_model(s.get("agent_model")), s)
+        await rerender(menu_model(s.get("agent_model"), access), s)
         return
 
     if data.startswith("max:set:trigger:"):

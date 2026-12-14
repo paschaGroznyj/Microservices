@@ -12,10 +12,13 @@ callback_data у MAX зовётся payload (<=64 байта по контрак
 from __future__ import annotations
 
 import os
+os.environ['OPENBLAS_NUM_THREADS'] = '1'
 
 try:  # прод: from app.menu; тесты: pythonpath=app
+    from app.model_access import ModelAccess
     from app.models_catalog import ModelsCatalog, button_text
 except ImportError:  # pragma: no cover
+    from model_access import ModelAccess
     from models_catalog import ModelsCatalog, button_text
 
 # Модели агента: список и подписи из agent_service (/internal/models),
@@ -132,9 +135,11 @@ def menu_alarm_detail(preset_key: str, trig: dict | None) -> list[dict]:
     return keyboard(rows)
 
 
-def menu_model(current) -> list[dict]:
+def menu_model(current, access: ModelAccess | None = None) -> list[dict]:
     cur = current or MODELS.default
-    rows = grid([_btn(button_text(m, cur), f"max:set:model:{m.id}") for m in MODELS.snapshot()], 2)
+    rows = grid([_btn(("🔒 " if access is not None and not access.allows(m.id) else "")
+                      + button_text(m, cur), f"max:set:model:{m.id}")
+                 for m in MODELS.snapshot()], 2)
     rows.append([_btn("‹ Назад", "max:menu:root")])
     return keyboard(rows)
 

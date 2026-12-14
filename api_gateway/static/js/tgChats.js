@@ -7,6 +7,8 @@
       return live.map(function (m) {
         return {
           id: m.id,
+          aliases: m.aliases,
+          setting_key: m.setting_key,
           label: m.label,
           accent: m.accent || '#10a37f',
           svg: m.svgSm || m.svg || ''
@@ -439,6 +441,7 @@
 
     _modalOverlay.querySelectorAll('[data-model]').forEach(function (b) {
       b.addEventListener('click', function (e) {
+        if (e.currentTarget.disabled) return;
         var dd = e.currentTarget.closest('.tgc-dd');
         if (dd) dd.classList.remove('tgc-dd--open');
         _form.agent_model = e.currentTarget.dataset.model;

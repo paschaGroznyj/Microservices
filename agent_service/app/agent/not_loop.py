@@ -191,9 +191,15 @@ class LLModel:
             if hasattr(agent, "_apply_cloud_llm_key"):
                 await agent._apply_cloud_llm_key()
             tag = resolve_model_tag(agent_model, agent.AGENT_MODELS)
+            keyless_model = agent._ctx_get("keyless_model") if hasattr(agent, "_ctx_get") else None
+            if keyless_model:
+                tag = keyless_model
             llm = agent.AGENT_MODELS[tag]
             real_model = get_real_model_name(llm)
             messages = await self.build_messages(user_input, chat_id, context_size, timezone_name, model_tag=tag)
+            if keyless_model:
+                from .core.keyless import system_prompt_block
+                messages.insert(1, SystemMessage(content=system_prompt_block(keyless_model)))
             logger.info(
                 f"[model] type_query=model chat={chat_id} model={tag} ({real_model}) "
                 f"messages={len(messages)}"

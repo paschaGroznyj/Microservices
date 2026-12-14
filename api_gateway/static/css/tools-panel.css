@@ -540,3 +540,29 @@
 .mp-panel.mp-on-start {
   max-height: min(70vh, 340px);
 }
+
+.mp-option--locked,
+.mp-option--locked:hover {
+  opacity: 1;
+  cursor: not-allowed;
+  background: transparent;
+}
+.mp-option-status[hidden] { display: none; }
+.mp-option--locked .mp-option-label { color: var(--text-primary); }
+.mp-option--locked .mp-option-hint {
+  white-space: normal;
+  color: var(--text-primary);
+  font-size: .75rem;
+}
+.mp-option--locked.mp-option--active {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+.mp-option--locked.mp-option--active .mp-option-label::after {
+  content: " · сохранено";
+  font-size: .72rem;
+  font-weight: 500;
+}
+.mp-option--locked .mp-option-check { visibility: hidden; }
+.mp-panel--keyless .mp-option-status[data-state="up"] { color: #125c30; font-size: .75rem; font-weight: 700; }
+.mp-panel--keyless .mp-option-status[data-state="up"] .mp-status-dot { background: currentColor; }
+[data-theme="dark"] .mp-panel--keyless .mp-option-status[data-state="up"] { color: #86efac; }

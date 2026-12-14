@@ -85,6 +85,7 @@
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.detail || 'Не удалось сохранить ключ');
       items[p] = data; editing = null;
+      window.dispatchEvent(new Event('model-access:changed'));
       msg[p] = { text: data.checked === true ? `${PROVIDERS[p].label} принял ключ, он сохранён в зашифрованном виде`
         : data.checked === null && p === 'cloudru' ? 'Ключ сохранён, но проверить его у Cloud.ru сейчас не удалось'
         : 'Ключ сохранён в зашифрованном виде', warn: data.checked === null && p === 'cloudru' };
@@ -108,6 +109,7 @@
       });
       if (!r.ok) throw new Error();
       delete items[p]; msg[p] = { text: 'Ключ удалён' };
+      window.dispatchEvent(new Event('model-access:changed'));
     } catch (e) {
       msg[p] = { text: 'Не удалось удалить ключ', warn: true };
     }

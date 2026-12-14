@@ -22,7 +22,8 @@ from agent.core import llm_key_gate as gate  # noqa: E402
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_KEY_MESSAGES_FILE", str(tmp_path / "absent.json"))
     agent = SimpleNamespace(process_query=AsyncMock(return_value={"message": "ответ агента"}),
                             _send_flow=AsyncMock(), AGENT_MODELS={})
     llmodel = SimpleNamespace(process_query=AsyncMock(return_value={"message": "ответ модели"}))

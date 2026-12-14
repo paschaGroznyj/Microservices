@@ -233,3 +233,22 @@ def test_background_request_cannot_spend_trial():
     g = run(gate.check_llm_key(db, user_id=5, agent_model="coder", allow_onboarding_trial=False))
     assert g.blocked
     db.pool.fetchval.assert_not_awaited()
+
+
+@pytest.fixture(autouse=True)
+def _no_local_copy(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_KEY_MESSAGES_FILE", str(tmp_path / "absent.json"))
+
+
+def test_external_copy(monkeypatch, tmp_path):
+    import json
+    p = tmp_path / "messages.json"
+    p.write_text(json.dumps({"web": "Web copy", "messenger": "Bot copy"}))
+    monkeypatch.setenv("LLM_KEY_MESSAGES_FILE", str(p))
+    assert gate.blocked_message(is_messenger=False, is_group=False) == "Web copy"
+    assert gate.blocked_message(is_messenger=True, is_group=False) == "Bot copy"
+    assert gate.blocked_message(is_messenger=True, is_group=True) == "Bot copy"
+    p.write_text('{')
+    assert gate.blocked_message(is_messenger=False, is_group=False) == gate.NO_LLM_KEY_MSG_WEB
+    p.write_text(json.dumps({"web": [], "messenger": " "}))
+    assert gate.blocked_message(is_messenger=True, is_group=True) == gate.NO_LLM_KEY_MSG_MESSENGER

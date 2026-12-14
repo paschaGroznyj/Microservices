@@ -20,7 +20,9 @@ ONBOARDING_SHARED_LLM_KEY=0 — отключить исключение для �
 """
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 import os
 from dataclasses import dataclass, field
 
@@ -28,20 +30,23 @@ from .user_secrets import LLMKey, resolve_cloud_llm_key
 
 log = logging.getLogger(__name__)
 
-# Тексты заглушки — на согласовании.
-NO_LLM_KEY_MSG_WEB = (
-    "🔑 Чтобы агент отвечал, добавьте личный ключ Cloud.ru: "
-    "Профиль → «Ключи API» → Cloud.ru. Запросы к моделям идут за счёт этого ключа."
-)
-NO_LLM_KEY_MSG_MESSENGER = (
-    "🔑 Для этого чата не задан ключ Cloud.ru, поэтому агент не отвечает. "
-    "Владелец чата может добавить его в веб-версии: Профиль → «Мессенджеры» → "
-    "настройки чата → «Ключ Cloud.ru»."
-)
-NO_LLM_KEY_MSG_GROUP = (
-    "🔑 Агент в этом чате не отвечает: для групповых чатов нужен ключ Cloud.ru, "
-    "а он пока не задан."
-)
+# Safe fallback when the external deployment copy is not installed.
+NO_LLM_KEY_MSG_WEB = "Для продолжения работы добавьте ключ Cloud.ru: [Ключи API](/#profile-cloudru)."
+NO_LLM_KEY_MSG_MESSENGER = "Для продолжения работы добавьте ключ Cloud.ru: /start → Ключи API → Cloud.ru."
+NO_LLM_KEY_MSG_GROUP = NO_LLM_KEY_MSG_MESSENGER
+
+
+def _configured_message(channel: str, fallback: str) -> str:
+    default = Path(__file__).resolve().parents[3] / "local-copy/llm-key-messages.ru.json"
+    path = os.getenv("LLM_KEY_MESSAGES_FILE", str(default))
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        value = data.get(channel) if isinstance(data, dict) else None
+        if isinstance(value, str) and value.strip() and len(value) <= 12000:
+            return value.strip()
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return fallback
 
 
 def required() -> bool:
@@ -117,9 +122,9 @@ def _model_needs_user_key(agent_model: str | None, models: dict | None) -> bool:
 
 
 def blocked_message(*, is_messenger: bool, is_group: bool) -> str:
-    if is_messenger and is_group:
-        return NO_LLM_KEY_MSG_GROUP
-    return NO_LLM_KEY_MSG_MESSENGER if is_messenger else NO_LLM_KEY_MSG_WEB
+    channel = "messenger" if is_messenger else "web"
+    fallback = NO_LLM_KEY_MSG_MESSENGER if is_messenger else NO_LLM_KEY_MSG_WEB
+    return _configured_message(channel, fallback)
 
 
 async def check_llm_key(db, *, user_id, agent_model: str | None = None, models: dict | None = None,

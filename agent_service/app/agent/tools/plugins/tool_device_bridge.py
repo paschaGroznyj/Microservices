@@ -50,10 +50,13 @@ def _clip(text: str) -> str:
     return text[:MAX_RETURN] + f'\n…[обрезано, всего {len(text)} символов]'
 
 
+_GATEWAY_REFUSED = re.compile(r'Gateway refused file transfer \(HTTP (\d{3})\)')
+
+
 _ERRORS = {
     401: 'сервисный ключ Device Bridge не принят gateway (проверь DEVICE_BRIDGE_SERVICE_TOKEN у agent_service и gateway)',
     404: 'устройство не найдено у этого пользователя',
-    409: 'устройство offline или на нём выключен переключатель «Allow agent commands» (для exec)',
+    409: 'устройство offline или на нём выключен «Доступ к компьютеру» или нужное разрешение (Команды, Файлы, Снимки экрана, Курсор)',
     422: 'неверные параметры команды',
     429: 'очередь команд устройства заполнена, повтори позже',
     503: 'Device Bridge недоступен (секрет не настроен или нет Redis)',
@@ -232,6 +235,13 @@ def _ownership_registry(*, create=False):
 _LOCAL_SOURCE_ERROR = ('local_path only accepts files previously downloaded through Device Bridge '
                        'for this user, with unchanged contents. Use workspace_id + workspace_path '
                        'or image_key instead.')
+
+
+def _png_size(content):
+    """Width and height from the PNG IHDR chunk, or None."""
+    if len(content) >= 24 and content[:8] == b'\x89PNG\r\n\x1a\n' and content[12:16] == b'IHDR':
+        return int.from_bytes(content[16:20], 'big'), int.from_bytes(content[20:24], 'big')
+    return None
 
 
 def _save_download(content, filename, owner):
@@ -509,7 +519,13 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
                             'Screenshot capture failed: no GUI or OS screen recording permission':
                                 'Скриншот отклонён Windows: нет разрешения захвата экрана или GUI.',
                             'Command execution is disabled on this device':
-                                'На устройстве выключен переключатель Allow agent commands.',
+                                'На устройстве выключен «Доступ к компьютеру».',
+                            'File operations are turned off on this device':
+                                'На устройстве выключено разрешение «Файлы».',
+                            'Screenshots are turned off on this device':
+                                'На устройстве выключено разрешение «Снимки экрана».',
+                            'Destination already exists; overwrite is forbidden':
+                                'Файл назначения уже существует, перезапись запрещена.',
                             'Path is outside the workspace folder':
                                 'Путь отклонён политикой: он вне рабочей папки устройства.',
                             'Path is inside a protected folder':
@@ -530,7 +546,14 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
                                 if prefix.endswith(':') and output.startswith(prefix):
                                     safe = message
                                     break
-                        raise _FileError(safe or 'Устройство отклонило файловую операцию. Проверь Allow agent commands и локальную политику файлов.')
+                        if safe is None and isinstance(output, str):
+                            # Client could not reach /api/device-transfers/: only the
+                            # numeric status is exposed, never the rest of the output.
+                            refused = _GATEWAY_REFUSED.fullmatch(output.strip())
+                            if refused:
+                                safe = (f'Шлюз отклонил передачу файла (HTTP {refused.group(1)}). '
+                                        'Проверь, что nginx пропускает /api/device-transfers/ без SSO.')
+                        raise _FileError(safe or 'Устройство отклонило файловую операцию. Проверь «Доступ к компьютеру», разрешения «Файлы» и «Снимки экрана» и локальную политику файлов.')
                     try:
                         metadata = json.loads(result['output'])
                     except (KeyError, TypeError, ValueError):
@@ -545,7 +568,15 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
                     content = await request('GET', ticket_path, binary=True)
                     _check_metadata(metadata, content)
                     filename = 'screenshot.png' if operation == 'screenshot' else path
-                    return _save_download(content, filename, owner)
+                    saved = _save_download(content, filename, owner)
+                    size = _png_size(content) if operation == 'screenshot' else None
+                    if size:
+                        # analyze_image may see a downscaled copy; control_pointer
+                        # needs pixels of THIS image (the physical screen).
+                        saved['width'], saved['height'] = size
+                        saved['hint'] += (f' control_pointer uses this image\'s pixels ({size[0]}x{size[1]}): '
+                                          'if an analysis reports a smaller size, convert via fractions.')
+                    return saved
                 finally:
                     # Best effort; the gateway TTL is a fallback if cleanup is unavailable.
                     try:
@@ -576,7 +607,7 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         image_key of a generated image. Factory /tmp/exec/workspaces/... paths
         are recognized as workspace sources and require verified ownership. URLs are not accepted. destination_path is on the
         device; relative paths use its configured workspace (no cwd override).
-        Requires Allow agent commands and the device's file policy. Existing
+        Requires «Доступ к компьютеру» + «Файлы» permissions and the device's file policy. Existing
         files are not overwritten; parent directory must exist. Ask the user
         before sending sensitive files or affecting their real computer.
         """
@@ -588,7 +619,7 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         """Get one file (maximum 10 MiB) from the user's desktop device.
 
         path is the device source path; relative paths use its configured
-        workspace, subject to Allow agent commands and local file policy.
+        workspace, subject to «Доступ к компьютеру» + «Файлы» permissions and local file policy.
         Access only files the user requested. Returns a local generated_files
         path, not binary content. Use send_file_to_user(path=...) to deliver it,
         or analyze_image(local_path=...) to inspect an image.
@@ -600,12 +631,82 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         """Capture the user's desktop screenshot (maximum 10 MiB).
 
         PRIVACY: may expose private windows, credentials and personal data.
-        Only capture when the user requests it. Requires client FULL mode,
-        Allow agent commands, a graphical desktop and OS capture permissions;
-        workspace-only mode refuses screenshots. Returns a local PNG path,
+        Only capture when the user requests it. Requires «Доступ к компьютеру» +
+        «Снимки экрана» permissions, a graphical desktop and OS capture
+        permission (older clients: Full mode). Returns a local PNG path,
         never binary/base64. Use analyze_image(local_path=...) to inspect it or
         send_file_to_user(path=...) to deliver it to the user.
         """
         return await _files(device_id, 'screenshot', timeout=timeout)
 
-    return [list_devices, run_on_device, send_file_to_device, get_file_from_device, capture_screenshot]
+    @tool
+    async def control_pointer(device_id: str, actions: list[dict], timeout: int = 40) -> str:
+        """Mouse and keyboard on the user's Windows desktop: move, click, drag, scroll, shortcuts, typing.
+
+        Use only for a task the user asked for, and look first: call
+        capture_screenshot and pick coordinates on that image. Coordinates are
+        physical screen pixels of the screenshot, (0,0) is the top-left corner
+        of the primary monitor. Requires "pointer" in list_devices capabilities
+        (the user enabled «Доступ к компьютеру» + «Мышь и клавиатура» in the client).
+
+        actions: 1..50 steps executed in order, at most 30 s in total:
+          {"op":"move","x":X,"y":Y,"duration_ms":0..3000}
+          {"op":"click","x"?:X,"y"?:Y,"button":"left|right|middle","count":1..3,"mods"?:"shift"}
+          {"op":"down"|"up","x"?:X,"y"?:Y,"button":...}
+          {"op":"drag","points":[[X,Y],...],"button"?:"left","smooth"?:bool,"duration_ms"?:0..10000,"mods"?:"ctrl"}
+              one press along 2..200 points (<=1000 per script), densely
+              interpolated; smooth=true draws a Catmull-Rom spline THROUGH the
+              points (curves, handwriting). Use it for any drawing/selection
+              drag instead of down/move/up.
+          {"op":"scroll","x"?:X,"y"?:Y,"dy":-50..50,"dx":-50..50,"mods"?:"ctrl"}  (dy>0 = up)
+          {"op":"wait","ms":0..5000}
+          {"op":"focus","title":"Paint"}  bring the window whose title matches
+              (exact, then suffix, then substring, case-insensitive) to the front
+          {"op":"position"}  returns the current cursor position
+          mods on click/drag/scroll: modifiers held during that step only
+              ("shift", "ctrl", "alt", "win", "ctrl+shift"): Shift+click to
+              extend a selection, Ctrl+click to add, Ctrl+scroll to zoom,
+              Shift+drag to constrain. Released automatically, even on abort.
+          {"op":"key","keys":"ctrl+z","count"?:1..20}  shortcut to the ACTIVE
+              window: modifiers ctrl/shift/alt/win + one key (a-z, 0-9, f1-f24,
+              enter, esc, tab, space, backspace, delete, insert, home, end,
+              pageup, pagedown, left/right/up/down, apps, plus, minus, comma,
+              period; X11 names Return, Page_Up, BackSpace, super also work).
+              Works in any keyboard layout. Do not use run_on_device
+              SendKeys for this: it does not reach modern apps.
+          {"op":"type","text":"..."}  types up to 500 characters into the
+              active window as Unicode (Cyrillic ok); "\n" = Enter, "\t" = Tab.
+        Before key/type, call focus and check foreground in the result: keys
+        go to whatever window is active. Keyboard steps refuse to run while the
+        user holds Ctrl/Alt/Shift/Win.
+        The result JSON has x, y, screen, scale (DPI factor) and foreground
+        (title of the active window): check it before drawing or clicking.
+        If the user moves the mouse, the script stops at once and pressed
+        buttons are released; do not retry against the user, ask instead.
+        Clicks do not reach windows running as administrator, UAC or the lock
+        screen. After acting, take a new screenshot to check the result."""
+        if not available:
+            return 'Устройства доступны только в веб-чате AuGent.'
+        try:
+            device_id = _identifier(device_id)
+        except _FileError as exc:
+            return 'Ошибка: ' + str(exc)
+        if not isinstance(actions, list) or not actions:
+            return 'Ошибка: actions должен быть непустым списком шагов.'
+        try:
+            t = max(1, min(int(timeout), 60))
+        except (TypeError, ValueError):
+            t = 40
+        body = {'user_id': owner, 'operation': 'pointer', 'timeout': t, 'actions': actions}
+        logger.info('device_bridge.pointer user=%s device=%s steps=%s', owner, device_id, len(actions))
+        data, err = await _request('POST', f'/internal/devices/{device_id}/commands',
+                                   json=body, timeout=t + 15)
+        if err:
+            return err
+        status, output = data.get('status'), str(data.get('output') or '')
+        if status == 'ok':
+            return 'status: ok' + ('\n' + _clip(output) if output else '')
+        return f'status: {status} | {_clip(output) or "устройство отклонило команду"}'
+
+    return [list_devices, run_on_device, send_file_to_device, get_file_from_device, capture_screenshot,
+            control_pointer]

@@ -451,7 +451,7 @@ STATEFUL_TOOLS = {
     "generate_omni_video", "check_omni_video_status",
     "generate_audio", "generate_music",
     "fetch_from_obs",
-    "list_devices", "run_on_device",
+    "list_devices", "run_on_device", "control_pointer",
 }
 
 _coerce_tool_result = coerce_tool_result

@@ -58,6 +58,13 @@ def test_blocked_web_sends_stub(env):
     assert msg["message"] == gate.NO_LLM_KEY_MSG_WEB and msg["is_from_bot"] and msg["loop"] is False
 
 
+def test_new_user_passes_to_agent(env):
+    """Новичок: гейт не блокирует, общий ключ из env, запрос уходит в process_query."""
+    env.use(gate.KeyGate({"user_id": 5}, None, False, "onboarding", None, is_new_user=True))
+    asyncio.run(main.handle_message(_web(loop=True), env.prod))
+    env.agent.process_query.assert_awaited_once()
+
+
 def test_blocked_model_mode(env):
     env.use(gate.KeyGate({}, None, True, "web", gate.NO_LLM_KEY_MSG_WEB))
     asyncio.run(main.handle_message(_web(type_query="model"), env.prod))

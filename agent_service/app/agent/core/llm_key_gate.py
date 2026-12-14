@@ -9,7 +9,14 @@
 - личный TG/MAX-чат: ключ этого чата (tg_<id> / max_<id>) у владельца чата;
 - автотриггер: ключ default автора триггера, если автор из веба.
 
-Выключатель: REQUIRE_USER_LLM_KEY=0 — прежнее поведение (общий ключ для всех).
+Исключение для новичков: пока у веб-пользователя не пройден онбординг
+(user_onboarding.demo_seen = false, тот же флаг demo, по которому показывается
+тур), первый запрос идёт на общем ключе из env. Иначе первый же ход упирался бы
+в заглушку: человек ещё не знает про «Ключи API». Работает только для веба
+(есть web user_id и строка в users); TG/MAX и автотриггеры не затрагивает.
+
+Выключатели: REQUIRE_USER_LLM_KEY=0 — прежнее поведение (общий ключ для всех);
+ONBOARDING_SHARED_LLM_KEY=0 — отключить исключение для новичков.
 """
 from __future__ import annotations
 
@@ -41,13 +48,43 @@ def required() -> bool:
     return os.getenv("REQUIRE_USER_LLM_KEY", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def onboarding_shared_allowed() -> bool:
+    """Разрешён ли бесплатный первый ход новичку на общем ключе из env."""
+    return os.getenv("ONBOARDING_SHARED_LLM_KEY", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+async def is_onboarding_pending(pool, uid) -> bool:
+    """У веб-пользователя ещё не пройден онбординг?
+
+    Источник флага тот же, что у тура: auth_service.users_tables.get_pending_whatsnew
+    показывает демо, если строки в user_onboarding нет ИЛИ demo_seen = false.
+    Ошибка чтения трактуется как «не новичок»: без явного флага бесплатный ход не даём.
+    """
+    if not pool or not onboarding_shared_allowed():
+        return False
+    try:
+        uid = int(uid)
+    except (TypeError, ValueError):
+        return False
+    if uid <= 0:
+        return False
+    try:
+        demo_seen = await pool.fetchval(
+            "SELECT demo_seen FROM user_onboarding WHERE user_id = $1", uid)
+    except Exception as e:
+        log.debug("llm_key_gate: onboarding lookup failed: %s", type(e).__name__)
+        return False
+    return not bool(demo_seen)
+
+
 @dataclass
 class KeyGate:
     owner: dict = field(default_factory=dict)
     key: LLMKey | None = None
     blocked: bool = False
-    reason: str = ""           # user | admin | shared_only | off | web | messenger | group
+    reason: str = ""           # user | admin | shared_only | onboarding | off | web | messenger | group
     message: str | None = None
+    is_new_user: bool = False  # пропущен по флагу онбординга: первый ход на общем ключе
 
 
 def _model_needs_user_key(agent_model: str | None, models: dict | None) -> bool:
@@ -95,5 +132,8 @@ async def check_llm_key(db, *, user_id, agent_model: str | None = None, models: 
         return KeyGate(owner, None, False, "off")
     is_group = is_messenger and str(tg_chat_id or "").startswith("-")
     reason = ("group" if is_group else "messenger") if is_messenger else "web"
+    if reason == "web" and await is_onboarding_pending(getattr(db, "pool", None), owner.get("user_id")):
+        # Новичок: ключа ещё нет, а онбординг не пройден. Первый запрос — на общем ключе.
+        return KeyGate(owner, None, False, "onboarding", None, is_new_user=True)
     return KeyGate(owner, None, True, reason,
                    blocked_message(is_messenger=is_messenger, is_group=is_group))

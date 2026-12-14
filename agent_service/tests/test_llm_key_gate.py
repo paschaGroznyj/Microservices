@@ -152,3 +152,51 @@ def test_key_read_error_blocks_non_admin():
     db.pool.fetchrow = AsyncMock(side_effect=RuntimeError("db down"))
     g = run(gate.check_llm_key(db, user_id=5, agent_model="coder"))
     assert g.blocked
+
+
+# ── Исключение для новичков: флаг онбординга ──────────────────────────────
+
+def _db_onb(demo_seen, secrets=None, chat_row=None):
+    """Как _db, плюс pool.fetchval для user_onboarding."""
+    db = _db(secrets, chat_row)
+    db.pool.fetchval = AsyncMock(return_value=demo_seen)
+    return db
+
+
+def test_new_user_web_gets_shared_key():
+    """Строки в user_onboarding нет (demo_seen = NULL) → первый ход на общем ключе."""
+    db = _db_onb(None)
+    g = run(gate.check_llm_key(db, user_id=5, agent_model="coder"))
+    assert not g.blocked and g.reason == "onboarding" and g.is_new_user and g.key is None
+
+
+def test_new_user_with_demo_seen_false_gets_shared_key():
+    db = _db_onb(False)
+    g = run(gate.check_llm_key(db, user_id=5, agent_model="coder"))
+    assert g.reason == "onboarding" and not g.blocked
+
+
+def test_onboarded_user_without_key_blocked():
+    db = _db_onb(True)
+    g = run(gate.check_llm_key(db, user_id=5, agent_model="coder"))
+    assert g.blocked and g.reason == "web" and not g.is_new_user
+
+
+def test_new_user_exception_switch_off(monkeypatch):
+    monkeypatch.setenv("ONBOARDING_SHARED_LLM_KEY", "0")
+    db = _db_onb(None)
+    g = run(gate.check_llm_key(db, user_id=5, agent_model="coder"))
+    assert g.blocked and g.reason == "web"
+
+
+def test_new_user_exception_does_not_touch_messenger():
+    db = _db_onb(None, chat_row={"chat_type": "private", "added_by_user_id": None})
+    g = run(gate.check_llm_key(db, user_id=42, is_max=True, tg_chat_id="42", agent_model="coder"))
+    assert g.blocked and g.reason == "messenger"
+
+
+def test_new_user_flag_read_error_is_not_newbie():
+    db = _db()
+    db.pool.fetchval = AsyncMock(side_effect=RuntimeError("db down"))
+    g = run(gate.check_llm_key(db, user_id=5, agent_model="coder"))
+    assert g.blocked and g.reason == "web"

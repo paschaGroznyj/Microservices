@@ -98,6 +98,9 @@ services:
       USER_SECRETS_KEYS: ${USER_SECRETS_KEYS:-}
 
       CLOUD_LLM_ACCESS_KEY: ${CLOUD_LLM_ACCESS_KEY}
+      # Временный режим без личного ключа Cloud.ru: доступна одна модель (тег/алиас), пусто — выкл.
+      KEYLESS_MODEL: ${KEYLESS_MODEL:-}
+      KEYLESS_TEXTS_FILE: ${KEYLESS_TEXTS_FILE:-/app/local-copy/keyless-model.ru.json}
 
 
       # RouterAPI (routerai.ru) — paid media provider for admin-only

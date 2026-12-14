@@ -304,6 +304,47 @@
   }
 
   // Окно настроек: модалка на ПК, шторка на мобиле. Поля сохраняют прежние id/data-*.
+  function refreshAccess(group) {
+    var generation = (group._accessGeneration || 0) + 1;
+    group._accessGeneration = generation;
+    var buttons = group.querySelectorAll('[data-model]');
+    var note = group.parentNode.querySelector('[data-access-note]');
+    function disableAll(text) {
+      buttons.forEach(function (b) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); b.classList.add('is-locked'); });
+      if (note) note.textContent = text;
+    }
+    disableAll(group.dataset.chatId ? 'Проверка доступа к моделям…' : 'Сначала сохраните чат: доступ определяется его собственными ключами.');
+    if (!group.dataset.chatId) return;
+    fetch('/api/model-access?' + new URLSearchParams({ messenger: group.dataset.messenger, chat_id: group.dataset.chatId }), { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('access'); return r.json(); })
+      .then(function (access) {
+        if (!group.isConnected || group._accessGeneration !== generation) return;
+        if (!access || !['keyless', 'user', 'personal', 'admin', 'off'].includes(access.mode)
+            || (access.locked != null && !Array.isArray(access.locked))
+            || (access.mode === 'keyless' && (typeof access.model !== 'string' || !access.model.trim()))) throw new Error('access');
+        var label = access.keyless_label || access.label || access.model;
+        buttons.forEach(function (b) {
+          var tags = JSON.parse(b.dataset.modelTags).map(function (tag) { return String(tag || '').trim().toLowerCase(); });
+          var locked = access.mode === 'keyless'
+            ? tags.indexOf(access.model.trim().toLowerCase()) < 0
+            : (access.locked || []).some(function (tag) { return tags.indexOf(String(tag).trim().toLowerCase()) >= 0; });
+          b.disabled = locked;
+          b.setAttribute('aria-disabled', String(locked));
+          b.classList.toggle('is-locked', locked);
+          b.title = locked ? 'Добавьте ключ для этого чата' + (access.mode === 'keyless' ? ' или выберите ' + label : '') : '';
+        });
+        if (note) note.textContent = access.mode === 'keyless'
+          ? '🔒 Без ключа доступен ' + label + '. Для других моделей добавьте ключ именно для этого чата. Ключи веб-профиля и других чатов не используются.'
+          : 'Доступ определяется ключами этого чата, независимо от веб-профиля и других чатов.';
+      }).catch(function () {
+        if (group.isConnected && group._accessGeneration === generation) disableAll('Не удалось проверить доступ. Откройте настройки чата повторно.');
+      });
+  }
+
+  window.addEventListener('model-access:changed', function () {
+    document.querySelectorAll('[data-model-access]').forEach(refreshAccess);
+  });
+
   // o: { modalId, platform ('tg'|'max'), editing, form, models, toolsContent, schedule, trCount, sub, isSheet }
   function modalHtml(o) {
     var f = o.form, ed = o.editing, t = chatType(ed || f.chat_id);
@@ -319,7 +360,7 @@
           '<input class="tgc-input" id="tgc-chatid" type="text" inputmode="numeric" autocomplete="off" placeholder="-1004313379449 или 123456789" value="' + esc(f.chat_id) + '"/>' +
           '<span class="tgx-hint">С минусом — группа, без минуса — личный чат</span></label>';
     var seg = (o.models || []).map(function (m) {
-      return '<button type="button" class="tgx-sb' + (m.id === f.agent_model ? ' is-on' : '') + '" data-model="' + esc(m.id) + '" style="--m:' + m.accent + '" role="radio" aria-checked="' + (m.id === f.agent_model) + '">' + mdlSvg(m) + '<span>' + esc(m.label) + '</span></button>';
+      return '<button type="button" class="tgx-sb' + (m.id === f.agent_model ? ' is-on' : '') + ' is-locked" disabled aria-disabled="true" data-model="' + esc(m.id) + '" data-model-tags="' + esc(JSON.stringify([m.id, m.setting_key].concat(m.aliases || []))) + '" style="--m:' + m.accent + '" role="radio" aria-checked="' + (m.id === f.agent_model) + '">' + mdlSvg(m) + '<span>' + esc(m.label) + '</span></button>';
     }).join('');
     var tr = TRIG.find(function (x) { return x[0] === f.trigger_mode; }) || TRIG[0];
     var trSeg = TRIG.map(function (x) {
@@ -338,7 +379,7 @@
       '<label class="tgx-fl"><span class="tgx-lb">Имя агента</span>' +
         '<input class="tgc-input" id="tgc-agentname" type="text" placeholder="AuGent по умолчанию" value="' + esc(f.agent_name || '') + '"/>' +
         '<span class="tgx-hint">Так агент представляется в чате</span></label>' +
-      '<div class="tgx-fl"><span class="tgx-lb">Модель</span><div class="tgx-seg" role="radiogroup" aria-label="Модель">' + seg + '</div></div>' +
+      '<div class="tgx-fl"><span class="tgx-lb">Модель</span><div class="tgx-seg" data-model-access data-messenger="' + esc(o.platform) + '" data-chat-id="' + esc(ed || '') + '" role="radiogroup" aria-label="Модель">' + seg + '</div><span class="tgx-hint" data-access-note role="status">Проверка доступа к моделям…</span></div>' +
       '<div class="tgx-fl"><span class="tgx-lb">Инструменты</span>' +
         '<div class="tgc-dd tgx-dd" id="tgc-dd-tools"><button class="tgc-dd-toggle tgx-ddt" type="button" aria-haspopup="menu">' +
           '<span class="tgc-dd-value">' + toolsValueHtml(f.selected_tools) + '</span><span class="tgx-ddt-ch">' + IC.chev + '</span></button>' +
@@ -376,6 +417,7 @@
   }
   // Дополнительные контролы окна. h: { step(d) -> новое значение, del(), sub(bool) }
   function bindModal(ov, h) {
+    ov.querySelectorAll('[data-model-access]').forEach(refreshAccess);
     fitPrompt(ov);
     ov.querySelectorAll('[data-step]').forEach(function (b) {
       b.addEventListener('click', function () { var v = h.step(+b.dataset.step); var el = ov.querySelector('[data-ctx]'); if (el) el.textContent = v; });

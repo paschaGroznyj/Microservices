@@ -369,9 +369,12 @@ class RequestScopedModels(MutableMapping):
     Запись и удаление идут в общий словарь (тесты подменяют модели).
     """
 
-    def __init__(self, base: dict[str, Any], key_getter: Callable[[], Any]):
+    def __init__(self, base: dict[str, Any], key_getter: Callable[[], Any],
+                 redirect_getter: Callable[[], Any] | None = None):
         self._base = base
         self._key_getter = key_getter
+        # режим без ключа (core/keyless.py): любая модель запроса -> бесключевая
+        self._redirect_getter = redirect_getter
 
     def _key(self):
         try:
@@ -379,7 +382,19 @@ class RequestScopedModels(MutableMapping):
         except Exception:
             return None
 
+    def _redirect(self, tag):
+        if self._redirect_getter is None:
+            return tag
+        try:
+            target = self._redirect_getter()
+        except Exception:
+            return tag
+        if target and target != tag and target in self._base and tag in self._base:
+            return target
+        return tag
+
     def __getitem__(self, tag):
+        tag = self._redirect(tag)
         llm = self._base[tag]
         key = self._key()
         if key is None:

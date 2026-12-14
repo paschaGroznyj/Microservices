@@ -1,3 +1,6 @@
+import os
+os.environ['OPENBLAS_NUM_THREADS'] = '1'
+from gw_shared.model_access import access_params, fetch_access
 # gateway/app.py
 from fastapi import FastAPI, HTTPException, Request, Depends, Form, Cookie, Response, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -1981,7 +1984,8 @@ async def get_graph_nodes(request: Request):
 
 
 @app.get("/api/models")
-async def get_agent_models(request: Request):
+async def get_agent_models(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     """Каталог моделей агента с описаниями и SVG (для ModelPicker) + проверка доступности agent_service.
 
     Ходит напрямую в /internal/models сервиса agent_service.
@@ -1991,9 +1995,11 @@ async def get_agent_models(request: Request):
     if not user:
         raise HTTPException(status_code=401, detail="Not authenticated")
     agent_url = SERVICES['agent_service']['url']
+    params = await access_params(request, user, app.state.http_client, SERVICES["chats"]["url"])
     try:
         resp = await app.state.http_client.get(
             f"{agent_url}/internal/models",
+            params=params,
             timeout=5.0,
         )
         if resp.status_code != 200:
@@ -2007,15 +2013,27 @@ async def get_agent_models(request: Request):
                 "agent_available": False,
                 "default_model": data.get("default_model") or "coder",
                 "models": [],
+                "access": data.get("access"),
             }
         run_status.register_setting_models(models)
         return {
             "agent_available": bool(data.get("agent_available", True)),
             "default_model": data.get("default_model") or models[0].get("id") or "coder",
             "models": models,
+            "access": data.get("access"),
         }
     except (httpx.RequestError, ValueError):
         return {"agent_available": False, "default_model": "coder", "models": []}
+
+
+@app.get("/api/model-access")
+async def get_model_access(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    user = await get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return await fetch_access(request, user, app.state.http_client,
+                              SERVICES["chats"]["url"], SERVICES["agent_service"]["url"])
 
 
 @app.get("/api/providers/status/stream")

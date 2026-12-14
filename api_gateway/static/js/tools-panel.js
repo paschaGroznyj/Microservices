@@ -684,6 +684,7 @@ class ModelPickerClass {
     this._selected            = localStorage.getItem(MP_STORAGE_KEY) ?? 'coder';
     this._defaultModel        = 'coder';
     this._models              = [];
+    this._access              = null;
     this._idToSetting         = { ...MP_BASE_ID_TO_SETTING };
     this._settingToId         = { ...MP_BASE_SETTING_TO_ID };
     this._pendingSettingModel = null;
@@ -703,6 +704,25 @@ class ModelPickerClass {
 
   getModel() { return this._selected; }
   getModels() { return this._models; }
+
+  _isLocked(model) {
+    if (!model || !this._access || this._agentAvailable !== true) return true;
+    const tags = [model.id, model.setting_key, ...(model.aliases || [])]
+      .map(x => String(x || '').trim().toLowerCase());
+    if (this._access.mode === 'keyless') {
+      return !tags.includes(String(this._access.model || '').trim().toLowerCase());
+    }
+    return model.locked === true || (this._access.locked || [])
+      .some(x => tags.includes(String(x).trim().toLowerCase()));
+  }
+
+  _accessHint(model) {
+    const label = this._access?.keyless_label || this._access?.label || this._access?.model;
+    const stored = model?.id === this._selected ? 'Сохранённый выбор недоступен. ' : '';
+    return stored + (this._access?.mode === 'keyless' && label
+      ? `🔒 Добавьте API-ключ в профиле или выберите ${label}`
+      : '🔒 Добавьте API-ключ в профиле');
+  }
 
   /**
    * Доступен ли agent_service по результатам запроса /api/models.
@@ -783,11 +803,13 @@ class ModelPickerClass {
     if (!force && this._models.length > 0 && this._agentAvailable === true) {
       return true;
     }
-    if (this._modelsReq) return this._modelsReq;
+    if (this._modelsReq) return force ? this._modelsReq.then(() => this.loadModels(true)) : this._modelsReq;
 
+    this._access = null;
+    if (this._panel) this._renderPanelContent(this._panel);
     this._modelsReq = (async () => {
       try {
-        const resp = await fetch(MP_MODELS_URL, { credentials: 'same-origin' });
+        const resp = await fetch(MP_MODELS_URL, { credentials: 'same-origin', cache: 'no-store' });
         if (!resp.ok) throw new Error('status ' + resp.status);
         const data = await resp.json();
         const models = Array.isArray(data?.models) ? data.models : [];
@@ -799,6 +821,13 @@ class ModelPickerClass {
           return false;
         }
 
+        const access = data.access;
+        if (!access || !['keyless', 'user', 'personal', 'admin', 'off'].includes(access.mode)
+            || (access.locked != null && !Array.isArray(access.locked))
+            || (access.mode === 'keyless' && (typeof access.model !== 'string' || !access.model.trim()))) {
+          throw new Error('Invalid model access');
+        }
+        this._access = access;
         this._models = models;
         window.__MP_MODELS = models;
         this._defaultModel = data.default_model || models[0]?.id || 'coder';
@@ -813,10 +842,7 @@ class ModelPickerClass {
         const resolvedSel = this._settingToId[String(this._selected || '').trim().toLowerCase()] || this._selected;
         if (models.some(x => x.id === resolvedSel)) {
           this._selected = resolvedSel;
-        } else {
-          this._selected = this._defaultModel;
         }
-        localStorage.setItem(MP_STORAGE_KEY, this._selected);
 
         this._setAgentAvailable(true);
         this._syncAllBtns();
@@ -975,6 +1001,7 @@ class ModelPickerClass {
 
   /* Проставляет состояние бейджа в уже отрисованной опции панели. */
   _applyProviderBadge(optEl, prov) {
+    if (optEl.disabled) return;
     const badge = optEl.querySelector('.mp-option-status');
     if (!badge) return;
     const label = badge.querySelector('.mp-status-label');
@@ -1083,6 +1110,7 @@ class ModelPickerClass {
 
   _renderPanelContent(panel) {
     if (!panel) return;
+    panel.classList.toggle('mp-panel--keyless', this._access?.mode === 'keyless');
     if (this._agentAvailable === false || this._models.length === 0) {
       const msg = this._agentAvailable === false
         ? 'Сервис агента недоступен. Отправка запросов временно заблокирована.'
@@ -1103,13 +1131,13 @@ class ModelPickerClass {
     panel.innerHTML = `
       <div class="mp-panel-title">Выбор модели</div>
       ${this._models.map(m => `
-        <button class="mp-option${m.id === this._selected ? ' mp-option--active' : ''}"
-                data-model="${m.id}" style="--mp-accent:${m.accent || '#10a37f'}" type="button">
+        <button class="mp-option${m.id === this._selected ? ' mp-option--active' : ''}${this._isLocked(m) ? ' mp-option--locked' : ''}"
+                ${this._isLocked(m) ? 'disabled aria-disabled="true"' : ''} data-model="${m.id}" style="--mp-accent:${m.accent || '#10a37f'}" type="button">
           <span class="mp-option-icon">${m.svg || m.svgSm || MP_FALLBACK_ICON_SM}</span>
           <span class="mp-option-info">
             <span class="mp-option-label">${m.label}</span>
-            <span class="mp-option-hint">${m.hint || ''}</span>
-            <span class="mp-option-status" data-state="unknown">
+            <span class="mp-option-hint">${this._isLocked(m) ? this._accessHint(m).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])) : (m.hint || '')}</span>
+            <span class="mp-option-status" data-state="unknown" ${this._isLocked(m) ? 'hidden' : ''}>
               <span class="mp-status-dot"></span>
               <span class="mp-status-label">Проверка…</span>
             </span>
@@ -1149,14 +1177,13 @@ class ModelPickerClass {
     this._storedTrigger = triggerBtn;
     triggerBtn.classList.add('active');
 
-    if (this._models.length === 0 || this._agentAvailable !== true) {
+    // Права могли измениться в другой вкладке: сверяем при каждом открытии.
+    {
       this.loadModels(true).then(() => {
         if (this._panel === panel && this._storedTrigger) {
           requestAnimationFrame(() => this._position(panel, this._storedTrigger));
         }
       });
-    } else {
-      this._refreshPanelBadges();
     }
 
     requestAnimationFrame(() => this._position(panel, triggerBtn));
@@ -1187,6 +1214,8 @@ class ModelPickerClass {
 
   _select(modelId) {
     const key = String(modelId || '').trim();
+    const model = this._models.find(m => m.id === (this._settingToId[key.toLowerCase()] || key));
+    if (this._isLocked(model)) return;
     this._selected = this._settingToId[key.toLowerCase()] || key;
     localStorage.setItem(MP_STORAGE_KEY, this._selected);
     this._syncAllBtns();
@@ -1272,3 +1301,5 @@ class ModelPickerClass {
 
 window.__MP_MODELS = [];
 window.ModelPicker = new ModelPickerClass();
+
+window.addEventListener('model-access:changed', () => window.ModelPicker.loadModels(true));

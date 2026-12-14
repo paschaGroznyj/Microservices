@@ -983,7 +983,8 @@ class HarnessAgent:
             builder_overrides=globals(),
         )
         # личный ключ cloud.ru запроса (ctx "cloud_llm_key") подменяет модели на лету
-        self.AGENT_MODELS = RequestScopedModels(_base_models, lambda: self._ctx_get("cloud_llm_key"))
+        self.AGENT_MODELS = RequestScopedModels(_base_models, lambda: self._ctx_get("cloud_llm_key"),
+                                                lambda: self._ctx_get("keyless_model"))
         self.services = {"parsers": {"url": f"http://parsers_service:{PORT_PARSERS_SERVICE}",}}
         # Память: последние 10 сообщений (5 пар human/ai)
         self._memories: Dict[str, ConversationBufferWindowMemory] = {}
@@ -1464,6 +1465,10 @@ class HarnessAgent:
 
         Нет ключа (или вне запроса: оркестратор групп, фон без ctx) — общий ключ.
         """
+        keyless_model = self._ctx_get("keyless_model")
+        if keyless_model:
+            # без личного ключа служебные вызовы идут в ту же бесключевую модель
+            return [self.AGENT_MODELS[keyless_model]]
         chain = [self.llm_lite, *getattr(self, "llm_lite_fallbacks", [])]
         return lite_chain_for_key(chain, self._ctx_get("cloud_llm_key"))
 
@@ -1703,8 +1708,16 @@ class HarnessAgent:
         except Exception as e:
             logging.warning(f"[cloud_llm_key] не удалось прочитать ключ: {type(e).__name__}")
             key = None
-        self._request_ctx.set({**(self._request_ctx.get() or {}), "cloud_llm_key": key})
-        log_event("agent.llm_key", source="user" if key else "shared")
+        keyless_model = None
+        if self._ctx_get("gateway_target") != "mobile":
+            try:
+                from .core.keyless import request_keyless_model
+                keyless_model = request_keyless_model(self._ctx_get("media_key_owner"), key is not None)
+            except Exception as e:
+                logging.warning(f"[keyless] не удалось определить режим: {type(e).__name__}")
+        self._request_ctx.set({**(self._request_ctx.get() or {}), "cloud_llm_key": key,
+                               "keyless_model": keyless_model})
+        log_event("agent.llm_key", source="user" if key else "shared", keyless=keyless_model)
         return key is not None
 
     def _ctx_get(self, key: str, default=None):
@@ -2115,13 +2128,6 @@ class HarnessAgent:
             agent_model = resolve_model_tag(agent_model, self.AGENT_MODELS)
             # Сохраняем разрешённый alias до запуска фоновых служебных вызовов.
             self._request_ctx.set({**self._request_ctx.get(), "resolved_agent_model": agent_model})
-            model_spec = get_model_spec(agent_model, self.AGENT_MODELS)
-            llm = self.AGENT_MODELS[agent_model]
-            real_agent_model = get_real_model_name(llm)
-            log_event('agent.model', alias=agent_model, model=real_agent_model)
-            # Текущая модель нужна субагентам для корректного выбора LLM
-            # при изолированном запуске через call_subagent.
-            self.current_agent_model = agent_model
  
             final_response = ""
             used_tools = []
@@ -2148,17 +2154,6 @@ class HarnessAgent:
             last_iter_in = 0     # размер промпта последней итерации = текущий контекст
             total_output_tokens = 0
             total_cache = {"cache_read_tokens": 0, "cache_creation_tokens": 0}
-            # Явные точки кеша нужны только ChatAnthropic; OpenAI-совместимые
-            # провайдеры кешируют стабильный префикс сами (X-Enable-Prompt-Cache + x-session-id).
-            use_cache_control = bool(
-                getattr(model_spec, "provider", "") == "anthropic"
-                and getattr(model_spec, "prompt_cache", False)
-            )
-            openai_cache_headers = (
-                build_openai_cache_headers(chat_id=chat_id, model_tag=agent_model)
-                if getattr(model_spec, "provider", "") == "openai" and getattr(model_spec, "prompt_cache", False)
-                else None
-            )
 
             preset = CONTEXT_PRESETS.get(context_size, CONTEXT_PRESETS["medium"])
             limit_mem = preset["limit_mem"]
@@ -2183,7 +2178,30 @@ class HarnessAgent:
                                        messenger_chat_id=tg_chat_id)})
             # личный ключ cloud.ru того же владельца: без него — общий CLOUD_LLM_ACCESS_KEY
             await self._apply_cloud_llm_key()
+            if self._ctx_get("keyless_model"):
+                # без личного ключа доступна одна модель (core/keyless.py)
+                agent_model = self._ctx_get("keyless_model")
+                self._request_ctx.set({**self._request_ctx.get(), "resolved_agent_model": agent_model})
+            model_spec = get_model_spec(agent_model, self.AGENT_MODELS)
             llm = self.AGENT_MODELS[agent_model]
+            real_agent_model = get_real_model_name(llm)
+            log_event('agent.model', alias=agent_model, model=real_agent_model)
+            # Текущая модель нужна субагентам для корректного выбора LLM
+            # при изолированном запуске через call_subagent.
+            self.current_agent_model = agent_model
+
+            # Явные точки кеша нужны только ChatAnthropic; OpenAI-совместимые
+            # провайдеры кешируют стабильный префикс сами (X-Enable-Prompt-Cache + x-session-id).
+            use_cache_control = bool(
+                getattr(model_spec, "provider", "") == "anthropic"
+                and getattr(model_spec, "prompt_cache", False)
+            )
+            openai_cache_headers = (
+                build_openai_cache_headers(chat_id=chat_id, model_tag=agent_model)
+                if getattr(model_spec, "provider", "") == "openai" and getattr(model_spec, "prompt_cache", False)
+                else None
+            )
+
             if initiated:
                 # владелец воркспейсов триггера (create_workspace, workspace_access)
                 _trig_chat_owner = (await _resolve_messenger_owner(self.db, tg_chat_id, is_telegram)
@@ -2399,6 +2417,9 @@ class HarnessAgent:
                     )
                 )
 
+            if self._ctx_get("keyless_model"):
+                from .core.keyless import system_prompt_block
+                messages.append(SystemMessage(content=system_prompt_block(self._ctx_get("keyless_model"))))
             messages.append(SystemMessage(content="🕒 ТЕКУЩИЙ КОНТЕКСТ:\n" + "\n".join(dynamic_parts)))
 
             messages += [

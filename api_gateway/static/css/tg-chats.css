@@ -848,3 +848,33 @@
 [data-theme="dark"] .tgx-how{background:color-mix(in srgb,var(--accent) 11%,#1f1f1f);border-color:color-mix(in srgb,var(--accent) 28%,var(--border))}
 [data-theme="dark"] .tgx-how-ol code{background:rgba(255,255,255,.12)}
 [data-theme="dark"] .tgx-how-ol li::marker{color:color-mix(in srgb,var(--text-primary) 70%,transparent)}
+
+.tgx-sb.is-locked,
+.tgx-sb.is-locked:hover {
+  opacity: 1;
+  color: var(--text-primary);
+  cursor: not-allowed;
+}
+.tgx-sb.is-locked span::before { content: "🔒 "; font-size: .75em; }
+[data-access-note] { display: block; margin-top: 8px; line-height: 1.5; }
+
+[data-model-access] {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  gap: 4px;
+}
+[data-model-access] .tgx-sb {
+  flex: 0 0 auto;
+  width: max-content;
+  min-width: max-content;
+  padding-inline: 9px;
+}
+[data-model-access] .tgx-sb span { overflow: visible; text-overflow: clip; }
+[data-access-note] { color: var(--text-primary); }
+.tgx-fl:has([data-model-access] .is-on.is-locked) [data-access-note]::after {
+  content: "Сохранённый выбор недоступен. Настройка сохранена и не меняется автоматически: добавьте ключ или выберите доступную модель.";
+  display: block;
+  margin-top: 6px;
+  font-weight: 600;
+}

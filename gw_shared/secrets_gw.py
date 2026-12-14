@@ -108,8 +108,8 @@ def chat_secret_name(platform: str, chat_id: str) -> str:
     return name
 
 
-async def _own_private_chat(uid: int, platform: str, chat_id: str) -> str:
-    """Чат — активный личный чат этого пользователя. Иначе 404/400. Возвращает имя ключа."""
+async def _own_chat(uid: int, platform: str, chat_id: str) -> str:
+    """Чат — активный чат этого пользователя (личный или группа). Иначе 404/400. Возвращает имя ключа."""
     if platform not in _PLATFORMS or not _CID_RE.match(str(chat_id).strip().lower()):
         raise HTTPException(status_code=404, detail="Чат не найден")
     if not _chats_url:
@@ -126,15 +126,13 @@ async def _own_private_chat(uid: int, platform: str, chat_id: str) -> str:
     row = next((c for c in chats if str(c.get("chat_id")) == str(chat_id).strip()), None)
     if not row:
         raise HTTPException(status_code=404, detail="Чат не найден")
-    if (row.get("chat_type") or "private") != "private":
-        raise HTTPException(status_code=400, detail="Ключ можно задать только для личного чата")
     return chat_secret_name(platform, chat_id)
 
 
 @router.get("/api/messengers/{platform}/chats/{chat_id}/key")
 async def chat_key_get(platform: str, chat_id: str, request: Request):
     uid = await _user_id(request)
-    name = await _own_private_chat(uid, platform, chat_id)
+    name = await _own_chat(uid, platform, chat_id)
     resp = await _call("list", {"user_id": uid})
     if resp.status_code != 200:
         return resp
@@ -150,7 +148,7 @@ async def chat_key_set(platform: str, chat_id: str, request: Request):
     secret = data.get("secret")
     if not isinstance(secret, str) or not secret.strip():
         raise HTTPException(status_code=400, detail="Пустой ключ")
-    name = await _own_private_chat(uid, platform, chat_id)
+    name = await _own_chat(uid, platform, chat_id)
     return await _call("set", {"user_id": uid, "provider": CHAT_KEY_PROVIDER, "name": name,
                                "secret": secret})
 
@@ -158,5 +156,5 @@ async def chat_key_set(platform: str, chat_id: str, request: Request):
 @router.delete("/api/messengers/{platform}/chats/{chat_id}/key")
 async def chat_key_delete(platform: str, chat_id: str, request: Request):
     uid = await _user_id(request)
-    name = await _own_private_chat(uid, platform, chat_id)
+    name = await _own_chat(uid, platform, chat_id)
     return await _call("delete", {"user_id": uid, "provider": CHAT_KEY_PROVIDER, "name": name})

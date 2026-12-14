@@ -427,7 +427,7 @@
         '<input class="tgc-input" id="tgc-agentname" type="text" placeholder="AuGent по умолчанию" value="' + esc(f.agent_name || '') + '"/>' +
         '<span class="tgx-hint">Так агент представляется в чате</span></label>' +
       '<div class="tgx-fl"><span class="tgx-lb">Модель</span><div class="tgx-seg" role="radiogroup" aria-label="Модель">' + seg + '</div></div>' +
-      (ed && t === 'private' && o.platform ? keyHtml(o.platform, ed) : '') +
+      (ed && o.platform ? keyHtml(o.platform, ed) : '') +
       '<div class="tgx-fl"><span class="tgx-lb">Инструменты</span>' +
         '<div class="tgc-dd tgx-dd" id="tgc-dd-tools"><button class="tgc-dd-toggle tgx-ddt" type="button" aria-haspopup="menu">' +
           '<span class="tgc-dd-value">' + toolsValueHtml(f.selected_tools) + '</span><span class="tgx-ddt-ch">' + IC.chev + '</span></button>' +

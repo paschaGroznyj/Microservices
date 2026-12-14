@@ -95,7 +95,7 @@ def trigger_workspace_owner(owner, messenger_owner_id=None) -> int | None:
 
 
 async def _resolve_messenger_owner(db, tg_chat_id: str, is_telegram: bool) -> int | None:
-    """Возвращает web user_id владельца личного TG/MAX чата (added_by_user_id) или None."""
+    """Возвращает web user_id владельца TG/MAX чата (added_by_user_id) или None."""
     if not tg_chat_id or not db or not db.pool:
         return None
     table = "telegram_chats" if is_telegram else "max_chats"
@@ -104,7 +104,7 @@ async def _resolve_messenger_owner(db, tg_chat_id: str, is_telegram: bool) -> in
             row = await conn.fetchrow(
                 f"SELECT chat_type, added_by_user_id FROM {table} WHERE chat_id = $1",
                 str(tg_chat_id))
-        if row and row["chat_type"] == "private" and row["added_by_user_id"]:
+        if row and row["added_by_user_id"]:
             return int(row["added_by_user_id"])
     except Exception as e:
         logging.warning(f"[_resolve_messenger_owner] не удалось резолвить владельца {tg_chat_id}: {e}")

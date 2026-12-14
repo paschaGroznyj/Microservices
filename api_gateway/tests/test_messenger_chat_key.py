@@ -59,9 +59,18 @@ def test_max_delete(env):
     assert up.post.await_args.kwargs["json"] == {"user_id": 5, "provider": "cloudru", "name": "max_777"}
 
 
-@pytest.mark.parametrize("plat,cid,code", [("tg", "999", 404), ("tg", "-100500", 400),
+def test_group_chat_key_allowed(env):
+    c, up = env
+    r = c.put("/api/messengers/tg/chats/-100500/key", json={"secret": KEY})
+    assert r.status_code == 200
+    url, kw = up.post.await_args.args[0], up.post.await_args.kwargs
+    assert url == "http://auth/profile/secrets/set"
+    assert kw["json"] == {"user_id": 5, "provider": "cloudru", "name": "tg_-100500", "secret": KEY}
+
+
+@pytest.mark.parametrize("plat,cid,code", [("tg", "999", 404), ("tg", "-100999", 404),
                                            ("vk", "123", 404), ("tg", "1;drop", 404)])
-def test_foreign_group_or_bad(env, plat, cid, code):
+def test_foreign_or_bad(env, plat, cid, code):
     c, up = env
     assert c.put(f"/api/messengers/{plat}/chats/{cid}/key", json={"secret": KEY}).status_code == code
     up.post.assert_not_called()

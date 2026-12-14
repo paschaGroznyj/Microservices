@@ -125,6 +125,15 @@ def test_tg_group_blocked_unless_admin():
     assert not g.blocked and g.reason == "admin"
 
 
+def test_tg_group_uses_key_of_owner_who_added_group():
+    # Вся группа сидит на ключе добавившего эту группу (user_id=5, ключ tg_-100500)
+    db = _db({(5, "tg_-100500"): True}, chat_row={"chat_type": "group", "added_by_user_id": 5})
+    # Рядовой участник группы пишет в группу:
+    g = run(gate.check_llm_key(db, user_id=99999, is_telegram=True, tg_chat_id="-100500", agent_model="coder"))
+    assert not g.blocked and g.reason == "user"
+    assert db.calls == [(5, "cloudru", "tg_-100500")]
+
+
 def test_max_private_chat_key():
     db = _db({(9, "max_42"): True}, chat_row={"chat_type": "private", "added_by_user_id": 9})
     g = run(gate.check_llm_key(db, user_id=42, is_max=True, tg_chat_id="42", agent_model="coder"))

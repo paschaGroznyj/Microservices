@@ -28,6 +28,7 @@ APIRouter, Form, File, UploadFile)
 from fastapi.responses import StreamingResponse
 from agent.event_loop import HarnessAgent
 from agent.not_loop import LLModel
+from agent.core.llm_key_gate import check_llm_key
 from langchain.schema import HumanMessage, SystemMessage
 from agent.core.config import (KAFKA_BROKER, PORT_PM_AGENT, 
 PORT_PARSERS_SERVICE, PORT_GATEWAY_PORT,
@@ -333,8 +334,25 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
         # process_query НЕ вызывается. Если Haiku в JSON вернёт call_agent=true,
         # ниже (после парсинга) переключаем Redis-режим на agent (режим X:
         # Haiku всё равно отвечает этим же ответом «подключаю агента»).
+        # Ключ моделей — до первого вызова модели: без личного ключа cloud.ru (и не админ)
+        # в чат уходит заглушка, process_query (event_loop / not_loop) не вызывается.
+        # Mobile (lite-оркестратор) и тики самоцикла пока идут на общем ключе.
+        key_gate = None
+        if not is_mobile and not loop_tick:
+            _msg_init = tg_initiated and (is_telegram or is_max)
+            key_gate = await check_llm_key(
+                db, user_id=user_id, agent_model=agent_model,
+                models=getattr(agent, "AGENT_MODELS", None),
+                is_telegram=is_telegram, is_max=is_max, initiated=_msg_init,
+                trigger_owner=payload.get("trigger_owner") if _msg_init else None,
+                tg_chat_id=tg_chat_id)
+            log_event("agent.llm_key_gate", reason=key_gate.reason, blocked=key_gate.blocked)
         is_lite = is_mobile and agent_tier == "lite"
-        if is_lite:
+        if key_gate is not None and key_gate.blocked:
+            response = {}
+            response_text = key_gate.message
+            loop_flag = False  # самоцикл без ключа не заводим
+        elif is_lite:
             response = {}
             lite_raw = await run_lite(text, persona=mobile_persona)
             lite_parsed = parse_mobile_response(lite_raw)

@@ -91,12 +91,12 @@ UNIVERSAL_TOOLS: set[str] = {
 # pm_research НАМЕРЕННО не описан — категория будет убрана.
 TOOL_DESCRIPTIONS: dict[str, str] = {
     # --- plugins ---
-    "list_devices": "Список десктоп-устройств пользователя (Device Bridge): id, ОС, online, разрешён ли exec.",
-    "run_on_device": "Выполняет shell-команду, показывает текст или пингует устройство пользователя через Device Bridge.",
-    "send_file_to_device": "Отправляет файл до 10 МиБ из generated_files/workspace или image_key на устройство пользователя.",
-    "get_file_from_device": "Скачивает файл до 10 МиБ с устройства в generated_files; затем send_file_to_user/analyze_image.",
-    "capture_screenshot": "Снимок экрана устройства до 10 МиБ; только по запросу пользователя, нужен full mode (приватные данные).",
-    "control_pointer": "Двигает курсор, кликает и прокручивает на ПК пользователя (Windows, нужно разрешение «Управление курсором»); координаты как на capture_screenshot.",
+    "list_devices": "Список десктоп-устройств пользователя (Device Bridge): id, ОС, online и capabilities; текущие локальные права и scopes не раскрываются.",
+    "run_on_device": "Shell/ping/notify на ПК: локальный commands_scope workspace (default)/all; all — от имени пользователя, не повышение прав и не абсолютная песочница; cwd по умолчанию workspace. При 126 не обходить скриптом, для файловой задачи пробовать разрешённые файловые тулы; не искать FULL в старом клиенте.",
+    "send_file_to_device": "Отправляет файл до 10 МиБ из generated_files/workspace или image_key на ПК; независимый files_scope=all допускает абсолютный путь вне workspace без расширения команд.",
+    "get_file_from_device": "Скачивает файл до 10 МиБ с ПК; независимый files_scope=all допускает абсолютный путь вне workspace без расширения команд; затем send_file_to_user/analyze_image.",
+    "capture_screenshot": "Снимок экрана устройства до 10 МиБ; только по запросу пользователя, отдельное разрешение «Снимки экрана» и разрешение ОС; независимо от scopes команд/файлов и указателя.",
+    "control_pointer": "Двигает курсор, кликает и прокручивает на ПК пользователя (Windows, отдельное разрешение «Мышь и клавиатура», независимо от снимков и scopes команд/файлов); координаты как на capture_screenshot.",
     # --- internet ---
     "parse_web_page": "Парсит содержимое веб-страницы по URL и возвращает её текст.",
     "search_internet": "Ищет информацию в интернете и возвращает список релевантных ссылок/сниппетов.",

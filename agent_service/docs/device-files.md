@@ -14,8 +14,18 @@ All are bound to the web request owner. Messenger/trigger contexts remain disabl
   No arbitrary URL source or cwd override is exposed.
 * Get: provide `device_id` and device source `path`.
 * Screenshot: provide `device_id` only. Ask only when the user requests it:
-  captures may include private windows and credentials. Client **full mode**,
-  command permission, graphical desktop, and OS capture permission are required.
+  captures may include private windows and credentials. Client switches
+  «Доступ к компьютеру» + «Снимки экрана», a graphical desktop and OS capture
+  permission are required. Older clients asked for a "full mode"; current ones have no
+  such switch.
+
+Permissions on the device are independent: `commands_scope` (segment under «Команды»:
+`workspace` by default or `all` = «Везде, кроме защищённых»), `files_scope` (segment
+under «Файлы»), «Снимки экрана», «Мышь и клавиатура». A command refused with exit 126
+does not mean files are refused: with `files_scope=all` get/send accept absolute paths
+outside the workspace, except protected folders. Tool hints tell the model to try file
+operations for file tasks and, for commands, to ask the user to switch «Команды» to
+«Везде, кроме защищённых» rather than look for a FULL mode.
 
 Files are limited to **10 MiB**, SHA-256 and size checked, and downloaded to
 `/app/generated_files/device_bridge/<owner>/<uuid>_<sanitized-filename>` with private

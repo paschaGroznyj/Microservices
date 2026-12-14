@@ -345,8 +345,10 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                 models=getattr(agent, "AGENT_MODELS", None),
                 is_telegram=is_telegram, is_max=is_max, initiated=_msg_init,
                 trigger_owner=payload.get("trigger_owner") if _msg_init else None,
-                tg_chat_id=tg_chat_id)
-            log_event("agent.llm_key_gate", reason=key_gate.reason, blocked=key_gate.blocked)
+                tg_chat_id=tg_chat_id,
+                allow_onboarding_trial=not task_trigger and not tg_initiated)
+            log_event("agent.llm_key_gate", reason=key_gate.reason, blocked=key_gate.blocked,
+                      new_user=key_gate.is_new_user)
         is_lite = is_mobile and agent_tier == "lite"
         if key_gate is not None and key_gate.blocked:
             response = {}

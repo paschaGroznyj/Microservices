@@ -1,3 +1,4 @@
+from onboarding_llm import ONBOARDING_LLM_DDL
 import asyncio
 import json
 import asyncpg
@@ -78,6 +79,7 @@ class DataBaseUser:
         # postgres идут только на пустом томе, поэтому для живой базы — здесь же.
         await conn.execute(DataBaseUser._VAULT_DDL)
         await conn.execute(DataBaseUser._PRIVILEGED_DDL)
+        await conn.execute(ONBOARDING_LLM_DDL)
 
     async def get_login_kind(self, username: str) -> str | None:
         """None — логина нет; "password" — вход по паролю; "external" — Authentik без пароля."""

@@ -9,7 +9,14 @@
 - личный TG/MAX-чат: ключ этого чата (tg_<id> / max_<id>) у владельца чата;
 - автотриггер: ключ default автора триггера, если автор из веба.
 
-Выключатель: REQUIRE_USER_LLM_KEY=0 — прежнее поведение (общий ключ для всех).
+Новичкам доступны N веб-запросов на общем ключе из env (по умолчанию 3).
+Право выдаётся при миграции пользователям с ожидающим онбордингом, новым
+аккаунтам — автоматически. Завершение тура и удаление чатов квоту не меняют.
+Атомарный счётчик в users не позволяет параллельным запросам превысить N.
+TG/MAX, автотриггеры и тики самоцикла эту квоту не используют.
+
+Выключатели: REQUIRE_USER_LLM_KEY=0 — прежнее поведение (общий ключ для всех);
+ONBOARDING_SHARED_LLM_KEY=0 — отключить исключение для новичков.
 """
 from __future__ import annotations
 
@@ -41,13 +48,60 @@ def required() -> bool:
     return os.getenv("REQUIRE_USER_LLM_KEY", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def onboarding_shared_allowed() -> bool:
+    """Включена ли пробная квота веб-пользователей на общем ключе."""
+    return os.getenv("ONBOARDING_SHARED_LLM_KEY", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def onboarding_request_limit() -> int:
+    """Количество пробных запросов на аккаунт; 0 отключает квоту."""
+    try:
+        return max(0, int(os.getenv("ONBOARDING_SHARED_LLM_REQUESTS", "3")))
+    except ValueError:
+        log.warning("Invalid ONBOARDING_SHARED_LLM_REQUESTS; using 3")
+        return 3
+
+
+CLAIM_ONBOARDING_REQUEST_SQL = """
+    UPDATE public.users
+    SET onboarding_llm_requests_used = onboarding_llm_requests_used + 1
+    WHERE id = $1 AND onboarding_llm_eligible
+      AND onboarding_llm_requests_used < $2
+    RETURNING onboarding_llm_requests_used
+"""
+
+
+async def claim_onboarding_request(pool, uid) -> bool:
+    """Атомарно списать один пробный запрос. Ошибка БД/нет миграции — отказ.
+
+    Считаем допущенные пользовательские запросы, а не отдельные LLM-вызовы.
+    Списание до process_query; ошибка модели не возвращает квоту автоматически.
+    """
+    limit = onboarding_request_limit()
+    if pool is None or not onboarding_shared_allowed() or not limit:
+        return False
+    try:
+        uid = int(uid)
+    except (TypeError, ValueError):
+        return False
+    if uid <= 0:
+        return False
+    try:
+        used = await pool.fetchval(CLAIM_ONBOARDING_REQUEST_SQL, uid, limit)
+    except Exception as e:
+        log.warning("llm_key_gate: trial claim failed: %s", type(e).__name__)
+        return False
+    return used is not None
+
+
 @dataclass
 class KeyGate:
     owner: dict = field(default_factory=dict)
     key: LLMKey | None = None
     blocked: bool = False
-    reason: str = ""           # user | admin | shared_only | off | web | messenger | group
+    reason: str = ""           # user | admin | shared_only | onboarding | off | web | messenger | group
     message: str | None = None
+    is_new_user: bool = False  # списан один запрос пробной квоты на общем ключе
 
 
 def _model_needs_user_key(agent_model: str | None, models: dict | None) -> bool:
@@ -70,7 +124,8 @@ def blocked_message(*, is_messenger: bool, is_group: bool) -> str:
 
 async def check_llm_key(db, *, user_id, agent_model: str | None = None, models: dict | None = None,
                         is_telegram: bool = False, is_max: bool = False, initiated: bool = False,
-                        trigger_owner: dict | None = None, tg_chat_id=None) -> KeyGate:
+                        trigger_owner: dict | None = None, tg_chat_id=None,
+                        allow_onboarding_trial: bool = True) -> KeyGate:
     """Можно ли владельцу запроса вызывать модели. В контекст агента ничего не пишет."""
     from ..event_loop import _resolve_messenger_owner, media_key_owner  # лениво: без цикла импортов
 
@@ -95,5 +150,9 @@ async def check_llm_key(db, *, user_id, agent_model: str | None = None, models: 
         return KeyGate(owner, None, False, "off")
     is_group = is_messenger and str(tg_chat_id or "").startswith("-")
     reason = ("group" if is_group else "messenger") if is_messenger else "web"
+    if (reason == "web" and not initiated and allow_onboarding_trial
+            and await claim_onboarding_request(getattr(db, "pool", None), owner.get("user_id"))):
+        # Квота списана атомарно; прохождение тура не влияет на доступ.
+        return KeyGate(owner, None, False, "onboarding", None, is_new_user=True)
     return KeyGate(owner, None, True, reason,
                    blocked_message(is_messenger=is_messenger, is_group=is_group))

@@ -19,6 +19,8 @@ KEY = "Y2xvdWQ" + "Qw" * 20
 def _env(monkeypatch):
     monkeypatch.setenv("USER_SECRETS_KEYS", Fernet.generate_key().decode())
     monkeypatch.delenv("REQUIRE_USER_LLM_KEY", raising=False)
+    monkeypatch.delenv("ONBOARDING_SHARED_LLM_KEY", raising=False)
+    monkeypatch.delenv("ONBOARDING_SHARED_LLM_REQUESTS", raising=False)
     monkeypatch.setattr(us, "_fernet", None)
     monkeypatch.setattr(el, "ADMINS_BY_USER_ID", {56})
     monkeypatch.setattr(el, "ADMINS_BY_TG_ID", {777})
@@ -60,6 +62,7 @@ def _db(secrets=None, chat_row=None):
         return {"secret_enc": _enc(uid, name)} if (uid, name) in secrets else None
 
     pool.fetchrow = AsyncMock(side_effect=fetchrow)
+    pool.fetchval = AsyncMock(return_value=None)
     pool.acquire = MagicMock(return_value=_Acq(_Conn(chat_row)))
     return SimpleNamespace(pool=pool, calls=calls)
 
@@ -152,3 +155,81 @@ def test_key_read_error_blocks_non_admin():
     db.pool.fetchrow = AsyncMock(side_effect=RuntimeError("db down"))
     g = run(gate.check_llm_key(db, user_id=5, agent_model="coder"))
     assert g.blocked
+
+
+# Trial: eligibility and counter are persistent, independent of demo_seen.
+
+def _db_trial(used):
+    db = _db()
+    db.pool.fetchval = AsyncMock(return_value=used)
+    return db
+
+
+@pytest.mark.parametrize("used", [1, 2, 3])
+def test_trial_request_passes(used):
+    db = _db_trial(used)
+    g = run(gate.check_llm_key(db, user_id=5, agent_model="coder"))
+    assert not g.blocked and g.reason == "onboarding" and g.is_new_user and g.key is None
+    db.pool.fetchval.assert_awaited_once_with(gate.CLAIM_ONBOARDING_REQUEST_SQL, 5, 3)
+
+
+def test_exhausted_or_ineligible_user_blocked():
+    g = run(gate.check_llm_key(_db_trial(None), user_id=5, agent_model="coder"))
+    assert g.blocked and g.reason == "web" and not g.is_new_user
+
+
+@pytest.mark.parametrize("value,expected", [("5", 5), ("0", 0), ("-1", 0), ("bad", 3)])
+def test_trial_limit_configuration(monkeypatch, value, expected):
+    monkeypatch.setenv("ONBOARDING_SHARED_LLM_REQUESTS", value)
+    assert gate.onboarding_request_limit() == expected
+    db = _db_trial(1)
+    g = run(gate.check_llm_key(db, user_id=5, agent_model="coder"))
+    assert g.blocked == (expected == 0)
+    if expected:
+        assert db.pool.fetchval.await_args.args[-1] == expected
+    else:
+        db.pool.fetchval.assert_not_awaited()
+
+
+def test_trial_switch_off(monkeypatch):
+    monkeypatch.setenv("ONBOARDING_SHARED_LLM_KEY", "0")
+    db = _db_trial(1)
+    assert run(gate.check_llm_key(db, user_id=5, agent_model="coder")).blocked
+    db.pool.fetchval.assert_not_awaited()
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"is_max": True, "tg_chat_id": "42"},
+    {"is_telegram": True, "tg_chat_id": "42"},
+    {"initiated": True, "trigger_owner": {"user_id": 5, "source": "web"}},
+])
+def test_trial_not_used_by_messenger_or_trigger(kwargs):
+    db = _db_trial(1)
+    assert run(gate.check_llm_key(db, user_id=42, agent_model="coder", **kwargs)).blocked
+    db.pool.fetchval.assert_not_awaited()
+
+
+def test_trial_does_not_consume_for_personal_key_or_admin():
+    for db, uid in [(_db({(5, "default"): True}), 5), (_db_trial(1), 56)]:
+        assert not run(gate.check_llm_key(db, user_id=uid, agent_model="coder")).blocked
+        db.pool.fetchval.assert_not_awaited()
+
+
+def test_trial_db_error_blocks():
+    db = _db()
+    db.pool.fetchval = AsyncMock(side_effect=RuntimeError("db down"))
+    assert run(gate.check_llm_key(db, user_id=5, agent_model="coder")).blocked
+
+
+@pytest.mark.parametrize("uid", [None, "bad", 0, -1])
+def test_invalid_user_no_trial(uid):
+    db = _db_trial(1)
+    assert not run(gate.claim_onboarding_request(db.pool, uid))
+    db.pool.fetchval.assert_not_awaited()
+
+
+def test_background_request_cannot_spend_trial():
+    db = _db_trial(1)
+    g = run(gate.check_llm_key(db, user_id=5, agent_model="coder", allow_onboarding_trial=False))
+    assert g.blocked
+    db.pool.fetchval.assert_not_awaited()

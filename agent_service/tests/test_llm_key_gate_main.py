@@ -58,6 +58,13 @@ def test_blocked_web_sends_stub(env):
     assert msg["message"] == gate.NO_LLM_KEY_MSG_WEB and msg["is_from_bot"] and msg["loop"] is False
 
 
+def test_new_user_passes_to_agent(env):
+    """Новичок: гейт не блокирует, общий ключ из env, запрос уходит в process_query."""
+    env.use(gate.KeyGate({"user_id": 5}, None, False, "onboarding", None, is_new_user=True))
+    asyncio.run(main.handle_message(_web(loop=True), env.prod))
+    env.agent.process_query.assert_awaited_once()
+
+
 def test_blocked_model_mode(env):
     env.use(gate.KeyGate({}, None, True, "web", gate.NO_LLM_KEY_MSG_WEB))
     asyncio.run(main.handle_message(_web(type_query="model"), env.prod))
@@ -91,3 +98,27 @@ def test_allowed_runs_agent(env):
     asyncio.run(main.handle_message(_web(), env.prod))
     env.agent.process_query.assert_awaited_once()
     assert _sent(env.prod)[-1]["message"] == "ответ агента"
+
+
+def test_trial_n_requests_then_stub_in_main(env, monkeypatch):
+    """Exercise the real gate from handle_message: 3 admissions, fourth no process_query."""
+    monkeypatch.setenv("ONBOARDING_SHARED_LLM_KEY", "1")
+    monkeypatch.setenv("ONBOARDING_SHARED_LLM_REQUESTS", "3")
+    monkeypatch.setenv("REQUIRE_USER_LLM_KEY", "1")
+    monkeypatch.setattr(gate, "resolve_cloud_llm_key", AsyncMock(return_value=None))
+    monkeypatch.setattr(gate, "_model_needs_user_key", lambda *a: True)
+    pool = SimpleNamespace(fetchval=AsyncMock(side_effect=[1, 2, 3, None]))
+    monkeypatch.setattr(main.db, "pool", pool)
+    monkeypatch.setattr(main, "check_llm_key", gate.check_llm_key)
+    for i in range(4):
+        asyncio.run(main.handle_message(_web(request_id=f"trial-{i}"), env.prod))
+    assert env.agent.process_query.await_count == 3
+    assert _sent(env.prod)[-1]["message"] == gate.NO_LLM_KEY_MSG_WEB
+    assert pool.fetchval.await_count == 4
+
+
+def test_automated_web_request_disables_trial(env):
+    env.use(gate.KeyGate({}, None, True, "web", gate.NO_LLM_KEY_MSG_WEB))
+    asyncio.run(main.handle_message(_web(initiated=True), env.prod))
+    assert env.seen["allow_onboarding_trial"] is False
+    env.agent.process_query.assert_not_awaited()

@@ -275,3 +275,10 @@ PYTEST_ARGS="-x -k editor" ./run_tests.sh api_gateway   # аргументы pyt
 Логи пишутся в .test-logs/<сервис>.log, в конце выводится сводка по сервисам. Скрипт возвращает 0, если все сервисы зелёные.
 
 Сервисы с тестами: agent_sandbox, agent_service, api_gateway, api_gateway_sigma, auth_service, chats_service, max_service, parsers_service, telegram_service.
+
+### Внешнее хранение ключа пользовательских секретов
+
+Для `vault.user_secrets` поддерживается загрузка Fernet-keyring из Infisical
+непосредственно в память auth/agent при запуске, без передачи ключа в образ или
+окружение контейнера. Настройка Machine Identity, безопасный переход с env и
+ротация: [Infisical для user_secrets](docs/infisical-user-secrets.md).

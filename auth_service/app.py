@@ -117,6 +117,8 @@ def validate_credentials(username: str, password: str, *, check_password: bool =
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global service_auth_alive
+    # Fetch encryption keys before DB startup and before accepting traffic.
+    await user_secrets.initialize_keyring()
     # Startup
     service_auth_alive = True
     await db.init_db_pool()

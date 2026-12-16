@@ -15,7 +15,7 @@ import re
 
 import httpx
 
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from cryptography.fernet import InvalidToken, MultiFernet
 
 # Провайдеры, ключи которых можно сохранить из профиля. Расширять здесь
 # и в agent_service, где ключ используется.
@@ -40,11 +40,8 @@ class SecretError(ValueError):
 
 
 def _load_keys() -> MultiFernet:
-    raw = os.getenv("USER_SECRETS_KEYS") or os.getenv("FERNET_KEY") or ""
-    keys = [k.strip() for k in raw.split(",") if k.strip()]
-    if not keys:
-        raise RuntimeError("USER_SECRETS_KEYS/FERNET_KEY не задан")
-    return MultiFernet([Fernet(k) for k in keys])
+    from secrets_runtime import load_keyring
+    return load_keyring()
 
 
 _fernet: MultiFernet | None = None
@@ -118,3 +115,12 @@ async def check_remote(provider: str, secret: str, client: httpx.AsyncClient | N
     if "api key" in msg or "authorization" in msg:
         return False
     return True
+
+
+async def initialize_keyring() -> None:
+    """Fail startup on Infisical failure, before accepting requests."""
+    import asyncio
+    from secrets_runtime import uses_infisical
+    global _fernet
+    if uses_infisical():
+        _fernet = await asyncio.to_thread(_load_keys)

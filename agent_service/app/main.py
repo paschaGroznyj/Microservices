@@ -808,6 +808,8 @@ async def kafka_moment():
 async def lifespan(app: FastAPI):
     global agent, llmodel, digest_scheduler
 
+    from agent.core.user_secrets import initialize_keyring
+    await initialize_keyring()
     await db.init_db_pool()
     await db.init_agent_admin_pool() 
     await db.init_agent_base_pool()

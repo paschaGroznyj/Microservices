@@ -159,6 +159,44 @@ def test_trigger_without_key_blocked_admin_trigger_passes():
     assert not g.blocked and g.reason == "admin"
 
 
+@pytest.mark.parametrize("src,author", [("max", 7077102), ("tg", 111), ("web", 77)])
+def test_trigger_in_chat_uses_chat_key_any_author(src, author):
+    # Ключ привязан к MAX-чату владельцем 29137: любой триггер в чате работает на нём
+    db = _db({(29137, "max_-77"): True}, chat_row={"chat_type": "group", "added_by_user_id": 29137})
+    owner = {"user_id": author, "source": src, "trigger_id": 51}
+    g = run(gate.check_llm_key(db, user_id=0, is_max=True, initiated=True, trigger_owner=owner,
+                               tg_chat_id="-77", agent_model="coder"))
+    assert not g.blocked and g.reason == "user"
+    assert db.calls == [(29137, "cloudru", "max_-77")]
+
+
+def test_trigger_in_chat_without_chat_key_falls_back_to_web_author():
+    db = _db({(5, "default"): True}, chat_row={"chat_type": "private", "added_by_user_id": 9})
+    owner = {"user_id": 5, "source": "web", "trigger_id": 3}
+    g = run(gate.check_llm_key(db, user_id=0, is_telegram=True, initiated=True, trigger_owner=owner,
+                               tg_chat_id="123", agent_model="coder"))
+    assert not g.blocked and db.calls == [(9, "cloudru", "tg_123"), (5, "cloudru", "default")]
+
+
+def test_trigger_in_chat_messenger_author_no_chat_key_blocked():
+    db = _db({(7077102, "default"): True}, chat_row={"chat_type": "group", "added_by_user_id": 29137})
+    owner = {"user_id": 7077102, "source": "max", "trigger_id": 51}
+    g = run(gate.check_llm_key(db, user_id=0, is_max=True, initiated=True, trigger_owner=owner,
+                               tg_chat_id="-77", agent_model="coder"))
+    assert g.blocked and db.calls == [(29137, "cloudru", "max_-77")]
+
+
+def test_media_key_owner_trigger_in_chat():
+    o = el.media_key_owner(0, is_telegram=False, is_max=True, initiated=True,
+                           trigger_owner={"user_id": 7077102, "source": "max"},
+                           messenger_owner_id=29137, messenger_chat_id="-77")
+    assert o == {"user_id": 29137, "is_admin": False, "secret_name": "max_-77"}
+    o = el.media_key_owner(0, is_telegram=True, is_max=False, initiated=True,
+                           trigger_owner={"user_id": 5, "source": "web"},
+                           messenger_owner_id=None, messenger_chat_id="1")
+    assert o == {"user_id": 5, "is_admin": False}
+
+
 def test_key_read_error_blocks_non_admin():
     db = _db()
     db.pool.fetchrow = AsyncMock(side_effect=RuntimeError("db down"))

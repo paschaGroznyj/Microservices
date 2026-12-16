@@ -7,7 +7,9 @@
 Владелец ключа тот же, что в process_query (media_key_owner):
 - веб и режим «Модель»: ключ default пользователя;
 - личный TG/MAX-чат: ключ этого чата (tg_<id> / max_<id>) у владельца чата;
-- автотриггер: ключ default автора триггера, если автор из веба.
+- автотриггер в TG/MAX-чате: ключ этого чата (кто бы ни создал триггер),
+  иначе ключ default автора триггера, если автор из веба;
+- прочий автотриггер: ключ default автора триггера, если автор из веба.
 
 Новичкам доступны N веб-запросов на общем ключе из env (по умолчанию 3).
 Право выдаётся при миграции пользователям с ожидающим онбордингом, новым
@@ -136,7 +138,7 @@ async def check_llm_key(db, *, user_id, agent_model: str | None = None, models: 
 
     is_messenger = is_telegram or is_max
     msg_owner = (await _resolve_messenger_owner(db, tg_chat_id, is_telegram)
-                 if is_messenger and not initiated else None)
+                 if is_messenger else None)
     owner = media_key_owner(user_id, is_telegram=is_telegram, is_max=is_max,
                             initiated=initiated, trigger_owner=trigger_owner,
                             messenger_owner_id=msg_owner, messenger_chat_id=tg_chat_id)

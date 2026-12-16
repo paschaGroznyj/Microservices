@@ -1,0 +1,61 @@
+/* Превью DOCX / XLSX / PPTX (office-preview.js) в правой панели */
+.text-preview-panel--file .text-preview-wrap > .text-preview-render--office {
+  margin: 0; padding: 0; border-radius: 0; box-shadow: none; overflow: hidden;
+  display: flex; flex-direction: column; white-space: normal;
+}
+.text-preview-panel.is-searching .text-preview-wrap > .text-preview-render--office { margin-top: 0; }
+.tpo { flex: 1; min-height: 0; display: flex; flex-direction: column; background: color-mix(in srgb, var(--text-primary) 4%, var(--bg)); }
+.tpo-sc { flex: 1; min-height: 0; overflow: auto; outline: none; overscroll-behavior: contain; }
+
+/* DOCX: страницы как в PDF — белые листы на фоне панели */
+.tpo--docx .tpo-sc { padding: 18px; }
+.tpo--docx .docx-wrapper { background: transparent !important; padding: 0 !important; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.tpo--docx .docx-wrapper > section.docx { margin: 0 !important; box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 4px 16px rgba(0,0,0,.06) !important; border-radius: 2px; color: #000; flex: none; }
+[data-theme="dark"] .tpo--docx .docx-wrapper > section.docx { box-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 6px 22px rgba(0,0,0,.5) !important; }
+.tpo--docx section.docx a { color: #1155cc; }
+
+/* PPTX: слайды столбиком с номерами */
+.tpo--pptx .tpo-sc { padding: 18px; }
+.tpo-slides { display: flex; flex-direction: column; align-items: center; }
+.tpo-slide { margin: 0; flex: none; position: relative; overflow: hidden; background: #fff; border-radius: 3px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 4px 16px rgba(0,0,0,.06); }
+.tpo-slide > .slide-container { background: transparent !important; }
+[data-theme="dark"] .tpo-slide { box-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 6px 22px rgba(0,0,0,.5); }
+.tpo-cap { font: 500 11px/1 var(--font-ui, inherit); color: var(--text-secondary); margin: 7px 0 14px; font-variant-numeric: tabular-nums; }
+.tpo-cap:last-child { margin-bottom: 0; }
+
+/* XLSX: сетка с заголовками строк/колонок, вкладки листов снизу */
+.tpo--xlsx { background: var(--bg); }
+.tpo--xlsx .tpo-sc { background: var(--bg); }
+.tpo-grid { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content;
+  font: 12.5px/1.35 var(--font-ui, inherit); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.tpo-grid td, .tpo-grid th { border-right: 1px solid var(--border); border-bottom: 1px solid var(--border);
+  padding: 4px 8px; height: 26px; box-sizing: border-box; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; vertical-align: middle; }
+.tpo-grid td.is-num { text-align: right; }
+.tpo-grid td.is-err { color: #c0392b; }
+.tpo-grid thead th { position: sticky; top: 0; z-index: 2; }
+.tpo-grid th { background: color-mix(in srgb, var(--text-primary) 5%, var(--bg)); color: var(--text-secondary);
+  font-weight: 500; font-size: 11.5px; text-align: center; }
+.tpo-grid tbody th { position: sticky; left: 0; z-index: 1; }
+.tpo-grid .tpo-corner { left: 0; z-index: 3; }
+.tpo-grid col.tpo-rh { width: 46px; }
+.tpo-grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.tpo-empty { padding: 32px 18px; text-align: center; color: var(--text-secondary); font-size: 13px; }
+.tpo-tabs { flex: none; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 5px 8px;
+  border-top: 1px solid var(--border); background: color-mix(in srgb, var(--text-primary) 3%, var(--bg)); }
+.tpo-tabs::-webkit-scrollbar { display: none; }
+.tpo-tab { flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: 0; background: transparent; color: var(--text-secondary); font: 500 12px/1 var(--font-ui, inherit);
+  padding: 7px 11px; border-radius: 7px; cursor: pointer; }
+.tpo-tab:hover { background: color-mix(in srgb, var(--text-primary) 6%, transparent); color: var(--text-primary); }
+.tpo-tab.is-on { background: var(--surface, var(--bg)); color: var(--text-primary); box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 1px var(--border); }
+.tpo-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 600px) { .tpo--docx .tpo-sc, .tpo--pptx .tpo-sc { padding: 10px; } }
+/* XLSX: тень у края, пока справа/слева есть невидимые колонки */
+.tpo--xlsx { position: relative; }
+.tpo--xlsx::before, .tpo--xlsx::after { content: ''; position: absolute; top: 0; bottom: 42px; width: 24px; pointer-events: none; z-index: 4; opacity: 0; transition: opacity .15s; }
+.tpo--xlsx::after { right: 0; background: linear-gradient(to left, rgba(0,0,0,.16), transparent); }
+.tpo--xlsx::before { left: 46px; background: linear-gradient(to right, rgba(0,0,0,.10), transparent); }
+[data-theme="dark"] .tpo--xlsx::after { background: linear-gradient(to left, rgba(0,0,0,.55), transparent); }
+[data-theme="dark"] .tpo--xlsx::before { background: linear-gradient(to right, rgba(0,0,0,.5), transparent); }
+.tpo--xlsx.is-ovr-r::after, .tpo--xlsx.is-ovr-l::before { opacity: 1; }

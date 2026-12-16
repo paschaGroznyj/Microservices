@@ -6,7 +6,7 @@ import requests
 import asyncio
 import asyncpg
 from fastapi import FastAPI, Header, Query
-from kafka import KafkaProducer
+from app.kafka_pub import SafeProducer, PayloadTooLarge
 from pydantic import BaseModel
 from typing import Literal
 from app.db.chats_tables import DataBaseChats
@@ -91,12 +91,9 @@ async def _route_mobile_tier(chat_id: str) -> dict:
 # только ПОТОМ кладёт лёгкое текстовое сообщение в Kafka (голос в Kafka не летит).
 AGENT_SERVICE_URL = os.getenv("AGENT_SERVICE_URL", "http://agent_service:9001")
 MOBILE_ASR_PROVIDER = os.getenv("TG_ASR_PROVIDER", "cloud_ru")
-producer = KafkaProducer(
-    bootstrap_servers=[KAFKA_BROKER],
-    api_version=(4,1,0),
-    key_serializer=lambda k: str(k).encode('utf-8'),
-    value_serializer=lambda m: json.dumps(m).encode('utf-8'),
-    max_request_size=10485760)
+# Ленивый, пересоздаваемый после сбоя доставки, лимит = лимиту брокера
+# (см. app/kafka_pub.py, инцидент 16.12.2026 MessageSizeTooLarge).
+producer = SafeProducer(bootstrap_servers=[KAFKA_BROKER], api_version=(4, 1, 0))
    
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -521,6 +518,13 @@ async def transcribe_mobile_voice(chat: "ChatMessage") -> str:
     return await _aio.to_thread(_call)
 
 
+KAFKA_ACK_TIMEOUT = float(os.getenv("KAFKA_ACK_TIMEOUT", "10"))
+
+
+def _publish_chat_message(key, message: dict):
+    producer.send("chat-messages", key=key, value=message).get(timeout=KAFKA_ACK_TIMEOUT)
+
+
 @app.post("/send_message")
 async def send_message(chat: ChatMessage):
     # ── Мобильный голос: расшифровываем на сервере ДО Kafka ────────────────────
@@ -633,9 +637,18 @@ async def send_message(chat: ChatMessage):
         except Exception as e:
             logging.error(f"[tasks] ручной триггер: задачи не забраны chat={chat.chat_id}: {e}")
     start = time.perf_counter()
-    # отправка в Kafka
-    producer.send("chat-messages", key=chat.user_id, value=message)
-    producer.flush()
+    # отправка в Kafka: ждём ack брокера, иначе клиент получал 200 на потерянное сообщение
+    try:
+        await asyncio.to_thread(_publish_chat_message, chat.user_id, message)
+    except PayloadTooLarge as e:
+        logging.error(f"[send_message] payload слишком большой chat={chat.chat_id} "
+                      f"user={chat.user_id} src={chat.gateway_target} msg_len={len(chat.message or '')} "
+                      f"files={len(chat.files or [])}: {e}")
+        raise HTTPException(status_code=413, detail="message too large")
+    except Exception as e:
+        logging.error(f"[send_message] kafka send failed chat={chat.chat_id} "
+                      f"src={chat.gateway_target}: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=503, detail="kafka unavailable")
     elapsed = time.perf_counter() - start
     # logging.info(f"Message Service. Время на отправку в сокет и на перекладку в кафку = {elapsed:.4f}s")
     return {"status": "ok"}
@@ -1809,7 +1822,7 @@ async def budget_check(chat_id: str):
 @app.get("/health")
 async def health():
     status = "ok" if service_message_alive else "error"
-    return {"service": "chats_service", "status": status}
+    return {"service": "chats_service", "status": status, "kafka": producer.state()}
 
 
 # import uvicorn

@@ -324,16 +324,16 @@ Redis. Результат допускает `status: "ok" | "error"`, стро�
   резервным копированием и политикой без вытеснения credentials; одного TTL
   недостаточно для долговечности.
 
-## Настольный клиент Windows (ping + notify)
+## Настольный клиент Windows
 
-Клиент с окном подключения находится в [device_client/README.md](../../device_client/README.md).
-Требуется Python 3.10+ с Tk; запуск — `device_client/start-windows.ps1` либо
-`python device_client/desktop.py` после установки device_client/requirements.txt.
-Для notify обновите gateway и клиент; WSS endpoint остался прежним.
-В поле Server — `https://augent.uva-advanced.ru`, в поле Device token —
-значение `registered.token`, полученное при регистрации (не device_id).
-Встроены heartbeat, ответ `pong`, переподключение и остановка при отказе авторизации.
-Никаких shell, прав администратора, сохранения токена или открытых входящих портов.
+Настольный клиент вынесен в отдельный репозиторий
+[AuGent Device Bridge](https://github.com/paschaGroznyj/augent-device-bridge).
+Актуальные инструкции по запуску, сборке и использованию (включая `ping`,
+`notify`, команды и файлы) находятся там же.
+WSS endpoint на стороне сервера остался прежним (`https://augent.uva-advanced.ru`).
+В поле подключения используется токен, полученный при регистрации устройства
+(не `device_id`).
+Никаких прав администратора или открытых входящих портов не требуется.
 
 
 ## Notify и внутренний API для будущей тулы агента

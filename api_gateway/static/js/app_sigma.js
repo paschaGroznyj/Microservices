@@ -3950,6 +3950,7 @@ class ChatApp {
                     task_ids:       window.TaskHint?.consume(this.currentChat, text),   // ручной триггер задачника
                     type_query:     window.QueryMode?.get() ?? 'agent',   // agent | model (MauDel без тулов)
                     agent_model:    window.ModelPicker?.getModel() ?? 'coder',
+                    reasoning_level: window.ModelPicker?.getReasoningLevel?.() ?? null,
                     selected_tools: window.ToolsPanel?.getSelectedCategories() ?? [],
                     context_size:   window.ToolsPanel?.getContextSize()   ?? 'medium',
                     has_files:      false,

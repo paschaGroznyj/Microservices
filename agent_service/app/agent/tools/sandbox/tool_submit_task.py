@@ -32,6 +32,7 @@ def _owner(ctx: dict) -> dict:
     return {
         "user_id": owner_uid,
         "agent_model": ctx.get("agent_model"),
+        "reasoning_level": ctx.get("reasoning_level"),
         "selected_tools": list(ctx.get("selected_tools") or []),
         "context_size": ctx.get("context_size") or "medium",
         "gateway_target": ctx.get("gateway_target") or "main",

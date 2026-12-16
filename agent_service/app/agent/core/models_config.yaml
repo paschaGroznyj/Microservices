@@ -25,6 +25,11 @@ models:
     max_tokens: 16384
     reasoning:
       effort: "high"
+    reasoning_levels:
+      - "low"
+      - "medium"
+      - "high"
+      - "max"
     chars_per_token: 3.8
     imitate_tool_status: true
     tool_name_integrity_guidance: false
@@ -60,6 +65,13 @@ models:
     reasoning:
       type: "adaptive"
       display: "summarized"
+      effort: "high"
+    reasoning_levels:
+      - "low"
+      - "medium"
+      - "high"
+      - "xhigh"
+      - "max"
     chars_per_token: 2.4
     imitate_tool_status: false
     tool_name_integrity_guidance: false
@@ -93,6 +105,12 @@ models:
       - "glm"
     max_tokens: 16384
     reasoning: {}
+    reasoning_levels:
+      - "low"
+      - "medium"
+      - "high"
+      - "xhigh"
+      - "max"
     chars_per_token: 3.8
     imitate_tool_status: false
     tool_name_integrity_guidance: true
@@ -125,6 +143,12 @@ models:
     max_tokens: 16384
     reasoning:
       effort: "low"
+    reasoning_levels:
+      - "low"
+      - "medium"
+      - "high"
+      - "xhigh"
+      - "max"
     chars_per_token: 3.5
     imitate_tool_status: true
     tool_name_integrity_guidance: true
@@ -161,6 +185,10 @@ models:
       - "giga"
     max_tokens: 16384
     reasoning: {}
+    reasoning_levels:
+      - "low"
+      - "medium"
+      - "high"
     chars_per_token: 3.9
     # GigaChat 4 отдаёт prompt_tokens без cached_tokens (замер 27.11.2026)
     prompt_tokens_exclude_cached: true
@@ -189,6 +217,11 @@ models:
       - "ds"
     max_tokens: 16384
     reasoning: {}
+    reasoning_levels:
+      - "low"
+      - "high"
+      - "xhigh"
+      - "max"
     chars_per_token: 3.5
     imitate_tool_status: false
     tool_name_integrity_guidance: true

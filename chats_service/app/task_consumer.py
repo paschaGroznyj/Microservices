@@ -157,6 +157,7 @@ def build_trigger_payload(rows: list, request_id: str, chat_id: str, owner: dict
         "message_id": f"task-{first}" if len(tasks) == 1 else f"tasks-{request_id}",
         "has_files": False, "files": [],
         "agent_model": owner.get("agent_model"),
+        "reasoning_level": owner.get("reasoning_level"),
         "gateway_target": str(owner.get("gateway_target") or "main").lower(),
         "input_format": "text", "timezone_name": owner.get("timezone_name"),
         "task_trigger": True, "owner_user_id": owner.get("user_id"),

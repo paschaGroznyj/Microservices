@@ -168,6 +168,7 @@ class LLModel:
         context_size: str | None = None,
         gateway_target: str = "main",
         timezone_name: str | None = None,
+        reasoning_level: str | None = None,
         **_ignored,
     ) -> Dict[str, Any]:
         from .event_loop import _astream_collect, media_key_owner  # ленивый импорт: без цикла модулей
@@ -179,6 +180,8 @@ class LLModel:
             "request_id": request_id, "gateway_target": target, "chat_id": chat_id,
             "user_id": user_id, "agent_model": agent_model, "tool_usage": {},
             "tg_reasoning_buf": [],
+            "reasoning_level": (str(reasoning_level).strip().lower() or None)
+                                if reasoning_level else None,
         })
         agent._gateway_target = target
         if request_id:

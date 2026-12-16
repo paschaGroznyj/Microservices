@@ -141,6 +141,8 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
     message_id = payload.get("message_id")
     has_files = payload.get("has_files", False)
     agent_model = payload.get("agent_model") or "coder"
+    # глубина размышлений выбранной модели: None = дефолт из models_config.yaml
+    reasoning_level = payload.get("reasoning_level") or None
     gateway_target = payload.get("gateway_target") or "main"
     # Физический chat id мессенджера — УНИВЕРСАЛЬНЫЙ адрес доставки ответа (TG и MAX).
     # chat_id (выше) для мессенджеров = session_id (ключ памяти агента), а push ответа
@@ -396,6 +398,7 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                                             request_id=request_id, user_id=user_id,
                                             chat_id=chat_id, agent_model=agent_model,
                                             context_size=context_size,
+                                            reasoning_level=reasoning_level,
                                             gateway_target=gateway_target,
                                             timezone_name=client_tz_name)
             response_text = response["message"]
@@ -412,6 +415,7 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                                             timezone_name=client_tz_name,
                                             tz_offset_minutes=client_tz_offset,
                                             initiated=tg_initiated and (is_telegram or is_max),
+                                            reasoning_level=reasoning_level,
                                             trigger_owner=(payload.get("trigger_owner")
                                                            if tg_initiated and (is_telegram or is_max) else None))
             response_text = response["message"]

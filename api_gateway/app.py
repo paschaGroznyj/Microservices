@@ -1796,6 +1796,7 @@ async def get_user_settings_gw(request: Request):
         "selected_model": "gpt",
         "active_chat_id": None,
         "notify_enabled": False,
+        "reasoning_level": None,
     }
 
 
@@ -1813,6 +1814,8 @@ async def post_user_settings_gw(request: Request):
     selected_tools = [str(t).strip() for t in data["selected_tools"] if str(t).strip()] if has_tools else None
     selected_model = run_status.normalize_setting_model(data["selected_model"]) if has_model else None
     active_chat_id = (str(data.get("active_chat_id") or "").strip() or None) if has_chat else None
+    has_level = "reasoning_level" in data
+    reasoning_level = run_status.normalize_reasoning_level(data.get("reasoning_level")) if has_level else None
 
     # Web Push вкл/выкл: дебаунс 1 с в run_status, дальше общая очередь -> chats_service
     if data.get("notify_enabled") is not None:
@@ -1829,7 +1832,7 @@ async def post_user_settings_gw(request: Request):
                 n_ok = True
             except Exception as e:
                 logging.warning(f"post_user_settings_gw notify fallback failed: {e}")
-        if not (has_tools or has_model or has_chat):
+        if not (has_tools or has_model or has_chat or has_level):
             return {"ok": n_ok, "user_id": uid, "notify_enabled": notify_enabled}
 
     ok = await run_status.push_user_settings(
@@ -1838,6 +1841,8 @@ async def post_user_settings_gw(request: Request):
         selected_model=selected_model,
         active_chat_id=active_chat_id,
         has_active_chat=has_chat,
+        reasoning_level=reasoning_level,
+        has_reasoning_level=has_level,
     )
     if not ok:
         try:
@@ -1848,6 +1853,8 @@ async def post_user_settings_gw(request: Request):
                 payload["selected_model"] = selected_model
             if has_chat:
                 payload["active_chat_id"] = active_chat_id
+            if has_level:
+                payload["reasoning_level"] = reasoning_level
             await app.state.http_client.post(
                 f"{SERVICES['chats']['url']}/user/settings",
                 headers={"X-User-Id": str(uid)},
@@ -1863,6 +1870,7 @@ async def post_user_settings_gw(request: Request):
         "selected_tools": selected_tools,
         "selected_model": selected_model,
         "active_chat_id": active_chat_id,
+        "reasoning_level": reasoning_level,
     }
 
 

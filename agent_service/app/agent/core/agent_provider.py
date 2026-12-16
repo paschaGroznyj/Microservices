@@ -39,6 +39,8 @@ class ModelSpec:
     aliases: tuple[str, ...] = ()
     max_tokens: int = 16384
     reasoning: dict[str, Any] = field(default_factory=dict)
+    # допустимые уровни reasoning для UI-селектора (low/medium/high/xhigh/max)
+    reasoning_levels: tuple[str, ...] = ()
     chars_per_token: float = 2.0
     imitate_tool_status: bool = False
     tool_name_integrity_guidance: bool = True
@@ -78,6 +80,8 @@ class ModelSpec:
             "accent": self.accent or "#10a37f",
             "svg": self.svg or default_svg,
             "svgSm": self.svg_sm or self.svg or default_svg_sm,
+            "reasoningLevels": list(self.reasoning_levels),
+            "reasoningDefault": self.reasoning.get("effort") or None,
         }
 
 
@@ -91,6 +95,20 @@ class ModelsRegistry:
     lite_fallbacks: list[ModelSpec | str]
 
 
+def _norm_level(spec: ModelSpec | None, level: str | None) -> str | None:
+    """Приводит уровень reasoning к допустимому для модели значению или None.
+
+    None = не вмешиваться, работает дефолт из YAML. Модель без reasoning_levels
+    (лайт-цепочка и прочие) уровень не принимает.
+    """
+    if spec is None or not spec.reasoning_levels:
+        return None
+    lv = str(level or "").strip().lower()
+    if not lv or lv not in spec.reasoning_levels:
+        return None
+    return lv
+
+
 def _parse_model_spec(tag: str, raw: dict[str, Any], defaults: dict[str, Any]) -> ModelSpec:
     provider = str(raw.get("provider") or "openai").strip().lower()
     default_url = (
@@ -102,6 +120,10 @@ def _parse_model_spec(tag: str, raw: dict[str, Any], defaults: dict[str, Any]) -
     aliases = tuple(str(a).strip() for a in aliases_raw if str(a).strip())
     reasoning_raw = raw.get("reasoning")
     reasoning = dict(reasoning_raw) if isinstance(reasoning_raw, dict) else {}
+    lv_raw = raw.get("reasoning_levels") or []
+    reasoning_levels = tuple(
+        str(lv).strip().lower() for lv in lv_raw if str(lv).strip()
+    ) if isinstance(lv_raw, (list, tuple)) else ()
     return ModelSpec(
         tag=tag,
         model=str(raw["model"]).strip(),
@@ -110,6 +132,7 @@ def _parse_model_spec(tag: str, raw: dict[str, Any], defaults: dict[str, Any]) -
         aliases=aliases,
         max_tokens=int(raw.get("max_tokens") or 16384),
         reasoning=reasoning,
+        reasoning_levels=reasoning_levels,
         chars_per_token=float(raw.get("chars_per_token") or 2.0),
         imitate_tool_status=bool(raw.get("imitate_tool_status", False)),
         tool_name_integrity_guidance=bool(raw.get("tool_name_integrity_guidance", True)),
@@ -201,12 +224,15 @@ def build_openai_cache_headers(chat_id: Any = None, model_tag: str = "") -> dict
     }
 
 
-def build_llm_from_spec(spec: ModelSpec, api_key: str | None = None):
+def build_llm_from_spec(spec: ModelSpec, api_key: str | None = None, reasoning_level: str | None = None):
     """Создаёт экземпляр LLM (ChatOpenAI или ChatAnthropic) по декларативному ModelSpec.
 
     api_key — личный ключ пользователя; без него общий CLOUD_LLM_ACCESS_KEY.
+    reasoning_level — выбранная пользователем глубина размышлений (low/medium/high/
+    xhigh/max). None или недопустимое для модели значение — дефолт из YAML.
     """
     api_key = api_key or CLOUD_LLM_ACCESS_KEY
+    level = _norm_level(spec, reasoning_level)
     if spec.provider == "anthropic":
         cls = ChatAnthropic
         if cls is None:
@@ -217,8 +243,16 @@ def build_llm_from_spec(spec: ModelSpec, api_key: str | None = None):
             "anthropic_api_url": spec.base_url,
             "max_tokens_to_sample": spec.max_tokens,
         }
-        if spec.reasoning:
-            kwargs["thinking"] = dict(spec.reasoning)
+        # effort в YAML — уровень по умолчанию; в thinking его API не принимает,
+        # поэтому в блок thinking он не идёт, а едет в output_config.effort.
+        thinking = {k: v for k, v in spec.reasoning.items() if k != "effort"}
+        effort = level or _norm_level(spec, spec.reasoning.get("effort"))
+        if thinking:
+            kwargs["thinking"] = thinking
+        # Уровень усилий Claude задаётся в output_config.effort. Передаём через
+        # model_kwargs — ChatAnthropic кладёт словарь в тело запроса как есть.
+        if effort:
+            kwargs["model_kwargs"] = {"output_config": {"effort": effort}}
         from .observability_http import instrument_llm
         return instrument_llm(cls(**kwargs))
 
@@ -226,10 +260,11 @@ def build_llm_from_spec(spec: ModelSpec, api_key: str | None = None):
     if spec.prompt_cache:
         model_kwargs["extra_headers"] = build_openai_cache_headers(model_tag=spec.tag)
 
-    if spec.reasoning:
+    if spec.reasoning or level:
         extra_body: dict[str, Any] = {}
-        if "effort" in spec.reasoning:
-            extra_body["reasoning_effort"] = spec.reasoning["effort"]
+        effort = level or spec.reasoning.get("effort")
+        if effort:
+            extra_body["reasoning_effort"] = effort
         for k, v in spec.reasoning.items():
             if k != "effort":
                 extra_body[k] = v
@@ -302,7 +337,7 @@ def get_model_by_tag(tag: str):
 # ── Личный ключ пользователя (cloud.ru) ────────────────────────────
 # Инстансы под личный ключ кэшируются по (tag, sha256(key)): HTTP-клиенты
 # не пересоздаются на каждый запрос. Значение ключа в ключах кэша не хранится.
-_USER_LLM_CACHE: "OrderedDict[tuple[str, str], Any]" = OrderedDict()
+_USER_LLM_CACHE: "OrderedDict[tuple[str, str, str], Any]" = OrderedDict()
 _USER_LLM_CACHE_MAX = int(os.getenv("USER_LLM_CACHE_MAX", "64"))
 _USER_LLM_LOCK = threading.Lock()
 
@@ -340,23 +375,47 @@ def llm_key_source(tag: str | None, key) -> str:
     return "user" if uses_user_key(tag, key) else "shared"
 
 
-def llm_for_user_key(tag: str, api_key: str, provider: str = "cloudru"):
-    """LLM модели tag под личный ключ или None, если модели этот ключ не подходит."""
-    spec = _spec_for_tag(tag)
-    if spec is None or not api_key or spec.user_key_provider != provider:
-        return None
-    ck = (tag, hashlib.sha256(api_key.encode()).hexdigest())
+def _cached_llm(ck, spec: ModelSpec, api_key: str | None, level: str | None):
+    """Инстанс модели из кэша по ключу ck, иначе собирает и кладёт в кэш."""
     with _USER_LLM_LOCK:
         llm = _USER_LLM_CACHE.get(ck)
         if llm is not None:
             _USER_LLM_CACHE.move_to_end(ck)
             return llm
-    llm = build_llm_from_spec(spec, api_key=api_key)
+    llm = build_llm_from_spec(spec, api_key=api_key, reasoning_level=level)
     with _USER_LLM_LOCK:
         _USER_LLM_CACHE[ck] = llm
         while len(_USER_LLM_CACHE) > _USER_LLM_CACHE_MAX:
             _USER_LLM_CACHE.popitem(last=False)
     return llm
+
+
+def llm_for_user_key(tag: str, api_key: str, provider: str = "cloudru", level: str | None = None):
+    """LLM модели tag под личный ключ или None, если модели этот ключ не подходит.
+
+    level — выбранный пользователем уровень reasoning; None = дефолт из YAML.
+    """
+    spec = _spec_for_tag(tag)
+    if spec is None or not api_key or spec.user_key_provider != provider:
+        return None
+    lv = _norm_level(spec, level) or ""
+    ck = (tag, hashlib.sha256(api_key.encode()).hexdigest(), lv)
+    return _cached_llm(ck, spec, api_key=api_key, level=lv or None)
+
+
+def llm_for_level(tag: str, level: str | None):
+    """LLM модели tag на ОБЩЕМ ключе с выбранным уровнем reasoning.
+
+    Нужен, когда личного ключа нет (или модель его не принимает), а уровень
+    пользователь выбрал. None — уровень не задан или модель его не поддерживает,
+    тогда работает общий инстанс из AGENT_MODELS.
+    """
+    spec = _spec_for_tag(tag)
+    lv = _norm_level(spec, level)
+    if spec is None or not lv:
+        return None
+    ck = (tag, "shared", lv)
+    return _cached_llm(ck, spec, api_key=None, level=lv)
 
 
 class RequestScopedModels(MutableMapping):
@@ -369,9 +428,11 @@ class RequestScopedModels(MutableMapping):
     Запись и удаление идут в общий словарь (тесты подменяют модели).
     """
 
-    def __init__(self, base: dict[str, Any], key_getter: Callable[[], Any]):
+    def __init__(self, base: dict[str, Any], key_getter: Callable[[], Any],
+                 level_getter: Callable[[], Any] | None = None):
         self._base = base
         self._key_getter = key_getter
+        self._level_getter = level_getter
 
     def _key(self):
         try:
@@ -379,12 +440,27 @@ class RequestScopedModels(MutableMapping):
         except Exception:
             return None
 
+    def _level(self):
+        if self._level_getter is None:
+            return None
+        try:
+            return self._level_getter()
+        except Exception:
+            return None
+
     def __getitem__(self, tag):
         llm = self._base[tag]
+        level = self._level()
         key = self._key()
-        if key is None:
-            return llm
-        return llm_for_user_key(tag, key.value, key.provider) or llm
+        if key is not None:
+            got = llm_for_user_key(tag, key.value, key.provider, level=level)
+            if got is not None:
+                return got
+        if level:
+            got = llm_for_level(tag, level)
+            if got is not None:
+                return got
+        return llm
 
     def __setitem__(self, tag, value):
         self._base[tag] = value

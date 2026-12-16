@@ -204,6 +204,9 @@ class ToolsPanel {
     if (data.selected_model) {
       window.ModelPicker?.applySettingModel?.(data.selected_model);
     }
+    if ("reasoning_level" in data) {
+      window.ModelPicker?.applyReasoningLevel?.(data.reasoning_level);
+    }
   }
 
   saveUserSettings(patch = {}, opts = {}) {
@@ -218,6 +221,9 @@ class ToolsPanel {
     }
     if ("active_chat_id" in patch) {
       this._pendingSettingsPatch.active_chat_id = patch.active_chat_id ?? null;
+    }
+    if ("reasoning_level" in patch) {
+      this._pendingSettingsPatch.reasoning_level = patch.reasoning_level ?? null;
     }
     if (this._saveDebounceTimer) {
       clearTimeout(this._saveDebounceTimer);
@@ -252,6 +258,9 @@ class ToolsPanel {
     }
     if ("active_chat_id" in patch) {
       body.active_chat_id = patch.active_chat_id ?? null;
+    }
+    if ("reasoning_level" in patch) {
+      body.reasoning_level = patch.reasoning_level ?? null;
     }
     fetch("/api/user/settings", {
       method: "POST",
@@ -645,6 +654,16 @@ const MP_FALLBACK_ICON_SM = `<svg viewBox="0 0 24 24" fill="none" width="15" hei
 </svg>`;
 
 const MP_STORAGE_KEY          = 'mp_selected_model';
+const MP_REASONING_KEY        = 'mp_reasoning_level';
+/* Уровни reasoning: подписи чипов и пояснение под селектором. */
+const MP_REASONING_LABELS = {
+  low:    { chip: 'Низкий',   note: 'Быстро, короткие размышления' },
+  medium: { chip: 'Средний',  note: 'Компромисс скорости и качества' },
+  high:   { chip: 'Высокий',  note: 'Больше шагов — точнее и дольше' },
+  xhigh:  { chip: 'Оч. выс.', note: 'Глубокий разбор, заметно дольше' },
+  max:    { chip: 'Максимум', note: 'Самый глубокий разбор, самый долгий' },
+};
+const MP_REASONING_FALLBACK_LABEL = 'Уровень';
 const MP_MODELS_URL           = '/api/models';
 const MP_PROVIDERS_URL        = '/api/providers/status';
 const MP_PROVIDERS_STREAM_URL = '/api/providers/status/stream';
@@ -687,6 +706,10 @@ class ModelPickerClass {
     this._idToSetting         = { ...MP_BASE_ID_TO_SETTING };
     this._settingToId         = { ...MP_BASE_SETTING_TO_ID };
     this._pendingSettingModel = null;
+    // Глубина размышлений по моделям: {modelId: low|medium|high|xhigh|max}.
+    // У модели без записи действует дефолт из models_config.yaml.
+    this._reasoningLevels     = this._readReasoningMap();
+    this._pendingReasonLevel  = null;
     this._agentAvailable      = null; // null = ещё не проверено, true = доступен, false = упал
     this._modelsReq           = null;
     this._retryTimer          = null;
@@ -817,6 +840,12 @@ class ModelPickerClass {
           this._selected = this._defaultModel;
         }
         localStorage.setItem(MP_STORAGE_KEY, this._selected);
+
+        if (this._pendingReasonLevel !== null) {
+          const pr = this._pendingReasonLevel;
+          this._pendingReasonLevel = null;
+          this.applyReasoningLevel(pr);
+        }
 
         this._setAgentAvailable(true);
         this._syncAllBtns();
@@ -1100,6 +1129,7 @@ class ModelPickerClass {
       return;
     }
 
+    const cur = this._currentModel();
     panel.innerHTML = `
       <div class="mp-panel-title">Выбор модели</div>
       ${this._models.map(m => `
@@ -1123,6 +1153,7 @@ class ModelPickerClass {
           </span>
         </button>
       `).join('')}
+      ${this._reasoningSectionHtml(cur)}
     `;
 
     panel.querySelectorAll('.mp-option').forEach(opt => {
@@ -1131,6 +1162,113 @@ class ModelPickerClass {
         this._close();
       });
     });
+
+    panel.querySelectorAll('.mp-rsn-chip').forEach(chip => {
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._selectReasoning(chip.dataset.level || null);
+      });
+    });
+  }
+
+  /* Текущая выбранная модель из каталога. */
+  _currentModel() {
+    return this._models.find(x => x.id === this._selected) || null;
+  }
+
+  _readReasoningMap() {
+    try {
+      const raw = localStorage.getItem(MP_REASONING_KEY);
+      const map = raw ? JSON.parse(raw) : {};
+      return (map && typeof map === 'object' && !Array.isArray(map)) ? map : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  _writeReasoningMap() {
+    try {
+      localStorage.setItem(MP_REASONING_KEY, JSON.stringify(this._reasoningLevels || {}));
+    } catch (_) {}
+  }
+
+  /* Допустим ли уровень для модели: пусто — значит работает дефолт из YAML. */
+  _normLevel(m, level) {
+    const lv = String(level || '').trim().toLowerCase();
+    const levels = Array.isArray(m?.reasoningLevels) ? m.reasoningLevels : [];
+    if (!lv || !levels.length || !levels.includes(lv)) return null;
+    return lv;
+  }
+
+  /* Секция «Глубина размышлений» под списком моделей. Показывается только
+     у моделей, которые принимают уровень reasoning. */
+  _reasoningSectionHtml(m) {
+    const levels = Array.isArray(m?.reasoningLevels) ? m.reasoningLevels : [];
+    if (!m || !levels.length) return '';
+    const cur = this._normLevel(m, this._reasoningLevels?.[m.id])
+             || this._normLevel(m, m.reasoningDefault);
+    const chips = levels.map(lv => {
+      const lab = MP_REASONING_LABELS[lv]?.chip || lv;
+      return `<button class="mp-rsn-chip${lv === cur ? ' mp-rsn-chip--on' : ''}"
+                      data-level="${lv}" type="button">${lab}</button>`;
+    }).join('');
+    const note = cur
+      ? (MP_REASONING_LABELS[cur]?.note || '')
+      : 'По умолчанию модели';
+    return `
+      <div class="mp-rsn-sep"></div>
+      <div class="mp-rsn-section" style="--mp-accent:${m.accent || '#10a37f'}">
+        <div class="mp-rsn-sec-head">
+          <span>Глубина размышлений</span>
+          <span class="mp-rsn-for">${m.label}</span>
+        </div>
+        <span class="mp-rsn-seg mp-rsn-seg--full">${chips}</span>
+        <div class="mp-rsn-note">${note}</div>
+      </div>`;
+  }
+
+  /* Клик по уровню в секции. Меняем только настройку, панель не закрываем. */
+  _selectReasoning(level) {
+    const m = this._currentModel();
+    const lv = this._normLevel(m, level);
+    if (m) {
+      if (lv) this._reasoningLevels[m.id] = lv;
+      else delete this._reasoningLevels[m.id];
+      this._writeReasoningMap();
+    }
+    if (this._panel) {
+      this._renderPanelContent(this._panel);
+      this._syncScrollFade(this._panel);
+      if (this._storedTrigger) {
+        requestAnimationFrame(() => this._position(this._panel, this._storedTrigger));
+      }
+    }
+    window.ToolsPanel?.saveUserSettings?.({
+      reasoning_level: lv,
+      selected_model: this.getSettingModel(),
+    }, { immediate: true });
+  }
+
+  /* Уровень reasoning текущей модели для отправки в запросе: null = дефолт YAML. */
+  getReasoningLevel() {
+    const m = this._currentModel();
+    return this._normLevel(m, this._reasoningLevels?.[this._selected]);
+  }
+
+  /* Уровень из профиля (GET /api/user/settings) — для выбранной модели. */
+  applyReasoningLevel(level) {
+    if (!this._models.length) {
+      this._pendingReasonLevel = level || null;
+      return;
+    }
+    const m = this._currentModel();
+    const lv = this._normLevel(m, level);
+    if (m) {
+      if (lv) this._reasoningLevels[m.id] = lv;
+      else delete this._reasoningLevels[m.id];
+      this._writeReasoningMap();
+    }
+    if (this._panel) this._renderPanelContent(this._panel);
   }
 
   _open(triggerBtn) {
@@ -1193,6 +1331,7 @@ class ModelPickerClass {
     window.ToolsPanel?.saveUserSettings?.({
       selected_model: this.getSettingModel(),
       selected_tools: window.ToolsPanel?.getSelectedCategories?.() ?? [],
+      reasoning_level: this.getReasoningLevel(),
     });
   }
 

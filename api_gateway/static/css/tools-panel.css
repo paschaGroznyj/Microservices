@@ -540,3 +540,101 @@
 .mp-panel.mp-on-start {
   max-height: min(70vh, 340px);
 }
+
+/* ── Глубина размышлений (reasoning) под списком моделей ───────────
+   Секция показывается только у моделей с reasoningLevels из /api/models.
+   Уровни — сегмент из .mp-rsn-chip, активный красится акцентом модели. */
+.mp-rsn-sep {
+  height: 1px;
+  margin: 6px 8px;
+  background: var(--border);
+}
+
+.mp-rsn-section {
+  padding: 4px 10px 6px;
+}
+
+.mp-rsn-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: .68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  color: var(--text-muted);
+}
+
+.mp-rsn-for {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: .62rem;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--mp-accent, var(--accent));
+  background: color-mix(in srgb, var(--mp-accent, var(--accent)) 12%, transparent);
+}
+
+.mp-rsn-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-muted) 10%, transparent);
+  max-width: 100%;
+}
+
+.mp-rsn-seg--full {
+  display: flex;
+  width: 100%;
+}
+
+.mp-rsn-seg--full .mp-rsn-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+}
+
+.mp-rsn-chip {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: .66rem;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background .12s, color .12s;
+}
+
+.mp-rsn-chip:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--mp-accent, var(--accent)) 12%, transparent);
+}
+
+.mp-rsn-chip--on {
+  color: var(--text-on-accent, #fff);
+  background: var(--mp-accent, var(--accent));
+}
+
+.mp-rsn-note {
+  margin-top: 8px;
+  font-size: .66rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+@media (max-width: 480px) {
+  .mp-rsn-chip {
+    font-size: .62rem;
+    padding: 4px 3px;
+  }
+}

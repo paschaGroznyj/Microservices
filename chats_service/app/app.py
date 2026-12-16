@@ -155,6 +155,8 @@ class ChatMessage(BaseModel):
     has_files: bool = False
     files: list = []
     agent_model: str | None = None
+    # глубина размышлений выбранной модели: low/medium/high/xhigh/max, None = дефолт YAML
+    reasoning_level: str | None = None
     gateway_target: str = "main"
     # Физический telegram chat id — адрес доставки ответа. Для telegram chat_id
     # (выше) теперь = session_id (ключ памяти агента), а push ответа идёт на
@@ -382,6 +384,7 @@ async def _flush_pending_user_settings_from_redis(max_items: int = 200) -> int:
                 has_model = "selected_model" in item and item.get("selected_model") is not None
                 has_chat = bool(item.get("has_active_chat")) or ("active_chat_id" in item)
                 has_notify = item.get("notify_enabled") is not None
+                has_level = "reasoning_level" in item
                 saved = await db.upsert_user_settings(
                     user_id=uid,
                     selected_tools=item.get("selected_tools") if has_tools else None,
@@ -389,6 +392,8 @@ async def _flush_pending_user_settings_from_redis(max_items: int = 200) -> int:
                     active_chat_id=item.get("active_chat_id") if has_chat else None,
                     has_active_chat=has_chat,
                     notify_enabled=bool(item["notify_enabled"]) if has_notify else None,
+                    reasoning_level=item.get("reasoning_level") if has_level else None,
+                    has_reasoning_level=has_level,
                 )
                 try:
                     await redis_client.set(
@@ -590,6 +595,7 @@ async def send_message(chat: ChatMessage):
         "has_files": chat.has_files,
         "files": chat.files,
         "agent_model": chat.agent_model,
+        "reasoning_level": chat.reasoning_level,
         "gateway_target": chat.gateway_target,
         "tg_chat_id": chat.tg_chat_id,
         "max_chat_id": chat.max_chat_id,
@@ -1463,6 +1469,7 @@ async def post_user_settings_endpoint(request: Request, x_user_id: str = Header(
     has_model = "selected_model" in data and data.get("selected_model") is not None
     has_chat = "active_chat_id" in data
     has_notify = data.get("notify_enabled") is not None
+    has_level = "reasoning_level" in data
     saved = await db.upsert_user_settings(
         user_id=uid,
         selected_tools=data.get("selected_tools") if has_tools else None,
@@ -1470,6 +1477,8 @@ async def post_user_settings_endpoint(request: Request, x_user_id: str = Header(
         active_chat_id=data.get("active_chat_id") if has_chat else None,
         has_active_chat=has_chat,
         notify_enabled=bool(data["notify_enabled"]) if has_notify else None,
+        reasoning_level=data.get("reasoning_level") if has_level else None,
+        has_reasoning_level=has_level,
     )
     if redis_client is not None:
         try:

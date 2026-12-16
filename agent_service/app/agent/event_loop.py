@@ -983,7 +983,11 @@ class HarnessAgent:
             builder_overrides=globals(),
         )
         # личный ключ cloud.ru запроса (ctx "cloud_llm_key") подменяет модели на лету
-        self.AGENT_MODELS = RequestScopedModels(_base_models, lambda: self._ctx_get("cloud_llm_key"))
+        self.AGENT_MODELS = RequestScopedModels(
+            _base_models,
+            lambda: self._ctx_get("cloud_llm_key"),
+            lambda: self._ctx_get("reasoning_level"),
+        )
         self.services = {"parsers": {"url": f"http://parsers_service:{PORT_PARSERS_SERVICE}",}}
         # Память: последние 10 сообщений (5 пар human/ai)
         self._memories: Dict[str, ConversationBufferWindowMemory] = {}
@@ -2066,6 +2070,7 @@ class HarnessAgent:
         tz_offset_minutes: int | None = None,
         initiated: bool = False,
         trigger_owner: dict | None = None,
+        reasoning_level: str | None = None,
     ) -> Dict[str, Any]:
         if not self.db:
             self.db = database
@@ -2081,6 +2086,9 @@ class HarnessAgent:
             # владелец запроса для submit_task: по нему chats_service будит агента после задачи
             "selected_tools": list(selected_tools or []),
             "context_size": context_size,
+            # глубина размышлений выбранной модели (None = дефолт из models_config.yaml)
+            "reasoning_level": (str(reasoning_level).strip().lower() or None)
+                                if reasoning_level else None,
             "pending_generated_images": [],
             # request-local буфер живого reasoning для Telegram (изоляция параллельных чатов)
             "tg_reasoning_buf": [],

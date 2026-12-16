@@ -60,7 +60,7 @@ def test_all_models_take_user_key_by_default():
 
 def test_request_scoped_models(monkeypatch):
     built = []
-    def fake_build(spec, api_key=None):
+    def fake_build(spec, api_key=None, reasoning_level=None):
         built.append((spec.tag if hasattr(spec, "tag") else spec.model, api_key))
         return SimpleNamespace(key=api_key)
     monkeypatch.setattr(ap, "build_llm_from_spec", fake_build)
@@ -106,7 +106,7 @@ def test_is_llm_key_error(err, ok):
 
 
 def _fake_build(monkeypatch, built):
-    def fake_build(spec, api_key=None):
+    def fake_build(spec, api_key=None, reasoning_level=None):
         built.append((spec.tag, api_key))
         return SimpleNamespace(tag=spec.tag, key=api_key)
     monkeypatch.setattr(ap, "build_llm_from_spec", fake_build)

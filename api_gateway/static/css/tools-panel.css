@@ -546,7 +546,7 @@
    Уровни — сегмент из .mp-rsn-chip, активный красится акцентом модели. */
 .mp-rsn-sep {
   height: 1px;
-  margin: 6px 8px;
+  margin: 6px 10px;
   background: var(--border);
 }
 
@@ -564,7 +564,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: .07em;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .mp-rsn-for {
@@ -573,7 +573,8 @@
   font-size: .62rem;
   letter-spacing: 0;
   text-transform: none;
-  color: var(--mp-accent, var(--accent));
+  /* Цвет бейджа смешан с основным текстом темы: контраст >= 4.5:1 в обеих темах. */
+  color: color-mix(in srgb, var(--mp-accent, var(--accent)) 55%, var(--text-primary));
   background: color-mix(in srgb, var(--mp-accent, var(--accent)) 12%, transparent);
 }
 
@@ -599,7 +600,7 @@
 }
 
 .mp-rsn-chip {
-  padding: 4px 6px;
+  padding: 5px 2px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -620,21 +621,32 @@
   background: color-mix(in srgb, var(--mp-accent, var(--accent)) 12%, transparent);
 }
 
-.mp-rsn-chip--on {
-  color: var(--text-on-accent, #fff);
-  background: var(--mp-accent, var(--accent));
+.mp-rsn-chip--on,
+.mp-rsn-chip--on:hover {
+  /* Акцент модели притемнён: белый текст держит контраст >= 4.5:1. */
+  color: #fff;
+  background: color-mix(in srgb, var(--mp-accent, var(--accent)) 72%, #000);
+}
+
+[data-theme="dark"] .mp-rsn-seg {
+  background: color-mix(in srgb, var(--text-muted) 22%, transparent);
 }
 
 .mp-rsn-note {
   margin-top: 8px;
   font-size: .66rem;
   line-height: 1.4;
-  color: var(--text-muted);
+  color: var(--text-secondary);
+}
+
+.mp-rsn-note b {
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 @media (max-width: 480px) {
   .mp-rsn-chip {
-    font-size: .62rem;
-    padding: 4px 3px;
+    padding: 11px 2px;
+    font-size: .72rem;
   }
 }

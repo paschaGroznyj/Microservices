@@ -657,11 +657,11 @@ const MP_STORAGE_KEY          = 'mp_selected_model';
 const MP_REASONING_KEY        = 'mp_reasoning_level';
 /* Уровни reasoning: подписи чипов и пояснение под селектором. */
 const MP_REASONING_LABELS = {
-  low:    { chip: 'Низкий',   note: 'Быстро, короткие размышления' },
-  medium: { chip: 'Средний',  note: 'Компромисс скорости и качества' },
-  high:   { chip: 'Высокий',  note: 'Больше шагов — точнее и дольше' },
-  xhigh:  { chip: 'Оч. выс.', note: 'Глубокий разбор, заметно дольше' },
-  max:    { chip: 'Максимум', note: 'Самый глубокий разбор, самый долгий' },
+  low:    { chip: 'Низ',  full: 'Низкий',          note: 'быстро, короткие размышления' },
+  medium: { chip: 'Сред', full: 'Средний',         note: 'баланс скорости и качества' },
+  high:   { chip: 'Выс',  full: 'Высокий',         note: 'точнее, но дольше' },
+  xhigh:  { chip: 'Выс+', full: 'Очень высокий',   note: 'глубокий разбор, заметно дольше' },
+  max:    { chip: 'Макс', full: 'Максимум',        note: 'самый глубокий и самый долгий' },
 };
 const MP_REASONING_FALLBACK_LABEL = 'Уровень';
 const MP_MODELS_URL           = '/api/models';
@@ -1208,12 +1208,14 @@ class ModelPickerClass {
     const cur = this._normLevel(m, this._reasoningLevels?.[m.id])
              || this._normLevel(m, m.reasoningDefault);
     const chips = levels.map(lv => {
-      const lab = MP_REASONING_LABELS[lv]?.chip || lv;
+      const lab  = MP_REASONING_LABELS[lv]?.chip || lv;
+      const full = MP_REASONING_LABELS[lv]?.full || lv;
       return `<button class="mp-rsn-chip${lv === cur ? ' mp-rsn-chip--on' : ''}"
-                      data-level="${lv}" type="button">${lab}</button>`;
+                      data-level="${lv}" type="button" title="${full}"
+                      aria-label="${full}" aria-pressed="${lv === cur}">${lab}</button>`;
     }).join('');
     const note = cur
-      ? (MP_REASONING_LABELS[cur]?.note || '')
+      ? `<b>${MP_REASONING_LABELS[cur]?.full || cur}</b> — ${MP_REASONING_LABELS[cur]?.note || ''}`
       : 'По умолчанию модели';
     return `
       <div class="mp-rsn-sep"></div>
@@ -1302,9 +1304,14 @@ class ModelPickerClass {
     this._outsideHandler = (e) => {
       if (!panel.contains(e.target) && e.target !== triggerBtn) this._close();
     };
+    this._mobileHeaderCloseHandler = (e) => {
+      if (window.innerWidth > 768) return;
+      if (e.target.closest('#presence-btn, #mobile-menu-toggle')) this._close();
+    };
     this._escHandler = (e) => { if (e.key === 'Escape') this._close(); };
     setTimeout(() => {
       document.addEventListener('click',   this._outsideHandler);
+      document.addEventListener('click',   this._mobileHeaderCloseHandler, true);
       document.addEventListener('keydown', this._escHandler);
     }, 0);
   }
@@ -1320,6 +1327,7 @@ class ModelPickerClass {
     this._storedTrigger?.classList.remove('active');
     this._storedTrigger = null;
     document.removeEventListener('click',   this._outsideHandler);
+    document.removeEventListener('click',   this._mobileHeaderCloseHandler, true);
     document.removeEventListener('keydown', this._escHandler);
   }
 

@@ -1063,6 +1063,20 @@ async def api_chats_workspaces(request: Request):
     return r.json()
 
 
+async def _remember_created_chat(username, response) -> None:
+    """Новый чат/ветка ещё не прошли через /api/chats/page, а /api/chats/running
+    отвечает только про id из sidebar:ids — без этого плашка «Агент работает»
+    гасла опросом до первого ответа агента."""
+    if not (200 <= response.status_code < 300):
+        return
+    try:
+        cid = (response.json() or {}).get("chat_id")
+    except Exception:
+        return
+    if cid:
+        await run_status.remember_sidebar_ids(username, [str(cid)])
+
+
 @app.post("/api/chats/send_message")
 async def send_message(request: Request):
     """Отправка сообщения (для SPA)"""
@@ -1134,6 +1148,9 @@ async def send_message(request: Request):
     # Флаг «агент в работе» в Redis: переживает F5/переключение чата,
     # фронт по нему восстанавливает стоп-кнопку и индикатор работы.
     # Ставим ДО broadcast эха: другая вкладка по эху сразу спрашивает run_status.
+    # Чат из сайдбара (в т.ч. новый, id сгенерил фронт): иначе опрос
+    # /api/chats/running не увидит флаг до первого ответа агента.
+    await run_status.remember_sidebar_ids(user["username"], [data["chat_id"]])
     await run_status.mark_running(
         data["chat_id"],
         request_id,
@@ -1554,6 +1571,7 @@ async def fork_chat(chat_id: str, request: Request):
             f"{SERVICES['chats']['url']}/chat/fork",
             json={"chat_id": chat_id, "point": point, "user_id": user["user_id"]}
         )
+        await _remember_created_chat(user["username"], response)
         return Response(
             content=response.content,
             status_code=response.status_code,
@@ -1914,6 +1932,7 @@ async def create_new_chat(request: Request):
             json={"user_id": user["user_id"], "type_agent": type_agent}
         )
 
+        await _remember_created_chat(user["username"], response)
         return Response(
             content=response.content,
             status_code=response.status_code,

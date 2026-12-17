@@ -178,7 +178,8 @@ def test_tool_name_integrity_guidance_per_model(h):
     h.models["gemini"].script = ["ok"]
     h.run(model="gemini")
     gemini_sys = system_text(h.models["gemini"].calls[0])
-    assert TOOL_NAME_INTEGRITY_GUIDANCE.strip()[:30] in gemini_sys
+    # gemini: нативный reasoning, в models_config.yaml tool_name_integrity_guidance: false
+    assert TOOL_NAME_INTEGRITY_GUIDANCE.strip()[:30] not in gemini_sys
 
     h.models["designer"].script = ["ok"]
     h.run(model="claude")

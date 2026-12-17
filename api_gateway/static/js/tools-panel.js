@@ -511,7 +511,16 @@ class ToolsPanel {
     this._outsideHandler = e => {
       if (!panel.contains(e.target) && e.target !== triggerBtn) this._close();
     };
-    setTimeout(() => document.addEventListener("click", this._outsideHandler), 0);
+    this._mobileHeaderCloseHandler = e => {
+      if (window.innerWidth > 768) return;
+      if (e.target.closest('#presence-btn, #mobile-menu-toggle, #theme-toggle, #att-open-btn, .main-header')) {
+        this._close();
+      }
+    };
+    setTimeout(() => {
+      document.addEventListener("click", this._outsideHandler);
+      document.addEventListener("click", this._mobileHeaderCloseHandler, true);
+    }, 0);
 
     this._escHandler = e => { if (e.key === "Escape") this._close(); };
     document.addEventListener("keydown", this._escHandler);
@@ -587,6 +596,10 @@ class ToolsPanel {
     if (this._outsideHandler) {
       document.removeEventListener("click", this._outsideHandler);
       this._outsideHandler = null;
+    }
+    if (this._mobileHeaderCloseHandler) {
+      document.removeEventListener("click", this._mobileHeaderCloseHandler, true);
+      this._mobileHeaderCloseHandler = null;
     }
     if (this._escHandler) {
       document.removeEventListener("keydown", this._escHandler);
@@ -664,6 +677,7 @@ const MP_REASONING_LABELS = {
   max:    { chip: 'Макс', full: 'Максимум',        note: 'самый глубокий и самый долгий' },
 };
 const MP_REASONING_FALLBACK_LABEL = 'Уровень';
+const mpEsc = (t) => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const MP_MODELS_URL           = '/api/models';
 const MP_PROVIDERS_URL        = '/api/providers/status';
 const MP_PROVIDERS_STREAM_URL = '/api/providers/status/stream';
@@ -1012,9 +1026,7 @@ class ModelPickerClass {
       badge.dataset.state = 'unknown';
       if (label) label.textContent = 'Проверка…';
       badge.title = 'Проверка доступности провайдера';
-      return;
-    }
-    if (prov.up) {
+    } else if (prov.up) {
       badge.dataset.state = 'up';
       if (label) label.textContent = 'Доступен';
       badge.title = prov.name ? `Провайдер ${prov.name}: доступен` : 'Провайдер доступен';
@@ -1024,6 +1036,7 @@ class ModelPickerClass {
       badge.title = (prov.name ? `Провайдер ${prov.name}: недоступен` : 'Провайдер недоступен')
                   + (prov.reason ? ` (${prov.reason})` : '');
     }
+    optEl.dataset.state = badge.dataset.state;
   }
 
   /* Обновляет бейджи всех опций в открытой панели: сразу рисует закешированные,
@@ -1134,11 +1147,18 @@ class ModelPickerClass {
       <div class="mp-panel-title">Выбор модели</div>
       ${this._models.map(m => `
         <button class="mp-option${m.id === this._selected ? ' mp-option--active' : ''}"
-                data-model="${m.id}" style="--mp-accent:${m.accent || '#10a37f'}" type="button">
+                data-model="${mpEsc(m.id)}" data-state="unknown"
+                style="--mp-accent:${mpEsc(m.accent || '#10a37f')}" type="button">
           <span class="mp-option-icon">${m.svg || m.svgSm || MP_FALLBACK_ICON_SM}</span>
           <span class="mp-option-info">
-            <span class="mp-option-label">${m.label}</span>
+            <span class="mp-option-label">${mpEsc(m.label)}</span>
+            <span class="mp-option-sub">
+              <span class="mp-option-status" data-state="unknown"><span class="mp-status-dot"></span><span class="mp-status-label">Проверка…</span></span>
+              <span class="mp-option-sep" aria-hidden="true"></span>
+              <span class="mp-option-ver" title="${mpEsc(m.model)}">${mpEsc(this._modelVersion(m))}</span>
+            </span>
           </span>
+          ${this._levelChipHtml(m)}
           <span class="mp-option-check">
             <svg viewBox="0 0 16 16" fill="none" width="13" height="13">
               <polyline points="2 12 6 15 14 4"
@@ -1155,21 +1175,11 @@ class ModelPickerClass {
       opt.addEventListener('click', (e) => {
         e.stopPropagation();
         if (this._selected === opt.dataset.model) return;
-        const keepTop = panel.scrollTop;
         this._select(opt.dataset.model);
-        this._renderPanelContent(panel);
-        panel.scrollTop = keepTop;
-        this._syncScrollFade(panel);
-        if (this._storedTrigger) {
-          requestAnimationFrame(() => {
-            if (!this._panel) return;
-            this._position(this._panel, this._storedTrigger);
-            this._panel.scrollTop = keepTop;
-          });
-        }
+        this._rerenderKeepScroll();
       });
+      this._applyProviderBadge(opt, this._getFreshProvider(opt.dataset.model));
     });
-
 
     panel.querySelectorAll('.mp-rsn-chip').forEach(chip => {
       chip.addEventListener('click', (e) => {
@@ -1177,6 +1187,50 @@ class ModelPickerClass {
         this._selectReasoning(chip.dataset.level || null);
       });
     });
+  }
+
+  /* Перерисовка открытой панели без сброса прокрутки. */
+  _rerenderKeepScroll() {
+    if (!this._panel) return;
+    const keepTop = this._panel.scrollTop;
+    this._renderPanelContent(this._panel);
+    this._panel.scrollTop = keepTop;
+    this._syncScrollFade(this._panel);
+    if (this._storedTrigger) {
+      requestAnimationFrame(() => {
+        if (!this._panel || !this._storedTrigger) return;
+        this._position(this._panel, this._storedTrigger);
+        this._panel.scrollTop = keepTop;
+      });
+    }
+  }
+
+  /* «google/gemini-3.8-flash» → «3.8 Flash»: без вендора, названия, даты сборки и MoE-хвоста. */
+  _modelVersion(m) {
+    const tail = String(m?.model || '').split('/').pop();
+    let s = tail;
+    const lab = String(m?.label || '');
+    if (lab && s.toLowerCase().startsWith(lab.toLowerCase())) s = s.slice(lab.length);
+    s = s.replace(/^[\s._-]+/, '')
+         .replace(/-\d{4}$/, '')
+         .replace(/-A\d+$/i, '')
+         .replace(/-(\d+B)$/i, ' ($1)')
+         .replace(/-/g, ' ')
+         .replace(/(^|\s)([a-z])/g, (_, sp, c) => sp + c.toUpperCase());
+    return s || tail;
+  }
+
+  /* Чип уровня размышлений в строке модели. */
+  _levelChipHtml(m) {
+    const levels = Array.isArray(m?.reasoningLevels) ? m.reasoningLevels : [];
+    if (!levels.length) return '';
+    const lv = this._normLevel(m, this._reasoningLevels?.[m.id]) || this._normLevel(m, m.reasoningDefault);
+    if (!lv) {
+      return '<span class="mp-option-lvl mp-option-lvl--def" title="Глубина размышлений: по умолчанию модели">Авто</span>';
+    }
+    const full = MP_REASONING_LABELS[lv]?.full || lv;
+    const chip = MP_REASONING_LABELS[lv]?.chip || lv;
+    return `<span class="mp-option-lvl" title="Глубина размышлений: ${mpEsc(full)}">${mpEsc(chip)}</span>`;
   }
 
   /* Текущая выбранная модель из каталога. */
@@ -1247,19 +1301,7 @@ class ModelPickerClass {
       else delete this._reasoningLevels[m.id];
       this._writeReasoningMap();
     }
-    if (this._panel) {
-      const keepTop = this._panel.scrollTop;
-      this._renderPanelContent(this._panel);
-      this._panel.scrollTop = keepTop;
-      this._syncScrollFade(this._panel);
-      if (this._storedTrigger) {
-        requestAnimationFrame(() => {
-          if (!this._panel) return;
-          this._position(this._panel, this._storedTrigger);
-          this._panel.scrollTop = keepTop;
-        });
-      }
-    }
+    this._rerenderKeepScroll();
     window.ToolsPanel?.saveUserSettings?.({
       reasoning_level: lv,
       selected_model: this.getSettingModel(),
@@ -1321,7 +1363,7 @@ class ModelPickerClass {
     };
     this._mobileHeaderCloseHandler = (e) => {
       if (window.innerWidth > 768) return;
-      if (e.target.closest('#presence-btn, #mobile-menu-toggle')) this._close();
+      if (e.target.closest('#presence-btn, #mobile-menu-toggle, #theme-toggle, #att-open-btn, .main-header')) this._close();
     };
     this._escHandler = (e) => { if (e.key === 'Escape') this._close(); };
     setTimeout(() => {

@@ -1478,6 +1478,7 @@ class DataBaseChats:
             return None
         return lv
 
+    @staticmethod
     def _normalize_setting_model(model: str | None) -> str:
         raw = str(model or "").strip().lower()
         mapping = {

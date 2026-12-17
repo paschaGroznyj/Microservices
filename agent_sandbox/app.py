@@ -18,6 +18,7 @@ agent_sandbox/app.py  —  v3: Async Submit + Kafka + Persistent Workspace
   GET  /workspace/{wid}/files — список файлов
   GET  /workspace/{wid}/file/{path} — скачать файл
   DELETE /workspace/{wid} — удалить workspace
+  POST /workspaces/live, POST /workspace/{wid}/touch — живые области чата, см. ws_live.py
   POST /workspace/{wid}/keep — закрепить workspace бессрочно (keep-маркер, иммунитет к TTL)
   GET/PUT /workspace/{wid}/secrets, DELETE /workspace/{wid}/secrets/{name} — секреты области
        (env процессов по имени, GET отдаёт только последние 4 символа)
@@ -58,6 +59,7 @@ import signal
 import threading
 
 import sandbox_tasks
+import ws_live
 import ws_diff
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
@@ -2291,6 +2293,18 @@ sandbox_tasks.bind(
     after_run=_task_after_run,
 )
 app.include_router(sandbox_tasks.router)
+
+ws_live.bind(
+    workspaces_dir=lambda: WORKSPACES_DIR,
+    ttl_seconds=WORKSPACE_TTL_SECONDS,
+    keep_marker=WORKSPACE_KEEP_MARKER,
+    service_names=WS_SERVICE_NAMES,
+    meta_dir=WS_META_DIR,
+    touch_workspace=lambda wid: _touch_workspace(wid),
+    notify_ttl=lambda *a: _notify_chats_workspace_ttl_sync(*a),
+    editor_notify=lambda wid, ev, data: _editor_notify(wid, ev, data),
+)
+app.include_router(ws_live.router)
 
 
 @app.get("/health")

@@ -1008,6 +1008,13 @@ async def editor_list(user_id: int, chat_id: str = None):
     return {"workspaces": items}
 
 
+@app.get("/editor/workspaces/by_chat")
+async def editor_list_by_chat(user_id: int, chat_id: str):
+    """Все области чата из реестра (живость проверяет gateway через agent_sandbox)."""
+    items = await editor_db.list_for_chat(int(user_id), str(chat_id))
+    return {"workspaces": items}
+
+
 @app.get("/editor/owns")
 async def editor_owns(user_id: int, workspace_id: str):
     """Гейт доступа: принадлежит ли воркспейс юзеру."""

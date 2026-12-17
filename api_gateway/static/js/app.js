@@ -2940,6 +2940,8 @@ class ChatApp {
         }, false);
         const nw = c.querySelector(sel);
         if (nw && next && next.parentNode === c && nw !== next) c.insertBefore(nw, next);
+        // Волна могла не подняться, пока узел пересоздавался: поднимаем по общему правилу.
+        this._syncBotPlaceholder();
     }
 
     _renderMessageFiles(files, messageId = '') {
@@ -4101,9 +4103,18 @@ class ChatApp {
         if (this._reserveTimer) clearTimeout(this._reserveTimer);
         this._reserveTimer = setTimeout(() => {
             this._reserveTimer = null;
-            if (String(this.currentChat) !== reserveChat || !lastWrapper.isConnected) return;
+            if (String(this.currentChat) !== reserveChat) return;
+            // Ответ send_message с packed (JSON правок документа, картинки, видео
+            // ушёл в файл) пересоздаёт узел сообщения. Берём актуальный, иначе
+            // таймер выходил и волна ожидания не появлялась.
+            let wrapper = lastWrapper;
+            if (!wrapper.isConnected) {
+                const all = msgContainer.querySelectorAll('.user-message-wrapper');
+                wrapper = all[all.length - 1];
+                if (!wrapper) return;
+            }
             const containerRect = msgContainer.getBoundingClientRect();
-            const wrapperRect   = lastWrapper.getBoundingClientRect();
+            const wrapperRect   = wrapper.getBoundingClientRect();
 
             // Целевой scrollTop: сообщение оказывается у верха + отступ
             const targetScrollTop = msgContainer.scrollTop

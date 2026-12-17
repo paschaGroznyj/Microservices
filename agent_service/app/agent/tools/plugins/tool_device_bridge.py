@@ -7,8 +7,9 @@ Calls the gateway's service-authenticated internal API:
 The owner (user_id) is bound from the authenticated server context when the
 tool is built. The model never supplies it, so it can only reach devices of
 the user who sent the request. The shell command is passed as-is; where and
-whether it runs is decided by the desktop client (exec toggle, workspace
-folder, protected folders in its local config).
+whether it runs is decided by the desktop client (local commands_scope,
+workspace folder and protected folders). File access uses an independent
+files_scope; screenshots and pointer control have separate permission toggles.
 
 Env: DEVICE_BRIDGE_URL (default http://gateway:7000),
      DEVICE_BRIDGE_SERVICE_TOKEN (same value as in the gateway).
@@ -74,7 +75,10 @@ def _format_devices(data: dict) -> str:
         caps = ','.join(d.get('capabilities') or []) or '-'
         lines.append(f"- {d.get('device_id')} | {d.get('name')} | {d.get('platform')} | "
                      f"{d.get('status')} | capabilities: {caps}")
-    return 'Устройства пользователя:\n' + '\n'.join(lines)
+    return ('Устройства пользователя:\n' + '\n'.join(lines) +
+            '\nCapabilities — объявленные возможности сессии, не текущие локальные права. '
+            'commands_scope, files_scope и переключатели Снимки экрана/Мышь и клавиатура '
+            'этим списком не раскрываются; не утверждай, что они известны.')
 
 
 def _format_result(op: str, data: dict) -> str:
@@ -89,6 +93,12 @@ def _format_result(op: str, data: dict) -> str:
         parts.append('stderr:\n' + _clip(data['stderr']))
     if len(parts) == 1:
         parts.append('(пустой вывод)')
+    if data.get('exit_code') == 126:
+        parts.append('Команда отклонена локальной политикой. Не обходи отказ запуском скрипта '
+                     'или другим способом исполнения. Если задача именно файловая, попробуй '
+                     'разрешённые get_file_from_device/send_file_to_device: их files_scope '
+                     'независим от commands_scope. Не ищи FULL в старой версии клиента; '
+                     'при необходимости попроси пользователя проверить настройки моста.')
     return '\n'.join(parts)
 
 
@@ -397,9 +407,11 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
     async def list_devices() -> str:
         """List the current user's desktop devices connected through the AuGent
         Device Bridge plugin: device_id, name, platform (windows/macos/linux),
-        online/offline status and capabilities. "exec" in capabilities means
-        the user allowed shell commands on that device. Call this before
-        run_on_device to pick the device_id and the shell syntax for its OS."""
+        online/offline status and advertised session capabilities. These are NOT
+        current local permissions: commands_scope, files_scope and screenshot/
+        pointer toggles are not returned. Do not claim to know them from this
+        list, even when "exec" is present. Call this before run_on_device to
+        pick the device_id and the shell syntax for its OS."""
         if not available:
             return 'Устройства доступны только в веб-чате AuGent.'
         data, err = await _request('GET', '/internal/devices', params={'user_id': str(owner)})
@@ -423,8 +435,23 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
             pipes/&&/; allowed. Non-interactive: no stdin, no GUI prompts.
             `cwd` is optional: relative paths resolve from the device's
             workspace folder, which is the default working directory.
-            The device enforces its own policy (workspace-only or full
-            access, protected system folders) and refuses with exit_code 126.
+            Requires «Доступ к компьютеру» + «Команды». Local commands_scope
+            is workspace (default) or all; it is NOT a tool argument. To allow
+            broader shell commands the user selects «Команды» → «Везде, кроме
+            защищённых» in the bridge UI. all runs a shell as the OS user,
+            not elevated/admin access and not an absolute sandbox: commands
+            can affect everything that user can access, subject to client
+            checks and protected folders. Default cwd remains the workspace
+            even in all; pass cwd explicitly to change it.
+            Policy refusal uses exit_code 126. Do not bypass it by running a
+            script or another execution mechanism. If the task is specifically
+            a file transfer, try permitted get_file_from_device or
+            send_file_to_device instead: files_scope is independent and may
+            allow absolute paths outside the workspace without expanding
+            command access. Never search for a nonexistent FULL switch in an
+            older client; ask the user to check their bridge settings instead.
+            Screenshot and pointer permissions are independent toggles, not
+            consequences of commands_scope or files_scope.
           - "notify": show plain `text` (<=2000 chars) in the client window.
           - "ping": connectivity check.
         timeout: seconds, exec 1..300, ping/notify 1..30.
@@ -513,7 +540,7 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
                         # exact allowlist; arbitrary device output may contain secrets.
                         safe_errors = {
                             'Screenshot requires full mode (private desktop capture)':
-                                'Скриншот отклонён: на устройстве нужен Full mode.',
+                                'Старый клиент отклонил скриншот. Не ищи FULL: попроси пользователя обновить клиент и проверить отдельный переключатель «Снимки экрана» и разрешение ОС.',
                             'Screenshot unavailable: install Pillow and enable a graphical desktop/capture permission':
                                 'Скриншот недоступен: на устройстве нет доступного GUI/Pillow.',
                             'Screenshot capture failed: no GUI or OS screen recording permission':
@@ -607,8 +634,11 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         image_key of a generated image. Factory /tmp/exec/workspaces/... paths
         are recognized as workspace sources and require verified ownership. URLs are not accepted. destination_path is on the
         device; relative paths use its configured workspace (no cwd override).
-        Requires «Доступ к компьютеру» + «Файлы» permissions and the device's file policy. Existing
-        files are not overwritten; parent directory must exist. Ask the user
+        Requires «Доступ к компьютеру» + «Файлы». The local files_scope is
+        workspace or all, independent of commands_scope (not a tool argument).
+        With files_scope=all, destination_path may be absolute and outside the
+        workspace, except protected folders; this does not expand command
+        access. Existing files are not overwritten; parent directory must exist. Ask the user
         before sending sensitive files or affecting their real computer.
         """
         return await _files(device_id, 'file_download', destination_path, local_path,
@@ -619,7 +649,11 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         """Get one file (maximum 10 MiB) from the user's desktop device.
 
         path is the device source path; relative paths use its configured
-        workspace, subject to «Доступ к компьютеру» + «Файлы» permissions and local file policy.
+        workspace. Requires «Доступ к компьютеру» + «Файлы». The local
+        files_scope is workspace or all, independent of commands_scope (not a
+        tool argument). With files_scope=all, path may be absolute and outside
+        the workspace, except protected folders, without expanding command
+        access. A command refusal (126) does not imply a file transfer refusal.
         Access only files the user requested. Returns a local generated_files
         path, not binary content. Use send_file_to_user(path=...) to deliver it,
         or analyze_image(local_path=...) to inspect an image.
@@ -633,7 +667,10 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         PRIVACY: may expose private windows, credentials and personal data.
         Only capture when the user requests it. Requires «Доступ к компьютеру» +
         «Снимки экрана» permissions, a graphical desktop and OS capture
-        permission (older clients: Full mode). Returns a local PNG path,
+        permission. This toggle is independent of commands_scope, files_scope
+        and «Мышь и клавиатура»; workspace command scope does not prohibit
+        screenshots. If an older client refuses, ask to update/check settings,
+        not to find a FULL switch. Returns a local PNG path,
         never binary/base64. Use analyze_image(local_path=...) to inspect it or
         send_file_to_user(path=...) to deliver it to the user.
         """
@@ -647,7 +684,10 @@ def make_device_tools(user_id, enabled: bool = True, *, agent=None):
         capture_screenshot and pick coordinates on that image. Coordinates are
         physical screen pixels of the screenshot, (0,0) is the top-left corner
         of the primary monitor. Requires "pointer" in list_devices capabilities
-        (the user enabled «Доступ к компьютеру» + «Мышь и клавиатура» in the client).
+        as transport support, plus local «Доступ к компьютеру» + «Мышь и
+        клавиатура» permission. list_devices does not reveal the current local
+        toggle. Pointer permission is independent of screenshots, commands_scope
+        and files_scope; do not infer one permission from another.
 
         actions: 1..50 steps executed in order, at most 30 s in total:
           {"op":"move","x":X,"y":Y,"duration_ms":0..3000}

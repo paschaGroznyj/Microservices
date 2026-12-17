@@ -285,7 +285,7 @@ async def test_bad_device_result(gateway, bad):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(('device_output', 'expected'), [
-    ('Screenshot requires full mode (private desktop capture)', 'нужен Full mode'),
+    ('Screenshot requires full mode (private desktop capture)', 'Не ищи FULL'),
     ('Screenshot unavailable: install Pillow and enable a graphical desktop/capture permission', 'нет доступного GUI/Pillow'),
     ('Screenshot capture failed: no GUI or OS screen recording permission', 'отклонён Windows'),
     ('Path is inside a protected folder', 'защищённая папка'),
@@ -784,3 +784,18 @@ def test_control_pointer_doc_lists_mods():
     tools = {t.name: t for t in bridge.make_device_tools(7)}
     doc = tools['control_pointer'].description
     assert '"mods"?:"shift"' in doc and 'Page_Up' in doc
+
+
+def test_exec_refusal_126_hints_files_and_no_full_mode():
+    out = bridge._format_result('exec', {'exit_code': 126, 'stderr': 'Commands are limited to the working folder'})
+    assert 'get_file_from_device' in out and 'Не ищи FULL' in out
+    assert 'Не ищи FULL' not in bridge._format_result('exec', {'exit_code': 0, 'stdout': 'ok'})
+
+
+def test_device_hints_describe_commands_scope_not_full_mode():
+    tools = {t.name: t for t in bridge.make_device_tools(1, True)}
+    run = tools['run_on_device'].description
+    assert 'Везде, кроме' in run and 'commands_scope' in run
+    assert 'workspace-only or full access' not in run
+    for t in tools.values():
+        assert 'Full mode' not in t.description and 'full mode' not in t.description

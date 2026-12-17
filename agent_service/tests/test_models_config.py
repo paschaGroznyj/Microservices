@@ -36,23 +36,23 @@ def test_default_yaml_registry_loaded():
     assert reg.aliases["ds"] == "deepseek"
     assert reg.models["gigachat"].model == "GigaChat/GigaChat-4-708B-A41"
     assert reg.models["gigachat"].provider == "openai"
-    assert reg.models["deepseek"].model == "deepseek-ai/DeepSeek-V4.1-Flash"
+    assert reg.models["deepseek"].model == "deepseek-ai/DeepSeek-V4.1-Flash-1017"
     assert reg.models["deepseek"].provider == "openai"
 
     coder = reg.models["coder"]
-    assert coder.model == "openai/gpt-5.4"
+    assert coder.model == "openai/gpt-6.1-sol"
     assert coder.provider == "openai"
     assert coder.max_tokens == 16384
-    assert coder.reasoning == {"effort": "low"}
+    assert coder.reasoning == {"effort": "high"}
     assert coder.chars_per_token == 3.8
     assert coder.imitate_tool_status is True
-    assert coder.tool_name_integrity_guidance is True
+    assert coder.tool_name_integrity_guidance is False
 
     designer = reg.models["designer"]
     assert designer.model == "anthropic/claude-opus-5.5"
     assert designer.provider == "anthropic"
     assert designer.max_tokens == 64000
-    assert designer.reasoning == {"type": "adaptive", "display": "summarized"}
+    assert designer.reasoning == {"type": "adaptive", "display": "summarized", "effort": "high"}
     assert designer.chars_per_token == 2.4
     assert designer.imitate_tool_status is False
     assert designer.tool_name_integrity_guidance is False
@@ -79,9 +79,9 @@ def test_build_llm_from_spec_openai_and_anthropic(monkeypatch):
     gpt_inst = ap.build_llm_from_spec(reg.models["coder"])
     claude_inst = ap.build_llm_from_spec(reg.models["designer"])
 
-    assert gpt_inst.model_name == "openai/gpt-5.4"
+    assert gpt_inst.model_name == "openai/gpt-6.1-sol"
     assert openai_calls[0]["max_tokens"] == 16384
-    assert openai_calls[0]["model_kwargs"]["extra_body"] == {"reasoning_effort": "low"}
+    assert openai_calls[0]["model_kwargs"]["extra_body"] == {"reasoning_effort": "high"}
     assert openai_calls[0]["model_kwargs"]["extra_headers"] == {
         "X-Enable-Prompt-Cache": "true",
         "x-session-id": "augent-coder",
@@ -89,7 +89,9 @@ def test_build_llm_from_spec_openai_and_anthropic(monkeypatch):
 
     assert claude_inst.model == "anthropic/claude-opus-5.5"
     assert anthropic_calls[0]["max_tokens_to_sample"] == 64000
+    # effort "high" из YAML едет в output_config, в thinking его API не принимает
     assert anthropic_calls[0]["thinking"] == {"type": "adaptive", "display": "summarized"}
+    assert anthropic_calls[0]["model_kwargs"] == {"output_config": {"effort": "high"}}
     assert anthropic_calls[0]["anthropic_api_url"] == "https://foundation-models.api.cloud.ru"
 
 

@@ -4039,6 +4039,7 @@ class ChatApp {
                     task_ids:       window.TaskHint?.consume(this.currentChat, text),   // ручной триггер задачника
                     type_query:     window.QueryMode?.get() ?? 'agent',   // agent | model (MauDel без тулов)
                     agent_model:    window.ModelPicker?.getModel() ?? 'coder',
+                    reasoning_level: window.ModelPicker?.getReasoningLevel?.() ?? null,
                     selected_tools: window.ToolsPanel?.getSelectedCategories() ?? [],
                     context_size:   window.ToolsPanel?.getContextSize()   ?? 'medium',
                     loop:            window.ToolsPanel?.getLoopEnabled() ?? false,
@@ -5975,8 +5976,21 @@ class ChatApp {
             }
             this._clearAllStatuses();
             this._onRunFinished(data.loop === true);
+        } else {
+            this._closeIdleBackgroundSse(key);
         }
         if (this._chatStatuses) delete this._chatStatuses[key];
+    }
+
+    /* Фоновый чат дописал ответ. По SSE его канал занимает одно из 6 соединений
+       HTTP/1.1 на хост, и после финала он больше не нужен: при возврате openChat
+       подключится заново и подтянет историю и run_status. WS-каналы не трогаем. */
+    _closeIdleBackgroundSse(key) {
+        const sock = this._sockets[key];
+        if (!sock || sock.transport !== 'sse' || this._isActiveChat(key)) return;
+        sock._intentionalClose = true;
+        try { sock.close(); } catch (_) {}
+        delete this._sockets[key];
     }
 
     _setSendButtonMode(mode = 'send') {

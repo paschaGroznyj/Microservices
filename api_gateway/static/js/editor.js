@@ -1994,6 +1994,7 @@
           message: msg,
           message_id: clientMsgId,
           agent_model:    window.ModelPicker?.getModel() ?? "coder",
+          reasoning_level: window.ModelPicker?.getReasoningLevel?.() ?? null,
           selected_tools: window.ToolsPanel?.getSelectedCategories() ?? [],
           context_size:   window.ToolsPanel?.getContextSize() ?? "medium",
           timezone_name:  (Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Moscow"),

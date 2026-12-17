@@ -23,6 +23,7 @@ import re
 import glob
 import base64
 import logging
+import asyncio
 import mimetypes
 
 from langchain.tools import tool
@@ -39,7 +40,7 @@ log = logging.getLogger(__name__)
 ALLOWED_IMAGE_ROOTS = [
     os.path.realpath("/app/generated_files"),
 ]
-
+VISION_TIMEOUT_SEC = 300
 # Поддерживаемые расширения картинок для чтения с диска.
 _IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
@@ -419,14 +420,29 @@ def make_analyze_image_tool(agent, images: list[dict] | None = None,
             last_err = None
             for _k, _model in vision_candidates:
                 try:
-                    resp = await _model.ainvoke([msg])
+                    resp = await asyncio.wait_for(
+                        _model.ainvoke([msg]),
+                        timeout=VISION_TIMEOUT_SEC,
+                    )
                     _track = getattr(agent, "track_tokens", None)
                     if callable(_track):
-                        _track(resp, tool="analyze_image",
-                               model=getattr(_model, "model_name", None) or getattr(_model, "model", None) or _k)
+                        _track(
+                            resp,
+                            tool="analyze_image",
+                            model=getattr(_model, "model_name", None) or getattr(_model, "model", None) or _k,
+                        )
                     content = _content_text(resp.content if hasattr(resp, "content") else resp)
                     log.info("analyze_image: обработана картинка %s (vision-модель '%s')", label, _k)
                     return content
+                except asyncio.TimeoutError as e:
+                    last_err = TimeoutError(f"Таймаут {VISION_TIMEOUT_SEC}s при вызове модели '{_k}'")
+                    log.warning(
+                        "analyze_image: модель '%s' превысила таймаут %.1fs (%s), пробую следующую",
+                        _k,
+                        VISION_TIMEOUT_SEC,
+                        label,
+                    )
+                    continue
                 except Exception as e:
                     last_err = e
                     _es = str(e).lower()
@@ -442,9 +458,9 @@ def make_analyze_image_tool(agent, images: list[dict] | None = None,
                     # Не-vision ошибка (сеть/503/таймаут) — тоже пробуем следующую модель.
                     log.warning("analyze_image: модель '%s' упала (%s): %s, пробую следующую", _k, label, e)
                     continue
+
             log.error("analyze_image failed (%s): все vision-модели отказали: %s", label, last_err, exc_info=True)
             return f"Ошибка анализа изображения ({label}): ни одна vision-модель провайдера не приняла картинку. Последняя ошибка: {last_err}"
-
         # ── Источник 0: media_id из пер-чат media_store (Redis) ───────
         # Картинки, присланные в прошлых сообщениях этого чата. После анализа
         # дописываем описание в реестр — чтобы в следующий раз агент видел, что на картинке.

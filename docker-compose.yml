@@ -279,7 +279,7 @@ services:
       SANDBOX_API_TOKEN: ${SANDBOX_API_TOKEN:-}
       EDITOR_NOTIFY_TOKEN: ${EDITOR_NOTIFY_TOKEN:-} 
       DEVICE_BRIDGE_SERVICE_TOKEN: ${DEVICE_BRIDGE_SERVICE_TOKEN:-}
-      FORWARDED_ALLOW_IPS: "127.0.0.1,::1,172.28.0.1"
+      FORWARDED_ALLOW_IPS: "127.0.0.1,::1,172.16.0.0/12"
     volumes:
       - ./api_gateway:/app
       - ./gw_shared:/app/gw_shared

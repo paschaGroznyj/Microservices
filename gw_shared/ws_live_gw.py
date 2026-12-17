@@ -8,6 +8,7 @@
   POST   /api/chats/{chat_id}/workspaces/{wid}/extend      — продлить до полного TTL
   POST   /api/chats/{chat_id}/workspaces/{wid}/keep        — закрепить (маркер .ws_hold)
   DELETE /api/chats/{chat_id}/workspaces/{wid}/keep        — открепить, таймер с полного TTL
+  DELETE /api/chats/{chat_id}/workspaces/{wid}             — удалить область вместе с файлами
 """
 import logging
 import os
@@ -165,3 +166,19 @@ async def unkeep(chat_id: str, wid: str, request: Request):
         raise HTTPException(status_code=502, detail="Песочница: открепление не удалось")
     # Без touch область, простоявшая закреплённой дольше TTL, удалилась бы при ближайшей очистке.
     return await _fresh(reg, chat_id, wid)
+
+
+@router.delete("/api/chats/{chat_id}/workspaces/{wid}")
+async def remove(chat_id: str, wid: str, request: Request):
+    """Удалить область вместе с файлами. Права — только своя область этого чата.
+
+    Песочница сносит каталог и деактивирует запись в реестре (is_active = FALSE),
+    поэтому повторный вызов вернёт 404 «Область уже удалена».
+    """
+    await _owned(request, chat_id, wid)
+    r = await _sandbox("DELETE", f"/workspace/{wid}")
+    if r.status_code == 404:
+        raise HTTPException(status_code=404, detail="Область уже удалена")
+    if r.status_code != 200:
+        raise HTTPException(status_code=502, detail="Песочница: удаление не удалось")
+    return _ok({"deleted": wid, "chat_id": chat_id})

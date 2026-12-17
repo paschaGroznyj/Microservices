@@ -67,6 +67,8 @@
     file: '<svg viewBox="0 0 24 24" fill="none"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
     img: '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="3" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.8" fill="currentColor"/><path d="M4 18l5-5 4 4 3-3 4 4" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
     cam: '<svg viewBox="0 0 24 24" fill="none"><path d="M4 8h3l2-3h6l2 3h3v11H4z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.5" stroke="currentColor" stroke-width="1.8"/></svg>',
+    // мусорное ведро (как в chat-item-dropdown-delete / app.js)
+    trash: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M3 6h18"></path><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"></path><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M10 11v6M14 11v6"></path></svg>',
   };
   function row(it) {
     const l = left(it), pin = it.immortal, busy = st.busy.has(it.workspace_id) ? ' disabled' : '';
@@ -79,7 +81,8 @@
       <span class="acts">${pin
         ? `<button type="button" data-a="unpin"${busy}>Открепить</button>`
         : `<button type="button" data-a="ext"${busy}>Продлить</button><button type="button" data-a="pin"${busy}>Закрепить</button>`}
-        <button type="button" data-a="open">Открыть</button></span></div>`;
+        <button type="button" data-a="open">Открыть</button>
+        <button type="button" class="wsl-del" data-a="del"${busy} title="Удалить область" aria-label="Удалить область ${esc(it.title)}">${IC.trash}</button></span></div>`;
   }
   function fill() {
     const n = st.items.length;
@@ -118,7 +121,10 @@
     document.body.append(back, menu);
     back.addEventListener('click', close);
     menu.addEventListener('click', onMenuClick);
-    document.addEventListener('keydown', e => { if (st.open && e.key === 'Escape') close(); });
+    // Escape при открытой модалке удаления закрывает только её, меню остаётся
+    document.addEventListener('keydown', e => {
+      if (st.open && e.key === 'Escape' && !document.getElementById('ws-del-modal-overlay')) close();
+    });
     addEventListener('resize', () => { if (st.open) { fill(); place(); } });
   }
   function open(a) {
@@ -145,14 +151,19 @@
   }
 
   async function act(kind, wid) {
-    const map = { ext: ['POST', 'extend'], pin: ['POST', 'keep'], unpin: ['DELETE', 'keep'] };
+    const map = { ext: ['POST', '/extend'], pin: ['POST', '/keep'], unpin: ['DELETE', '/keep'], del: ['DELETE', ''] };
     const [method, tail] = map[kind];
     const chat = st.chat;
     st.busy.add(wid); if (st.open) fill();
     try {
-      const r = await fetch(`/api/chats/${encodeURIComponent(chat)}/workspaces/${encodeURIComponent(wid)}/${tail}`,
+      const r = await fetch(`/api/chats/${encodeURIComponent(chat)}/workspaces/${encodeURIComponent(wid)}${tail}`,
         { method, credentials: 'same-origin' });
       if (r.status === 404) { st.items = st.items.filter(x => x.workspace_id !== wid); return; }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (kind === 'del') {
+        if (chat === st.chat) st.items = st.items.filter(x => x.workspace_id !== wid);
+        return;
+      }
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const { item } = await r.json();
       if (chat !== st.chat || !item) return;
@@ -169,6 +180,36 @@
       paint(); if (st.open) fill();
     }
   }
+  /* ── подтверждение удаления: копия delete-chat-modal из sidebar.css ── */
+  function askDel(it) {
+    document.getElementById('ws-del-modal-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'ws-del-modal-overlay';
+    overlay.className = 'delete-chat-modal-overlay';
+    overlay.innerHTML = `
+<div class="delete-chat-modal">
+    <div class="delete-chat-modal__icon">
+        <span class="chat-item-dropdown-icon" aria-hidden="true">${IC.trash}</span>
+    </div>
+    <div class="delete-chat-modal__title">Удалить область?</div>
+    <p class="delete-chat-modal__text">Файлы области «${esc(it.title)}» будут удалены без возможности восстановления.</p>
+    <div class="delete-chat-modal__actions">
+        <button class="delete-chat-modal__cancel" type="button">Отмена</button>
+        <button class="delete-chat-modal__confirm" type="button">Удалить</button>
+    </div>
+</div>`;
+    const close_ = () => overlay.remove();
+    overlay.querySelector('.delete-chat-modal__cancel').addEventListener('click', close_);
+    overlay.addEventListener('click', e => { if (e.target === overlay) close_(); });
+    document.addEventListener('keydown', function onKey(e) {
+      if (e.key === 'Escape') { close_(); document.removeEventListener('keydown', onKey); }
+    });
+    overlay.querySelector('.delete-chat-modal__confirm').addEventListener('click', () => {
+      close_();
+      act('del', it.workspace_id);
+    });
+    document.body.appendChild(overlay);
+  }
   function onMenuClick(e) {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
@@ -177,6 +218,7 @@
       const it = st.items.find(x => x.workspace_id === r.dataset.id);
       if (!it) return;
       if (a === 'open') { close(); window.open(it.editor_url, '_blank', 'noopener'); return; }
+      if (a === 'del') { askDel(it); return; }
       act(a, it.workspace_id);
       return;
     }

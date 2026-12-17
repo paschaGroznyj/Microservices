@@ -62,3 +62,33 @@ def test_unkeep_then_touch_gives_full_ttl(env):
     c.post(f"/workspace/{wid}/touch")
     assert _live(c, wid)["remaining_seconds"] >= a.WORKSPACE_TTL_SECONDS - 2
     assert a._cleanup_expired_workspaces() == 0
+
+
+def test_delete_removes_dir_and_marks_inactive(env):
+    """DELETE /workspace/{id} (его зовёт gateway) сносит файлы и деактивирует запись реестра."""
+    c, a, root, calls = env
+    wid = a._create_workspace_dir()
+    (root / wid / "big.bin").write_bytes(b"x" * 2048)
+    assert _live(c, wid)["file_count"] == 1
+    r = c.delete(f"/workspace/{wid}")
+    assert r.status_code == 200 and r.json()["status"] == "deleted"
+    assert not (root / wid).exists()
+    assert ("ttl", wid, None, None, False) in calls
+    assert _live(c, wid)["exists"] is False
+
+
+def test_delete_unknown_is_404(env):
+    c, a, root, calls = env
+    assert c.delete("/workspace/nosuchws").status_code == 404
+    assert calls == []
+
+
+def test_delete_pinned_workspace(env):
+    """Закреплённую (с .ws_hold) область пользователь удаляет вручную — маркер не защищает от DELETE."""
+    c, a, root, calls = env
+    wid = a._create_workspace_dir()
+    c.post(f"/workspace/{wid}/keep")
+    assert (root / wid / a.WORKSPACE_KEEP_MARKER).exists()
+    assert c.delete(f"/workspace/{wid}").status_code == 200
+    assert not (root / wid).exists()
+    assert _live(c, wid)["exists"] is False

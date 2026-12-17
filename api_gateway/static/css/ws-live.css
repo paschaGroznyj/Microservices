@@ -23,9 +23,21 @@
 @media (prefers-reduced-motion: reduce) { .wsr .ar.wsl-hot { animation: none; } }
 
 .wsl-badge {
-  position: absolute; top: -9px; right: -10px; min-width: 14px; height: 14px; padding: 0 3px;
-  box-sizing: border-box; border-radius: 7px; font: 700 9px/14px system-ui, sans-serif; text-align: center;
-  color: #fff; background: #2e9a58; box-shadow: 0 0 0 2px var(--input-bg, var(--bg)); pointer-events: none;
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 99px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  color: #fff;
+  background: #2e9a58;
+  pointer-events: none;
+  box-sizing: border-box;
 }
 .wsl-badge.wsl-warn { background: #d4900a; }
 .wsl-badge.wsl-hot  { background: #e0473c; }
@@ -86,6 +98,20 @@
 }
 .wsm .ws .acts button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 .wsm .ws .acts button:disabled { opacity: .5; cursor: progress; }
+/* Удалить область: иконка без подписи, прижата к правому краю, при наведении как chat-item-dropdown-delete */
+.wsm .ws .acts .wsl-del {
+  margin-left: auto; display: inline-flex; align-items: center; justify-content: center;
+  padding: 2px 5px; color: var(--text-secondary);
+  transition: background .13s, color .13s, border-color .13s;
+}
+.wsm .ws .acts .wsl-del svg { width: 14px; height: 14px; display: block; }
+.wsm .ws .acts .wsl-del:hover:not(:disabled),
+.wsm .ws .acts .wsl-del:focus-visible {
+  border-color: #ef4444;
+  background: #ef4444;
+  color: #fff;
+  outline: none;
+}
 .wsl-pin { position: absolute; inset: 0; display: grid; place-items: center; font-size: 16px; color: var(--text-muted); }
 .wsl-empty { padding: 6px 8px 10px; font-size: 12.5px; color: var(--text-muted); }
 .wsm .foot {

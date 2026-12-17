@@ -114,3 +114,39 @@ def test_sandbox_404_on_extend(env):
     up.request.side_effect = None
     up.request.return_value = httpx.Response(404, json={"detail": "nf"})
     assert c.post("/api/chats/chat-1/workspaces/wA/extend").status_code == 404
+
+
+def test_delete_removes_workspace(env):
+    c, up, _ = env
+    r = c.delete("/api/chats/chat-1/workspaces/wA")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    assert r.json() == {"deleted": "wA", "chat_id": "chat-1"}
+    assert [a.args for a in up.request.await_args_list] == [("DELETE", "http://sb/workspace/wA")]
+
+
+def test_delete_foreign_forbidden(env):
+    c, up, _ = env
+    assert c.delete("/api/chats/chat-1/workspaces/wZ").status_code == 403
+    up.request.assert_not_called()
+
+
+def test_delete_other_chat_forbidden(env):
+    """Область из другого чата того же юзера удалить нельзя: реестр фильтрует по chat_id."""
+    c, up, _ = env
+    up.get = AsyncMock(return_value=httpx.Response(200, json={"workspaces": []}))
+    assert c.delete("/api/chats/chat-2/workspaces/wA").status_code == 403
+    up.request.assert_not_called()
+
+
+def test_delete_sandbox_404(env):
+    c, up, _ = env
+    up.request.side_effect = None
+    up.request.return_value = httpx.Response(404, json={"detail": "nf"})
+    assert c.delete("/api/chats/chat-1/workspaces/wA").status_code == 404
+
+
+def test_delete_sandbox_500_is_502(env):
+    c, up, _ = env
+    up.request.side_effect = None
+    up.request.return_value = httpx.Response(500, json={"detail": "boom"})
+    assert c.delete("/api/chats/chat-1/workspaces/wA").status_code == 502

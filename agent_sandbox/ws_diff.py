@@ -658,7 +658,7 @@ def _numstat(ws_path: str, prev: dict, cur: dict) -> dict:
             add += it["add"]
             dele += it["del"]
             if len(paths) < STEP_LIST:
-                path = (prefix + "/" if prefix else "") + it["path"]
+                path = (prefix + "/" if prefix else "") + _disp(it["path"])
                 paths.append(path)
                 items.append({"p": path, "s": it["status"], "a": it["add"], "d": it["del"],
                               "b": 1 if it["binary"] else 0})
@@ -679,11 +679,47 @@ def _patch(git_dir: str, a: str, b: str, it: dict) -> tuple[str, bool]:
     out = _git(git_dir, None, "diff-tree", "-p", "-M", "--no-color", "--no-ext-diff", "-U3",
                a, b, "--", *paths, check=False)
     at = out.find("\n@@")
-    body = out[at + 1:] if at >= 0 else ""
-    if len(body.encode("utf-8", "surrogateescape")) <= PATCH_FILE_MAX:
-        return body, False
-    cut = body.encode("utf-8", "surrogateescape")[:PATCH_FILE_MAX].decode("utf-8", "ignore")
-    return cut[: cut.rfind("\n") + 1], True
+    raw = out[at + 1:].encode("utf-8", "surrogateescape") if at >= 0 else b""
+    cut = len(raw) > PATCH_FILE_MAX
+    if cut:
+        raw = raw[:PATCH_FILE_MAX]
+        raw = raw[: raw.rfind(b"\n") + 1]
+    return _patch_text(raw), cut
+
+
+def _patch_text(raw: bytes) -> str:
+    """Patch для JSON: построчно UTF-8, иначе cp1251, иначе U+FFFD.
+
+    _git декодирует вывод через surrogateescape (байты не теряются), но
+    lone surrogates не кодируются в UTF-8 и роняют JSON-ответ /diff/snap.
+    Построчно, потому что файл может быть смешанным, а заголовки hunk — ASCII.
+    """
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    out = []
+    for line in raw.splitlines(keepends=True):
+        try:
+            out.append(line.decode("utf-8"))
+        except UnicodeDecodeError:
+            try:
+                out.append(line.decode("cp1251"))
+            except UnicodeDecodeError:
+                out.append(line.decode("utf-8", "replace"))
+    return "".join(out)
+
+
+def _disp(name: str) -> str:
+    """Имя файла из вывода git для JSON/state.json: без lone surrogates.
+
+    Для git-команд по-прежнему используется исходное имя (it["path"]).
+    """
+    try:
+        name.encode("utf-8")
+        return name
+    except UnicodeEncodeError:
+        return _patch_text(name.encode("utf-8", "surrogateescape"))
 
 
 def diff_trees(ws_path: str, base: dict, cur: dict, cloned: list | None = None) -> dict:
@@ -697,8 +733,8 @@ def diff_trees(ws_path: str, base: dict, cur: dict, cloned: list | None = None) 
         for it in _diff_items(gd, a, b):
             pre = prefix + "/" if prefix else ""
             rec = {
-                "path": pre + it["path"],
-                "old_path": pre + it["old_path"] if it["old_path"] != it["path"] else None,
+                "path": pre + _disp(it["path"]),
+                "old_path": pre + _disp(it["old_path"]) if it["old_path"] != it["path"] else None,
                 "status": it["status"],
                 "add": it["add"], "del": it["del"],
                 "binary": it["binary"],

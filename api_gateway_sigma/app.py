@@ -2837,7 +2837,8 @@ app.include_router(_task_gw.router)
 # ── КЛЮЧИ ВНЕШНИХ СЕРВИСОВ (gw_shared/secrets_gw.py): профиль → auth_service vault ──
 from gw_shared import secrets_gw as _secrets_gw
 _secrets_gw.bind(get_client=lambda: app.state.http_client,
-                 auth_url=SERVICES['auth']['url'], get_user=get_current_user)
+                 auth_url=SERVICES['auth']['url'], get_user=get_current_user,
+                 chats_url=SERVICES['chats']['url'])
 app.include_router(_secrets_gw.router)
 
 # ── СМЕНА ПАРОЛЯ (gw_shared/password_gw.py): профиль → auth_service /profile/password/* ──

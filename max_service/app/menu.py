@@ -14,8 +14,10 @@ from __future__ import annotations
 import os
 
 try:  # прод: from app.menu; тесты: pythonpath=app
+    from app import apikeys_ui
     from app.models_catalog import ModelsCatalog, button_text
 except ImportError:  # pragma: no cover
+    import apikeys_ui
     from models_catalog import ModelsCatalog, button_text
 
 # Модели агента: список и подписи из agent_service (/internal/models),
@@ -107,13 +109,22 @@ def menu_alarms(settings: dict | None = None, triggers: list[dict] | None = None
     return keyboard(rows)
 
 
-def menu_keys(item: dict | None, error: str | None = None) -> list[dict]:
-    """Раздел «Ключи API» (только личный чат, см. apikeys_ui.py)."""
+def menu_keys(items: dict | None, error: str | None = None) -> list[dict]:
+    """Раздел «Ключи API» (только личный чат, см. apikeys_ui.py).
+
+    На каждый ключ своя строка: «Добавить/Заменить ключ X» и, если он задан,
+    «Удалить ключ X». Колбэки получают суффикс провайдера: max:keys:set:cloudru.
+    """
+    if items is not None and "last4" in items:  # старый вид: один item RouterAPI
+        items = {apikeys_ui.PROVIDER: items}
+    items = items or {}
     rows = []
-    if not error:
-        rows.append([_btn("Заменить ключ" if item else "Добавить ключ RouterAPI", "max:keys:set")])
+    for prov, meta in (apikeys_ui.PROVIDERS.items() if not error else ()):
+        item = items.get(prov)
+        rows.append([_btn(f"{'Заменить' if item else 'Добавить'} ключ {meta['label']}",
+                          f"max:keys:set:{prov}")])
         if item:
-            rows.append([_btn("Удалить ключ", "max:keys:del")])
+            rows.append([_btn(f"Удалить ключ {meta['label']}", f"max:keys:del:{prov}")])
     rows.append([_btn("‹ Назад", "max:menu:root")])
     return keyboard(rows)
 

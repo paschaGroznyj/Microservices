@@ -2387,14 +2387,24 @@ def _menu_root(settings: dict | None = None, is_admin: bool = False) -> InlineKe
     return InlineKeyboardMarkup(rows)
 
 
-def _menu_keys(item: dict | None, error: str | None = None) -> InlineKeyboardMarkup:
-    """Раздел «Ключи API» (только личный чат, см. apikeys_ui.py)."""
+def _menu_keys(items: dict | None, error: str | None = None) -> InlineKeyboardMarkup:
+    """Раздел «Ключи API» (только личный чат, см. apikeys_ui.py).
+
+    На каждый ключ своя строка: «Добавить/Заменить ключ X» и, если он задан,
+    «Удалить ключ X». Колбэки получают суффикс провайдера: tg:keys:set:cloudru.
+    """
+    if items is not None and "last4" in items:  # старый вид: один item RouterAPI
+        items = {apikeys_ui.PROVIDER: items}
+    items = items or {}
     rows = []
-    if not error:
-        rows.append([InlineKeyboardButton("Заменить ключ" if item else "Добавить ключ RouterAPI",
-                                          callback_data="tg:keys:set")])
+    for prov, meta in (apikeys_ui.PROVIDERS.items() if not error else ()):
+        item = items.get(prov)
+        rows.append([InlineKeyboardButton(
+            f"{'Заменить' if item else 'Добавить'} ключ {meta['label']}",
+            callback_data=f"tg:keys:set:{prov}")])
         if item:
-            rows.append([InlineKeyboardButton("Удалить ключ", callback_data="tg:keys:del")])
+            rows.append([InlineKeyboardButton(f"Удалить ключ {meta['label']}",
+                                              callback_data=f"tg:keys:del:{prov}")])
     rows.append([menu_ui.back()])
     return InlineKeyboardMarkup(rows)
 
@@ -2673,36 +2683,49 @@ async def _on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, answe
             await answer()
             await _show_keys()
             return
-        if data == "tg:keys:set":
+        if data == "tg:keys:set" or data.startswith("tg:keys:set:"):
+            prov = apikeys_ui.norm_provider(data[len("tg:keys:set:"):] if data.startswith("tg:keys:set:") else None)
+            if not prov:
+                await answer("Неизвестный ключ", show_alert=True)
+                return
             try:
                 r = await get_redis()
-                await r.set(_k_apikey(chat_id, user_id), apikeys_ui.PROVIDER, ex=apikeys_ui.AWAIT_TTL)
+                await r.set(_k_apikey(chat_id, user_id), prov, ex=apikeys_ui.AWAIT_TTL)
             except Exception:
                 await answer("Redis недоступен, попробуй позже", show_alert=True)
                 return
             await answer()
             try:
                 await menu_ui.edit_menu(query, 
-                    apikeys_ui.await_text(),
+                    apikeys_ui.await_text(prov),
                     reply_markup=InlineKeyboardMarkup(
                         [[InlineKeyboardButton("Отмена", callback_data="tg:keys:cancel")]]))
             except Exception:
                 pass
             return
-        if data == "tg:keys:del":
+        if data == "tg:keys:del" or data.startswith("tg:keys:del:"):
+            prov = apikeys_ui.norm_provider(data[len("tg:keys:del:"):] if data.startswith("tg:keys:del:") else None)
+            if not prov:
+                await answer("Неизвестный ключ", show_alert=True)
+                return
             await answer()
             try:
                 await menu_ui.edit_menu(query, 
-                    "Удалить ключ RouterAPI? Он удалится и из профиля AuGent.",
+                    apikeys_ui.delete_question(prov),
                     reply_markup=InlineKeyboardMarkup([
-                        [InlineKeyboardButton("Да, удалить", callback_data="tg:keys:delok")],
+                        [InlineKeyboardButton("Да, удалить", callback_data=f"tg:keys:delok:{prov}")],
                         [InlineKeyboardButton("Отмена", callback_data="tg:menu:keys")]]))
             except Exception:
                 pass
             return
-        if data == "tg:keys:delok":
-            ok = await apikeys_ui.delete(CHATS_SERVICE_URL, chat_id)
-            await answer("Ключ удалён" if ok else "Не удалось удалить", show_alert=not ok)
+        if data == "tg:keys:delok" or data.startswith("tg:keys:delok:"):
+            prov = apikeys_ui.norm_provider(data[len("tg:keys:delok:"):] if data.startswith("tg:keys:delok:") else None)
+            if not prov:
+                await answer("Неизвестный ключ", show_alert=True)
+                return
+            ok = await apikeys_ui.delete(CHATS_SERVICE_URL, chat_id, prov)
+            await answer(f"Ключ {apikeys_ui.label(prov)} удалён" if ok else "Не удалось удалить",
+                         show_alert=not ok)
             await _show_keys()
             return
 
@@ -3046,8 +3069,13 @@ async def _on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, answe
     await answer()
 
 
-async def _handle_apikey_input(update: Update, context: ContextTypes.DEFAULT_TYPE, raw_text: str):
-    """Сохраняет ключ из сообщения и удаляет само сообщение из чата."""
+async def _handle_apikey_input(update: Update, context: ContextTypes.DEFAULT_TYPE, raw_text: str,
+                               provider=None):
+    """Сохраняет ключ из сообщения и удаляет само сообщение из чата.
+
+    provider — значение флага Redis (cloudru | routerai; старые флаги → routerai).
+    """
+    provider = apikeys_ui.norm_provider(provider) or apikeys_ui.PROVIDER
     msg = update.message
     chat_id = update.effective_chat.id
     try:
@@ -3060,10 +3088,10 @@ async def _handle_apikey_input(update: Update, context: ContextTypes.DEFAULT_TYP
     except Exception:
         deleted = False
     value = (raw_text or "").strip()
-    ok, err = (await apikeys_ui.save(CHATS_SERVICE_URL, chat_id, value)) if value else (False, "Пустой ключ")
-    log.info(f"[apikeys] set chat={chat_id} ok={ok} msg_deleted={deleted}")
+    ok, err = (await apikeys_ui.save(CHATS_SERVICE_URL, chat_id, value, provider)) if value else (False, "Пустой ключ")
+    log.info(f"[apikeys] set chat={chat_id} provider={provider} ok={ok} msg_deleted={deleted}")
     item, st_err = await apikeys_ui.fetch_status(CHATS_SERVICE_URL, chat_id)
-    note = "✅ Ключ сохранён." if ok else f"❌ Не сохранён: {html.escape(err or 'ошибка')}"
+    note = apikeys_ui.saved_note(provider, ok, err)
     if not deleted:
         note += "\n\nНе получилось удалить сообщение с ключом, удали его вручную."
     await menu_ui.send_menu(
@@ -3108,7 +3136,7 @@ async def on_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             key_flag = None
         if key_flag:
-            await _handle_apikey_input(update, context, raw_text)
+            await _handle_apikey_input(update, context, raw_text, key_flag)
             return
 
     # ── перехват ввода имени агента (после кнопки «Имя агента») ──

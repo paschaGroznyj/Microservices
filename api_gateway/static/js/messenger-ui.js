@@ -303,6 +303,94 @@
       '</ol></details>';
   }
 
+  // ── Ключ Cloud.ru личного чата: /api/messengers/{tg|max}/chats/{id}/key (значение назад не приходит)
+  var KEY = {};   // 'tg:123' -> { item, edit, busy, msg:{text,kind} }
+  function keyState(p, cid) { var k = p + ':' + cid; return KEY[k] || (KEY[k] = { item: null, loaded: false }); }
+  function keyUrl(p, cid) { return '/api/messengers/' + p + '/chats/' + encodeURIComponent(cid) + '/key'; }
+  function keyInner(p, cid) {
+    var st = keyState(p, cid), it = st.item, m = st.msg;
+    var line = !st.loaded ? '<span class="tgx-hint">Загрузка…</span>'
+      : it ? '<span class="tgx-key-mask">••••' + esc(it.last4 || '') + '</span><span class="tgx-hint">' +
+          (it.last_used_at ? 'использован ' + fmtD(it.last_used_at) : 'ещё не использован') + '</span>'
+      : '<span class="tgx-hint">Не задан — агент в этом чате не отвечает</span>';
+    var acts = st.edit
+      ? '<form class="tgx-key-f" data-key-form><input class="tgc-input" type="password" name="secret" maxlength="512" autocomplete="new-password" spellcheck="false" autocapitalize="off" placeholder="Ключ API Foundation Models" aria-label="Ключ Cloud.ru" required>' +
+          '<div class="tgx-key-b"><button type="submit" class="tgx-btn tgx-btn--pri"' + (st.busy ? ' disabled' : '') + '>' + (st.busy ? 'Проверяю…' : 'Проверить и сохранить') + '</button>' +
+          '<button type="button" class="tgx-btn" data-key-x>Отмена</button></div></form>'
+      : '<div class="tgx-key-r"><div class="tgx-key-st">' + line + '</div><div class="tgx-key-b">' +
+          (it ? '<button type="button" class="tgx-btn tgx-btn--dng" data-key-del' + (st.busy ? ' disabled' : '') + '>Удалить</button>' : '') +
+          '<button type="button" class="tgx-btn" data-key-ed' + (st.loaded ? '' : ' disabled') + '>' + (it ? 'Заменить' : 'Добавить') + '</button></div></div>';
+    return acts + '<div class="tgc-msg' + (m ? ' tgc-msg--' + m.kind : '') + '" role="status" aria-live="polite">' + (m ? esc(m.text) : '') + '</div>';
+  }
+  function keyHtml(p, cid) {
+    return '<div class="tgx-fl tgx-key" data-key-p="' + esc(p) + '" data-key-cid="' + esc(cid) + '"><span class="tgx-lb">Ключ Cloud.ru</span>' +
+      '<div data-key-body>' + keyInner(p, cid) + '</div>' +
+      '<span class="tgx-hint">Запросы к моделям в этом чате идут за счёт этого ключа. ' +
+      '<a class="tgx-key-a" href="https://console.cloud.ru" target="_blank" rel="noopener noreferrer">Где взять ключ</a></span></div>';
+  }
+  function fmtD(iso) { var d = new Date(iso); return isNaN(d) ? '' : ('0' + d.getDate()).slice(-2) + '.' + ('0' + (d.getMonth() + 1)).slice(-2); }
+  function keyErr(r, d) {
+    var t = d && (typeof d.detail === 'string' ? d.detail : '');
+    return t || (r.status === 404 ? 'Чат не найден' : 'Не удалось сохранить ключ');
+  }
+  function bindKey(ov) {
+    var box = ov.querySelector('[data-key-p]');
+    if (!box) return;
+    var p = box.dataset.keyP, cid = box.dataset.keyCid, st = keyState(p, cid);
+    function paint(focus) {
+      var b = ov.querySelector('[data-key-p] [data-key-body]');
+      if (!b) return;
+      b.innerHTML = keyInner(p, cid);
+      if (focus) { var i = b.querySelector('input'); if (i) i.focus(); }
+    }
+    function req(method, body) {
+      return fetch(keyUrl(p, cid), { method: method, credentials: 'include', cache: 'no-store',
+        headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { r: r, d: d }; }); });
+    }
+    if (!st.loaded && !st.loading) {
+      st.loading = true;
+      req('GET').then(function (x) {
+        st.loading = false; st.loaded = true;
+        if (x.r.ok) st.item = x.d.item || null; else st.msg = { text: keyErr(x.r, x.d), kind: 'err' };
+        paint();
+      }).catch(function () { st.loading = false; st.loaded = true; st.msg = { text: 'Не удалось загрузить ключ', kind: 'err' }; paint(); });
+    }
+    box.addEventListener('click', function (e) {
+      if (e.target.closest('[data-key-ed]')) { st.edit = true; st.msg = null; paint(true); }
+      else if (e.target.closest('[data-key-x]')) { st.edit = false; paint(); }
+      else if (e.target.closest('[data-key-del]') && !st.busy) {
+        if (!confirm('Удалить ключ Cloud.ru этого чата? Агент в чате перестанет отвечать.')) return;
+        st.busy = true; paint();
+        req('DELETE').then(function (x) {
+          st.busy = false;
+          if (x.r.ok) { st.item = null; st.msg = { text: 'Ключ удалён', kind: 'ok' }; } else st.msg = { text: keyErr(x.r, x.d), kind: 'err' };
+          paint();
+        }).catch(function () { st.busy = false; st.msg = { text: 'Сеть недоступна', kind: 'err' }; paint(); });
+      }
+    });
+    box.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var inp = e.target.querySelector('input'), v = (inp && inp.value || '').trim();
+      if (!v || st.busy) return;
+      st.busy = true; paint(); 
+      req('PUT', { secret: v }).then(function (x) {
+        st.busy = false;
+        if (x.r.ok) {
+          st.edit = false;
+          st.item = { last4: x.d.last4 || v.slice(-4), last_used_at: null };
+          st.msg = x.d.checked === null ? { text: 'Ключ сохранён, но проверить его у Cloud.ru сейчас не удалось', kind: 'warn' }
+                                        : { text: 'Ключ сохранён в зашифрованном виде', kind: 'ok' };
+        } else st.msg = { text: keyErr(x.r, x.d), kind: 'err' };
+        paint(!x.r.ok);
+        var bi = ov.querySelector('[data-key-p] input'); if (bi) bi.classList.toggle('is-err', !x.r.ok);
+      }).catch(function () { st.busy = false; st.msg = { text: 'Сеть недоступна', kind: 'err' }; paint(true); });
+    });
+    box.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && st.edit) { e.stopPropagation(); st.edit = false; paint(); }
+    });
+  }
+
   // Окно настроек: модалка на ПК, шторка на мобиле. Поля сохраняют прежние id/data-*.
   // o: { modalId, platform ('tg'|'max'), editing, form, models, toolsContent, schedule, trCount, sub, isSheet }
   function modalHtml(o) {
@@ -339,6 +427,7 @@
         '<input class="tgc-input" id="tgc-agentname" type="text" placeholder="AuGent по умолчанию" value="' + esc(f.agent_name || '') + '"/>' +
         '<span class="tgx-hint">Так агент представляется в чате</span></label>' +
       '<div class="tgx-fl"><span class="tgx-lb">Модель</span><div class="tgx-seg" role="radiogroup" aria-label="Модель">' + seg + '</div></div>' +
+      (ed && o.platform ? keyHtml(o.platform, ed) : '') +
       '<div class="tgx-fl"><span class="tgx-lb">Инструменты</span>' +
         '<div class="tgc-dd tgx-dd" id="tgc-dd-tools"><button class="tgc-dd-toggle tgx-ddt" type="button" aria-haspopup="menu">' +
           '<span class="tgc-dd-value">' + toolsValueHtml(f.selected_tools) + '</span><span class="tgx-ddt-ch">' + IC.chev + '</span></button>' +
@@ -377,6 +466,7 @@
   // Дополнительные контролы окна. h: { step(d) -> новое значение, del(), sub(bool) }
   function bindModal(ov, h) {
     fitPrompt(ov);
+    bindKey(ov);
     ov.querySelectorAll('[data-step]').forEach(function (b) {
       b.addEventListener('click', function () { var v = h.step(+b.dataset.step); var el = ov.querySelector('[data-ctx]'); if (el) el.textContent = v; });
     });

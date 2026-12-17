@@ -34,6 +34,7 @@
     <link rel="stylesheet" href="/static/css/ws-diff.css">
     <link rel="stylesheet" href="/static/css/flowmap.css">
     <link rel="stylesheet" href="/static/css/file-attach.css">
+    <link rel="stylesheet" href="/static/css/ws-live.css">
     <link rel="stylesheet" href="/static/css/usage-overlay.css">
     <link rel="stylesheet" href="/static/css/doc-edit.css">
     <link rel="stylesheet" href="/static/css/doc-search.css">
@@ -775,6 +776,7 @@
 <script src="/static/js/reasoning-rounds.js"></script>
 <script src="/static/js/anchored-popup.js"></script>
 <script src="/static/js/sidebar-ui.js"></script>
+<script src="/static/js/run-anim.js"></script>
 <script src="/static/js/ipynb-render.js"></script>
 <script src="/static/js/file-tiles.js"></script>
 <script src="/static/js/preview-pinch.js"></script>
@@ -782,6 +784,7 @@
 <script src="/static/js/office-preview.js"></script>
 <script src="/static/js/upload-progress.js"></script>
 <script src="/static/js/input-drafts.js"></script>
+{% if not is_sigma %}<script src="/static/js/ws-live.js"></script>{% endif %}
 {% if not is_sigma %}<script src="/static/js/file-attach.js"></script>{% endif %}
 <script type="module" src="/static/js/tools-panel.js"></script>
 <script src="/static/js/query-mode.js"></script>

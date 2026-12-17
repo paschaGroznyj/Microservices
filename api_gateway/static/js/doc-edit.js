@@ -78,6 +78,7 @@
 
     function editable(f) {
         if (!f || f.isLocal || !f.loaded || f.truncated || f.type === 'pdf') return false;
+        if (f.type === 'docx' || f.type === 'xlsx' || f.type === 'pptx') return false;   // office-edit.js
         return !!parseUrl(f.url || f.dlUrl);
     }
 
@@ -162,6 +163,8 @@
         if (panel) panel.classList.remove('text-preview-panel--editing');
         hideSel();
         if (bar) bar.hidden = true;
+        const wrap = document.querySelector('#text-preview-panel .text-preview-wrap');
+        if (wrap) wrap.style.removeProperty('--de-bar-pad');
         const modes = $('text-preview-modes');
         if (modes && modes.dataset.deHidden === '1') modes.hidden = false;
         if (modes) delete modes.dataset.deHidden;
@@ -391,7 +394,7 @@
     }
     function autoGrow(ta) {
         ta.style.height = 'auto';
-        ta.style.height = Math.min(ta.scrollHeight, 180) + 'px';
+        ta.style.height = Math.min(ta.scrollHeight, 200) + 'px';
     }
 
     /* ── Комментарий к выделенному фрагменту ──────────────────── */
@@ -520,13 +523,49 @@
             '<div class="de-bar__compose">' +
             '<textarea class="de-bar__note" rows="1" placeholder="Общий комментарий к правкам (необязательно)"></textarea>' +
             `<button type="button" class="de-bar__send" title="Отправить правки агенту (Ctrl+Enter)" aria-label="Отправить правки агенту">${IC.send}</button>` +
-            '</div>';
+            '</div>' +
+            `<button type="button" class="de-bar__fold" aria-expanded="true" title="Свернуть панель" aria-label="Свернуть панель">${FOLD_IC}</button>`;
         wrap.appendChild(bar);
         const note = bar.querySelector('.de-bar__note');
         note.addEventListener('input', () => { NOTE[chatId()] = note.value; autoGrow(note); save(); syncBar(); });
         bar.querySelector('.de-bar__reset').addEventListener('click', resetDoc);
         bar.querySelector('.de-bar__send').addEventListener('click', send);
+        bindFold();
         return bar;
+    }
+    /* Сворачивание нижней панели в узкую полоску; состояние общее для текстов и офисных файлов */
+    const FOLD_KEY = 'deBarFolded';
+    const FOLD_IC = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    function isFolded() { try { return localStorage.getItem(FOLD_KEY) === '1'; } catch (_) { return false; } }
+    function applyFold(folded) {
+        if (!bar) return;
+        bar.classList.toggle('is-collapsed', folded);
+        const b = bar.querySelector('.de-bar__fold');
+        if (b) {
+            const t = folded ? 'Развернуть панель' : 'Свернуть панель';
+            b.setAttribute('aria-expanded', String(!folded));
+            b.title = t; b.setAttribute('aria-label', t);
+        }
+        bar.title = folded ? 'Развернуть панель правок' : '';
+    }
+    function setFold(folded, focus) {
+        try { localStorage.setItem(FOLD_KEY, folded ? '1' : '0'); } catch (_) {}
+        if (folded) (() => {})();
+        applyFold(folded);
+        syncBarMetrics();
+        if (focus && !folded) { const n = bar.querySelector('.de-bar__note'); if (n) n.focus(); }
+    }
+    function bindFold() {
+        bar.querySelector('.de-bar__fold').addEventListener('click', (e) => { e.stopPropagation(); const c = bar.classList.contains('is-collapsed'); setFold(!c, c); });
+        bar.addEventListener('click', (e) => { if (bar.classList.contains('is-collapsed')) { e.stopPropagation(); setFold(false, true); } });
+        applyFold(isFolded());
+    }
+    function syncBarMetrics() {
+        const wrap = bar && bar.parentElement;
+        if (!wrap) return;
+        const bh = (!bar.hidden && bar.offsetHeight) ? bar.offsetHeight : 0;
+        const bot = window.innerWidth <= 520 ? 10 : 14;
+        wrap.style.setProperty('--de-bar-pad', bh ? `${bh + bot + 20}px` : '0px');
     }
     function syncBar() {
         if (!bar || !S.on) { syncBtn(); return; }
@@ -545,6 +584,7 @@
         if (document.activeElement !== note) { note.value = NOTE[chat] || ''; autoGrow(note); }
         bar.querySelector('.de-bar__send').disabled = !docs.length;
         syncBtn();
+        syncBarMetrics();
     }
     function resetDoc() {
         if (!S.doc || !docCount(S.doc)) return;

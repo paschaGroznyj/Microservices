@@ -12,9 +12,8 @@
 """
 import json
 import logging
-import os
 
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from cryptography.fernet import InvalidToken, MultiFernet
 
 from .config import ROUTER_API_KEY
 
@@ -44,11 +43,8 @@ _fernet: MultiFernet | None = None
 def _f() -> MultiFernet | None:
     global _fernet
     if _fernet is None:
-        raw = os.getenv("USER_SECRETS_KEYS") or os.getenv("FERNET_KEY") or ""
-        keys = [k.strip() for k in raw.split(",") if k.strip()]
-        if not keys:
-            return None
-        _fernet = MultiFernet([Fernet(k) for k in keys])
+        from secrets_runtime import load_keyring
+        _fernet = load_keyring(allow_missing=True)
     return _fernet
 
 
@@ -166,3 +162,12 @@ def is_llm_key_error(err) -> bool:
         "invalid api key", "missing authorization", "authenticationerror", "permissiondeniederror",
         "error code: 401", "error code: 403",
     ))
+
+
+async def initialize_keyring() -> None:
+    """Load once before DB/Kafka startup; never silently lose personal keys."""
+    import asyncio
+    from secrets_runtime import load_keyring, uses_infisical
+    global _fernet
+    if uses_infisical():
+        _fernet = await asyncio.to_thread(load_keyring)

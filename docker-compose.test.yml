@@ -18,6 +18,8 @@ services:
   agent_service_test:
     build:
       context: ./agent_service
+      additional_contexts:
+        secrets_runtime: ./secrets_runtime
       target: test
     image: microservices-tests/agent_service:test
     network_mode: none
@@ -43,6 +45,8 @@ services:
   auth_service_test:
     build:
       context: ./auth_service
+      additional_contexts:
+        secrets_runtime: ./secrets_runtime
       target: test
     image: microservices-tests/auth_service:test
     network_mode: none

@@ -25,6 +25,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Копируем весь код сервиса
 COPY . .
+# Outside /app: survives the development bind mount of service sources.
+COPY --from=secrets_runtime . /opt/augent/secrets_runtime
 
 # Создаем пользователя для безопасности
 RUN useradd -m -u 1002 appuser && chown -R appuser:appuser /app
@@ -32,7 +34,7 @@ USER appuser
 
 # Переменные окружения
 ENV PYTHONUNBUFFERED=1
-ENV PYTHONPATH=/app
+ENV PYTHONPATH=/app:/opt/augent
 
 EXPOSE 9001
 

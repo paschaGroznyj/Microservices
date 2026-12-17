@@ -43,7 +43,10 @@ services:
         ipv4_address: 172.28.0.10
 
   agent_service:
-    build: ./agent_service
+    build:
+      context: ./agent_service
+      additional_contexts:
+        secrets_runtime: ./secrets_runtime
     container_name: agent_service
     ports:
       - "127.0.0.1:9001:9001"
@@ -93,9 +96,20 @@ services:
       DIGEST_RUN_MODE: ${DIGEST_RUN_MODE}
       DIGEST_UPLOAD_TO_OBS: ${DIGEST_UPLOAD_TO_OBS}
 
-      FERNET_KEY: ${FERNET_KEY}
+      FERNET_KEY: ${FERNET_KEY:-}
       # ключи шифрования vault.user_secrets (через запятую, первый шифрует); пусто -> FERNET_KEY
       USER_SECRETS_KEYS: ${USER_SECRETS_KEYS:-}
+      USER_SECRETS_BACKEND: ${USER_SECRETS_BACKEND:-}
+      INFISICAL_URL: ${INFISICAL_URL:-}
+      INFISICAL_PROJECT_ID: ${INFISICAL_PROJECT_ID:-}
+      INFISICAL_ENV: ${INFISICAL_ENV:-}
+      INFISICAL_CLIENT_ID: ${INFISICAL_CLIENT_ID:-}
+      INFISICAL_CLIENT_SECRET: ${INFISICAL_CLIENT_SECRET:-}
+      INFISICAL_CLIENT_SECRET_FILE: ${INFISICAL_CLIENT_SECRET_FILE:-}
+      INFISICAL_SECRET_PATH: ${INFISICAL_SECRET_PATH:-/augent}
+      INFISICAL_SECRET_NAME: ${INFISICAL_SECRET_NAME:-USER_SECRETS_KEYS}
+      INFISICAL_TIMEOUT_SECONDS: ${INFISICAL_TIMEOUT_SECONDS:-10}
+      INFISICAL_CA_BUNDLE: ${INFISICAL_CA_BUNDLE:-}
 
       CLOUD_LLM_ACCESS_KEY: ${CLOUD_LLM_ACCESS_KEY}
 
@@ -341,7 +355,10 @@ services:
       - data_net
 
   auth_service:
-    build: ./auth_service
+    build:
+      context: ./auth_service
+      additional_contexts:
+        secrets_runtime: ./secrets_runtime
     container_name: auth_service
     ports:
       - "127.0.0.1:8000:8000"
@@ -357,8 +374,19 @@ services:
         # id пользователей, которые видят черновики релизов «Что нового»
         WHATSNEW_PREVIEW_USERS: ${WHATSNEW_PREVIEW_USERS:-}
 
-        FERNET_KEY: ${FERNET_KEY}
+        FERNET_KEY: ${FERNET_KEY:-}
         USER_SECRETS_KEYS: ${USER_SECRETS_KEYS:-}
+        USER_SECRETS_BACKEND: ${USER_SECRETS_BACKEND:-}
+        INFISICAL_URL: ${INFISICAL_URL:-}
+        INFISICAL_PROJECT_ID: ${INFISICAL_PROJECT_ID:-}
+        INFISICAL_ENV: ${INFISICAL_ENV:-}
+        INFISICAL_CLIENT_ID: ${INFISICAL_CLIENT_ID:-}
+        INFISICAL_CLIENT_SECRET: ${INFISICAL_CLIENT_SECRET:-}
+        INFISICAL_CLIENT_SECRET_FILE: ${INFISICAL_CLIENT_SECRET_FILE:-}
+        INFISICAL_SECRET_PATH: ${INFISICAL_SECRET_PATH:-/augent}
+        INFISICAL_SECRET_NAME: ${INFISICAL_SECRET_NAME:-USER_SECRETS_KEYS}
+        INFISICAL_TIMEOUT_SECONDS: ${INFISICAL_TIMEOUT_SECONDS:-10}
+        INFISICAL_CA_BUNDLE: ${INFISICAL_CA_BUNDLE:-}
     depends_on:
       - postgres
     volumes:

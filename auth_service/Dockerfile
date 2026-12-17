@@ -16,17 +16,19 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Код приложения
 COPY . .
+# Outside /app: survives the development bind mount of service sources.
+COPY --from=secrets_runtime . /opt/augent/secrets_runtime
 
 # Безопасный пользователь
 RUN useradd -m -u 1500 appuser && chown -R appuser:appuser /app
 USER appuser
 
 ENV PYTHONUNBUFFERED=1
-ENV PYTHONPATH=/app
+ENV PYTHONPATH=/app:/opt/augent
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
 
 
 # ---- test: pytest и плагины только здесь, в prod-образ не попадают ----

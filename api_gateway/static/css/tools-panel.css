@@ -544,6 +544,18 @@
 /* ── Глубина размышлений (reasoning) под списком моделей ───────────
    Секция показывается только у моделей с reasoningLevels из /api/models.
    Уровни — сегмент из .mp-rsn-chip, активный красится акцентом модели. */
+/* Док секции: прилипает к низу панели, пока список моделей прокручивается. */
+.mp-rsn-dock {
+  position: sticky;
+  bottom: -6px;               /* компенсируем нижний padding панели */
+  z-index: 2;
+  margin: 0 -6px -6px;
+  padding: 0 6px 6px;
+  background: var(--surface);
+  border-radius: 0 0 13px 13px;
+  box-shadow: 0 -6px 12px -8px rgba(0,0,0,.18);
+}
+
 .mp-rsn-sep {
   height: 1px;
   margin: 6px 10px;
@@ -551,7 +563,8 @@
 }
 
 .mp-rsn-section {
-  padding: 4px 10px 6px;
+  padding: 8px 10px 6px;
+  border-top: 1px solid var(--border);
 }
 
 .mp-rsn-sec-head {

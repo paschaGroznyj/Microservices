@@ -1138,11 +1138,6 @@ class ModelPickerClass {
           <span class="mp-option-icon">${m.svg || m.svgSm || MP_FALLBACK_ICON_SM}</span>
           <span class="mp-option-info">
             <span class="mp-option-label">${m.label}</span>
-            <span class="mp-option-hint">${m.hint || ''}</span>
-            <span class="mp-option-status" data-state="unknown">
-              <span class="mp-status-dot"></span>
-              <span class="mp-status-label">Проверка…</span>
-            </span>
           </span>
           <span class="mp-option-check">
             <svg viewBox="0 0 16 16" fill="none" width="13" height="13">
@@ -1218,14 +1213,15 @@ class ModelPickerClass {
       ? `<b>${MP_REASONING_LABELS[cur]?.full || cur}</b> — ${MP_REASONING_LABELS[cur]?.note || ''}`
       : 'По умолчанию модели';
     return `
-      <div class="mp-rsn-sep"></div>
-      <div class="mp-rsn-section" style="--mp-accent:${m.accent || '#10a37f'}">
-        <div class="mp-rsn-sec-head">
-          <span>Глубина размышлений</span>
-          <span class="mp-rsn-for">${m.label}</span>
+      <div class="mp-rsn-dock">
+        <div class="mp-rsn-section" style="--mp-accent:${m.accent || '#10a37f'}">
+          <div class="mp-rsn-sec-head">
+            <span>Глубина размышлений</span>
+            <span class="mp-rsn-for">${m.label}</span>
+          </div>
+          <span class="mp-rsn-seg mp-rsn-seg--full">${chips}</span>
+          <div class="mp-rsn-note">${note}</div>
         </div>
-        <span class="mp-rsn-seg mp-rsn-seg--full">${chips}</span>
-        <div class="mp-rsn-note">${note}</div>
       </div>`;
   }
 
@@ -1239,10 +1235,16 @@ class ModelPickerClass {
       this._writeReasoningMap();
     }
     if (this._panel) {
+      const keepTop = this._panel.scrollTop;
       this._renderPanelContent(this._panel);
+      this._panel.scrollTop = keepTop;
       this._syncScrollFade(this._panel);
       if (this._storedTrigger) {
-        requestAnimationFrame(() => this._position(this._panel, this._storedTrigger));
+        requestAnimationFrame(() => {
+          if (!this._panel) return;
+          this._position(this._panel, this._storedTrigger);
+          this._panel.scrollTop = keepTop;
+        });
       }
     }
     window.ToolsPanel?.saveUserSettings?.({

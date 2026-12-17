@@ -193,7 +193,9 @@ function listen(es){if(!es||es._wsdBound)return;es._wsdBound=true;
  es.addEventListener('ws_diff',e=>{let d;try{d=JSON.parse(e.data);}catch(_){return;}apply(d);});}
 let _rz=0;addEventListener('resize',()=>{cancelAnimationFrame(_rz);_rz=requestAnimationFrame(()=>document.querySelectorAll('.wsd-file.is-open .wsd-code').forEach(edge));},{passive:true});
 // Файл workspace потоком из GET /api/editor/raw (Range 206): лайтбокс, правая панель, скачивание.
-const rawUrl=(ws,p,dl)=>'/api/editor/raw?workspace_id='+encodeURIComponent(ws)+'&path='+encodeURIComponent(p)+(dl?'&download=1':'');
+// ver={rid,cid} — версия файла после шага из теневого снимка; без ver — живой файл.
+const rawUrl=(ws,p,dl,ver)=>'/api/editor/raw?workspace_id='+encodeURIComponent(ws)+'&path='+encodeURIComponent(p)+(dl?'&download=1':'')
+ +(ver&&ver.rid&&ver.cid?'&request_id='+encodeURIComponent(ver.rid)+'&call_id='+encodeURIComponent(ver.cid):'');
 const KIND={image:'png jpg jpeg gif webp avif bmp ico',video:'mp4 webm mov m4v ogv',pdf:'pdf'};
 function kindOf(p){const e=String(p).toLowerCase().split('.').pop();for(const k in KIND)if(KIND[k].split(' ').includes(e))return k;return null;}
 /* Patch одного файла без карточки — для diff шага в «Размышлениях» (reasoning-rounds.js). */

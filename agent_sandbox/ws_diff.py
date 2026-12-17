@@ -525,6 +525,38 @@ def get_step_diff(ws_path: str, request_id: str, call_id: str,
     return full
 
 
+def step_blob(ws_path: str, request_id: str, call_id: str, path: str) -> tuple[str, bytes] | None:
+    """Версия файла после шага call_id из теневого снимка: (sha блоба, байты).
+
+    Превью и скачивание в карточке шага иначе читают живой файл, и все шаги
+    показывают последнюю версию. None: шага нет, файл удалён в этом шаге или не
+    попал в снимок (медиа > MEDIA_FILE_BYTES, файл > BIG_FILE_BYTES)."""
+    st = _load_state(ws_path)
+    req = st["requests"].get(request_id)
+    s = req and (req.get("steps") or {}).get(call_id)
+    if not s:
+        return None
+    trees = s.get("b") or {}
+    path = path.strip("/")
+    prefix = max((p for p in trees if p and path.startswith(p + "/")), key=len, default="")
+    tree = trees.get(prefix)
+    rel = path[len(prefix) + 1:] if prefix else path
+    gd = os.path.join(_shadow_dir(ws_path), _gitdir_name(prefix))
+    if not tree or not rel or not os.path.isdir(gd):
+        return None
+    out = _git(gd, None, "ls-tree", "-z", tree, "--", rel, check=False)
+    # <mode> SP <type> SP <sha> TAB <path> NUL; точное совпадение пути, только blob
+    for rec in out.split("\0"):
+        meta, _, p = rec.partition("\t")
+        parts = meta.split()
+        if p == rel and len(parts) == 3 and parts[1] == "blob":
+            sha = parts[2]
+            r = subprocess.run(["git", "--git-dir", gd, "cat-file", "blob", sha],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=GIT_TIMEOUT)
+            return (sha, r.stdout) if r.returncode == 0 else None
+    return None
+
+
 def get_request_diff(ws_path: str, request_id: str) -> dict | None:
     st = _load_state(ws_path)
     req = st["requests"].get(request_id)

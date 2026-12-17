@@ -51,6 +51,7 @@ import shutil
 import stat
 import subprocess
 import time
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -1683,8 +1684,13 @@ _RAW_TYPES = {".webp": "image/webp", ".avif": "image/avif", ".mkv": "video/x-mat
 
 
 @app.get("/workspace/{workspace_id}/raw")
-async def workspace_raw_endpoint(workspace_id: str, path: str, download: int = 0):
+async def workspace_raw_endpoint(request: Request, workspace_id: str, path: str, download: int = 0,
+                                 request_id: str | None = None, call_id: str | None = None):
+    """request_id + call_id: версия файла после этого шага из теневого снимка (ws_diff),
+    а не живой файл. Если версии в снимке нет (крупное медиа), отдаём живой файл
+    с заголовком X-Ws-Version: live."""
     import mimetypes
+    from fastapi.responses import Response
     ws_path = _get_workspace_path(workspace_id)
     if ws_path is None:
         raise HTTPException(status_code=404, detail="Workspace не найден")
@@ -1693,7 +1699,7 @@ async def workspace_raw_endpoint(workspace_id: str, path: str, download: int = 0
     except ValueError:
         raise HTTPException(status_code=403, detail="Путь вне workspace")
     rel = os.path.relpath(target, os.path.realpath(ws_path))
-    if _is_service_path(rel) or not os.path.isfile(target):
+    if _is_service_path(rel):
         raise HTTPException(status_code=404, detail="Файл не найден")
     if not download and ws_diff._is_secret(rel):
         raise HTTPException(status_code=403, detail="Секретный файл: только скачивание")
@@ -1701,10 +1707,28 @@ async def workspace_raw_endpoint(workspace_id: str, path: str, download: int = 0
     mt = _RAW_TYPES.get(ext) or mimetypes.guess_type(target)[0] or "application/octet-stream"
     if mt.startswith("text/") or mt in ("application/json", "image/svg+xml", "application/javascript"):
         mt += "; charset=utf-8"
-    return FileResponse(
+    if request_id and call_id:
+        ver = await asyncio.to_thread(ws_diff.step_blob, ws_path, request_id, call_id,
+                                      rel.replace(os.sep, "/"))
+        if ver:
+            sha, data = ver
+            etag = f'"{sha}"'
+            headers = {"ETag": etag, "X-Ws-Version": sha}
+            if request.headers.get("if-none-match") == etag:
+                return Response(status_code=304, headers=headers)
+            disp = "attachment" if download else "inline"
+            headers["Content-Disposition"] = (
+                f"{disp}; filename*=utf-8''{urllib.parse.quote(os.path.basename(target))}")
+            return Response(content=data, media_type=mt, headers=headers)
+    if not os.path.isfile(target):
+        raise HTTPException(status_code=404, detail="Файл не найден")
+    resp = FileResponse(
         path=target, media_type=mt, filename=os.path.basename(target),
         content_disposition_type="attachment" if download else "inline",
     )
+    if request_id and call_id:
+        resp.headers["X-Ws-Version"] = "live"
+    return resp
 
 
 class SecretSetRequest(BaseModel):

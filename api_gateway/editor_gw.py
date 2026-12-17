@@ -431,21 +431,30 @@ async def api_file_download(request: Request, workspace_id: str, path: str):
 # видео/pdf/аудио проигрываются без полной загрузки. HTML и SVG рендерятся в sandbox-CSP:
 # скрипты страницы идут в opaque origin и не видят cookie/API gateway.
 _RAW_PASS = ("content-type", "content-length", "content-range", "accept-ranges",
-             "last-modified", "etag", "content-disposition")
+             "last-modified", "etag", "content-disposition", "x-ws-version")
+_RAW_VER_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,200}$")   # как _WSD_ID_RE в app.py
 
 
 @router.get("/api/editor/raw")
-async def api_file_raw(request: Request, workspace_id: str, path: str, download: int = 0):
+async def api_file_raw(request: Request, workspace_id: str, path: str, download: int = 0,
+                       request_id: str | None = None, call_id: str | None = None):
     user = await _require_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Не авторизован")
     if not _WS_ID_RE.match(workspace_id or ""):
         raise HTTPException(status_code=400, detail="Некорректный workspace_id")
+    # request_id + call_id: версия файла после шага (теневой снимок), см. ws_diff.step_blob
+    versioned = bool(request_id and call_id)
+    if versioned and not (_RAW_VER_RE.match(request_id) and _RAW_VER_RE.match(call_id)):
+        raise HTTPException(status_code=400, detail="Некорректный request_id/call_id")
     await _assert_owns(user["user_id"], workspace_id)
     fwd = {h: request.headers[h] for h in ("range", "if-range", "if-none-match", "if-modified-since")
            if request.headers.get(h)}
+    params = {"path": path, "download": 1 if download else 0}
+    if versioned:
+        params.update(request_id=request_id, call_id=call_id)
     req = _http.build_request("GET", f"{_sandbox_url}/workspace/{workspace_id}/raw",
-                              params={"path": path, "download": 1 if download else 0}, headers=_sbh(fwd))
+                              params=params, headers=_sbh(fwd))
     r = await _http.send(req, stream=True)
     if r.status_code not in (200, 206, 304, 416):
         await r.aclose()

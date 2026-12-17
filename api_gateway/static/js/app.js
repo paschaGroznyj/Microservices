@@ -495,8 +495,10 @@ class ChatApp {
     // «Агент работает» в строке чата. Источник: Redis agent:running:{chat_id} / agent:loop:{chat_id}
     // (поле running в /api/chats/page и опрос POST /api/chats/running). Локальные отметки при
     // отправке/финале только ускоряют отклик, опрос их подтверждает.
-    get _runHtml() {
-        return '<span class="chat-run-dots" aria-hidden="true"><i></i><i></i><i></i></span>Агент работает';
+    // Иконка и подпись случайные на каждый прогон (static/js/run-anim.js), без него — точки.
+    _runHtml(chatId) {
+        if (window.RunAnim) return window.RunAnim.html(chatId);
+        return '<span class="ra-box"><span class="ra ra-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>Агент работает';
     }
 
     _markChatRunning(chatId, on) {
@@ -507,6 +509,8 @@ class ChatApp {
         this._runningLocalAt[id] = Date.now();
         const had = this._runningChats.has(id);
         if (on) this._runningChats.add(id); else this._runningChats.delete(id);
+        if (had && !on) window.RunAnim?.forget(id);
+        if (had && !on && id === String(this.currentChat ?? '')) window.WsLive?.refresh();
         if (had !== !!on) this._paintChatRunning(id);
         this._scheduleRunningPoll();
     }
@@ -528,7 +532,7 @@ class ChatApp {
                 if (!pv.classList.contains('chat-line--run')) {
                     pv.dataset.prev = pv.textContent || '';
                     pv.classList.add('chat-line--run');
-                    pv.innerHTML = this._runHtml;
+                    pv.innerHTML = this._runHtml(id);
                 }
             } else if (pv && pv.classList.contains('chat-line--run')) {
                 const prev = pv.dataset.prev || '';
@@ -591,7 +595,10 @@ class ChatApp {
             const had = this._runningChats.has(id);
             const isOn = on.has(id);
             if (had === isOn) continue;
-            if (isOn) this._runningChats.add(id); else this._runningChats.delete(id);
+            if (isOn) this._runningChats.add(id); else {
+                this._runningChats.delete(id); window.RunAnim?.forget(id);
+                if (id === String(this.currentChat ?? '')) window.WsLive?.refresh();
+            }
             this._paintChatRunning(id);
         }
     }
@@ -684,7 +691,7 @@ class ChatApp {
                 const time = timeOf(chat.timestamp);
                 const run = !!this._runningChats?.has(String(chat.id));
                 const pvHtml = run
-                    ? `<div class="chat-line chat-line--preview chat-line--run" data-prev="${escapeHtml(sub)}">${this._runHtml}</div>`
+                    ? `<div class="chat-line chat-line--preview chat-line--run" data-prev="${escapeHtml(sub)}">${this._runHtml(chat.id)}</div>`
                     : (sub ? `<div class="chat-line chat-line--preview">${escapeHtml(sub)}</div>` : '');
                 return `
                 <div class="chat-item chat-item--c${String(chat.id) === String(this.currentChat) ? ' active' : ''}${run ? ' chat-item--running' : ''}"
@@ -6262,7 +6269,7 @@ class ChatApp {
     async renderMessageInput() {
         const container = this.getInputContainer();
         if (!container) return;
-        if (!this.currentChat) { window.MemoryPanel?.unmount(); window.AttachmentsPanel?.unmount(); }
+        if (!this.currentChat) { window.MemoryPanel?.unmount(); window.AttachmentsPanel?.unmount(); window.WsLive?.unmount(); }
 
         // Гард: не перерисовывать если экран уже соответствует состоянию
         const hasStart     = !!container.querySelector('.chat-start-screen');
@@ -6285,6 +6292,7 @@ class ChatApp {
         if (this.currentChat && hasActive && renderedChat === String(this.currentChat)) {
             window.MemoryPanel?.mount(this.currentChat);
             window.AttachmentsPanel?.mount(this.currentChat);
+            window.WsLive?.mount(this.currentChat);
             return;
         }
         // Если чат выбран, но рендерился стартовый — рендерим инпут (смена состояния)
@@ -7692,6 +7700,8 @@ class ChatApp {
         const attachBtn = container?.querySelector('#attach-btn')
                        || container?.querySelector('#start-attach-btn');
         window.FileAttach?.init(attachBtn, container, 'a:' + this._inputDraftKey(this.currentChat));
+        // Живые области чата: кольца на скрепке (ws-live.js)
+        if (this.currentChat) window.WsLive?.mount(this.currentChat); else window.WsLive?.unmount();
     }
 
 

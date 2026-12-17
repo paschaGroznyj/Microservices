@@ -2,6 +2,7 @@
  * FileAttach — модуль прикрепления файлов к сообщению.
  *
  * Публичное API (window.FileAttach):
+ *   pick(kind)  — открыть проводник: 'file' | 'img' | 'cam'
  *   init(attachBtn, inputContainer)  — инициализация для конкретного инпута
  *   getFiles()                       — текущий массив File
  *   upload(chatId, msgId, {files, onProgress, onSent}) — POST /api/chats/upload_files
@@ -641,7 +642,11 @@ const FileAttach = (() => {
         _previewBar = null;
 
         // Кнопка открывает проводник (именованный хендлер — снимается в _unbindPrevious)
-        _hBtnClick = () => { _hiddenInput.click(); };
+        // Есть живые области чата — скрепка открывает меню «Прикрепить + Области» (ws-live.js)
+        _hBtnClick = () => {
+            if (window.WsLive?.handleAttachClick(_attachBtn)) return;
+            pick('file');
+        };
         _attachBtn.addEventListener('click', _hBtnClick);
 
         // Drag & drop + paste
@@ -655,6 +660,15 @@ const FileAttach = (() => {
         // Превью синхронизируем и когда файлов нет: полоса могла остаться от другого ctx
         if (_files.length > 0 || _inputBox.querySelector('.fa-preview-bar')) _renderPreview();
         _updateAttachBtn();
+    }
+
+    /* Открыть проводник: 'file' — любые, 'img' — фото и видео, 'cam' — камера (мобила). */
+    function pick(kind) {
+        if (!_hiddenInput) _hiddenInput = _createHiddenInput();
+        _hiddenInput.accept = kind === 'img' ? 'image/*,video/*' : kind === 'cam' ? 'image/*' : '*/*';
+        if (kind === 'cam') _hiddenInput.setAttribute('capture', 'environment');
+        else _hiddenInput.removeAttribute('capture');
+        _hiddenInput.click();
     }
 
     /**
@@ -747,7 +761,7 @@ const FileAttach = (() => {
         return _files.length > before;
     }
 
-    return { init, moveTo, getFiles, upload, clear, getFilesMeta, getPreviewItems, addFiles, showToast: _showToast };
+    return { init, pick, moveTo, getFiles, upload, clear, getFilesMeta, getPreviewItems, addFiles, showToast: _showToast };
 
 })();
 

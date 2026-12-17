@@ -507,6 +507,7 @@ class ChatApp {
         this._runningLocalAt[id] = Date.now();
         const had = this._runningChats.has(id);
         if (on) this._runningChats.add(id); else this._runningChats.delete(id);
+        if (had && !on && id === String(this.currentChat ?? '')) window.WsLive?.refresh();
         if (had !== !!on) this._paintChatRunning(id);
         this._scheduleRunningPoll();
     }
@@ -591,7 +592,14 @@ class ChatApp {
             const had = this._runningChats.has(id);
             const isOn = on.has(id);
             if (had === isOn) continue;
+<<<<<<< HEAD
             if (isOn) this._runningChats.add(id); else this._runningChats.delete(id);
+=======
+            if (isOn) this._runningChats.add(id); else {
+                this._runningChats.delete(id); window.RunAnim?.forget(id);
+                if (id === String(this.currentChat ?? '')) window.WsLive?.refresh();
+            }
+>>>>>>> e4806ed (feat(ws-live): кольца живых областей на скрепке, продлить / закрепить)
             this._paintChatRunning(id);
         }
     }
@@ -6262,7 +6270,7 @@ class ChatApp {
     async renderMessageInput() {
         const container = this.getInputContainer();
         if (!container) return;
-        if (!this.currentChat) { window.MemoryPanel?.unmount(); window.AttachmentsPanel?.unmount(); }
+        if (!this.currentChat) { window.MemoryPanel?.unmount(); window.AttachmentsPanel?.unmount(); window.WsLive?.unmount(); }
 
         // Гард: не перерисовывать если экран уже соответствует состоянию
         const hasStart     = !!container.querySelector('.chat-start-screen');
@@ -6285,6 +6293,7 @@ class ChatApp {
         if (this.currentChat && hasActive && renderedChat === String(this.currentChat)) {
             window.MemoryPanel?.mount(this.currentChat);
             window.AttachmentsPanel?.mount(this.currentChat);
+            window.WsLive?.mount(this.currentChat);
             return;
         }
         // Если чат выбран, но рендерился стартовый — рендерим инпут (смена состояния)
@@ -7692,6 +7701,8 @@ class ChatApp {
         const attachBtn = container?.querySelector('#attach-btn')
                        || container?.querySelector('#start-attach-btn');
         window.FileAttach?.init(attachBtn, container, 'a:' + this._inputDraftKey(this.currentChat));
+        // Живые области чата: кольца на скрепке (ws-live.js)
+        if (this.currentChat) window.WsLive?.mount(this.currentChat); else window.WsLive?.unmount();
     }
 
 

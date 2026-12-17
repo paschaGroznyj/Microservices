@@ -734,6 +734,7 @@ class ModelPickerClass {
     this._providersItemTs     = {};
     this._providersTs         = 0;
     this._providersReq        = null;
+    this._providersFetchedAt  = 0;
   }
 
   /* ── Публичный API ──────────────────────────────────────────────────── */
@@ -922,6 +923,11 @@ class ModelPickerClass {
       const allFresh = this._models.every(m => Boolean(this._getFreshProvider(m.id, now)));
       if (allFresh) return this._providers;
     }
+    // Модель, не попавшая в ответ (провайдер молчит), не должна вызывать
+    // новый запрос на каждое открытие/тап: после ответа ждём TTL.
+    if (!force && this._providersFetchedAt && (now - this._providersFetchedAt) < MP_PROVIDERS_TTL_MS) {
+      return this._providers;
+    }
     if (this._providersReq) return this._providersReq;
 
     this._providersReq = (async () => {
@@ -1011,6 +1017,7 @@ class ModelPickerClass {
         return this._providers ?? null;
       } finally {
         this._providersReq = null;
+        this._providersFetchedAt = Date.now();
       }
     })();
     return this._providersReq;

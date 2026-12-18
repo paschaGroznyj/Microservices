@@ -43,8 +43,9 @@ body.is-resizing .ed-editor {
    LEFT SIDEBAR (аналогично .sidebar из api_gateway)
 ════════════════════════════════════════════════ */
 .sidebar.ed-sidebar {
-  width: 250px;
-  min-width: 250px;
+  position: relative;
+  width: var(--ed-sidebar-w, 250px);
+  min-width: var(--ed-sidebar-w, 250px);
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
@@ -149,7 +150,7 @@ body.is-resizing .ed-editor {
 }
 
 /* Дерево файлов в левом сайдбаре */
-.sidebar-section.ed-tree {
+.ed-tree {
   flex: 1 1 auto;
   overflow-y: auto;
   overflow-x: auto;
@@ -1776,3 +1777,14 @@ body.is-resizing .ed-ai.chat-main-inner {
 .ed-storage[data-state="warn"] .ed-storage-track > span { background: #b87816; }
 .ed-storage[data-state="full"] .ed-storage-track > span { background: #cf4c49; }
 .ed-storage[data-state="unknown"] .ed-storage-track { opacity: .5; }
+
+/* File-list status belongs to the list section, not the brand header. */
+.ed-sidebar > .sec-list { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.ed-sidebar > .sidebar-resizer { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; z-index: 5; cursor: col-resize; touch-action: none; }
+.ed-sidebar > .sidebar-resizer:hover,
+.ed-sidebar > .sidebar-resizer:focus-visible,
+.ed-layout.sidebar-resizing .ed-sidebar > .sidebar-resizer { background: var(--accent); opacity: .6; }
+.ed-sidebar > .sidebar-resizer:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ed-layout.sidebar-resizing .ed-sidebar { transition: none; }
+.ed-layout.sidebar-collapsed .ed-sidebar > .sidebar-resizer { display: none; }
+@media (max-width: 768px) { .ed-sidebar > .sidebar-resizer { display: none; } }

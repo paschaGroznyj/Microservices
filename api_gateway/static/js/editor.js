@@ -162,6 +162,65 @@
     }
   });
 
+  // Same width range and controls as the chat sidebar; separate saved width.
+  const leftSidebar = $("ed-sidebar");
+  const leftResizer = $("ed-sidebar-resizer");
+  const KEY_LEFT_WIDTH = "catchpm:ed-sidebar-width";
+  if (leftSidebar && leftResizer) {
+    const MIN = 250, MAX = 500;
+    let preferred = MIN, drag = null;
+    try { preferred = Number(localStorage.getItem(KEY_LEFT_WIDTH)) || MIN; } catch (_) {}
+    function applyLeftWidth(width, save = false) {
+      const cap = Math.min(MAX, Math.max(MIN, Math.round(innerWidth * .45)));
+      const value = Math.round(Math.min(cap, Math.max(MIN, width)));
+      leftSidebar.style.setProperty("--ed-sidebar-w", `${value}px`);
+      leftResizer.setAttribute("aria-valuemax", String(cap));
+      leftResizer.setAttribute("aria-valuenow", String(value));
+      if (save) {
+        preferred = value;
+        try { localStorage.setItem(KEY_LEFT_WIDTH, String(value)); } catch (_) {}
+      }
+      relayoutMonaco();
+    }
+    function finishLeftDrag(e) {
+      if (!drag || (e && e.pointerId !== drag.id)) return;
+      const id = drag.id;
+      drag = null;
+      if (leftResizer.hasPointerCapture(id)) leftResizer.releasePointerCapture(id);
+      layoutEl.classList.remove("sidebar-resizing");
+      document.body.classList.remove("is-resizing");
+      relayoutMonaco();
+    }
+    leftResizer.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || isMobileViewport() || layoutEl.classList.contains("sidebar-collapsed")) return;
+      e.preventDefault();
+      drag = { id: e.pointerId, x: e.clientX, width: leftSidebar.getBoundingClientRect().width };
+      leftResizer.setPointerCapture(e.pointerId);
+      layoutEl.classList.add("sidebar-resizing");
+      document.body.classList.add("is-resizing");
+    });
+    leftResizer.addEventListener("pointermove", (e) => {
+      if (drag && drag.id === e.pointerId) applyLeftWidth(drag.width + e.clientX - drag.x, true);
+    });
+    for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) leftResizer.addEventListener(event, finishLeftDrag);
+    window.addEventListener("blur", () => finishLeftDrag());
+    leftResizer.addEventListener("dblclick", () => applyLeftWidth(MIN, true));
+    leftResizer.addEventListener("keydown", (e) => {
+      if (isMobileViewport()) return;
+      const width = Number(leftResizer.getAttribute("aria-valuenow"));
+      const step = e.shiftKey ? 50 : 10;
+      const next = { ArrowRight: width + step, ArrowLeft: width - step, Home: MIN, End: MAX }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      applyLeftWidth(next, true);
+    });
+    window.addEventListener("resize", () => {
+      finishLeftDrag();
+      if (!isMobileViewport()) applyLeftWidth(preferred);
+    });
+    if (!isMobileViewport()) applyLeftWidth(preferred);
+  }
+
   if (aiResizer) {
     aiResizer.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;

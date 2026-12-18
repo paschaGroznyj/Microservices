@@ -8,6 +8,7 @@
   GET /editor                         — страница редактора (за auth)
   GET /api/editor/workspaces          — список воркспейсов юзера (дерево проекта)
   GET /api/editor/tree?workspace_id=  — дерево файлов конкретного воркспейса
+  GET /api/editor/usage?workspace_id= — приблизительный расход квоты
   GET /api/editor/file?workspace_id=&path=  — содержимое файла
   PUT /api/editor/file?workspace_id=&path=  — сохранить файл (main gateway; в readonly -> 403)
   GET /api/editor/watch?workspace_id=  — SSE: live-изменения файлов (события пушит agent_sandbox)
@@ -123,6 +124,30 @@ async def api_tree(request: Request, workspace_id: str):
     if r.status_code != 200:
         raise HTTPException(status_code=r.status_code, detail="Песочница: дерево недоступно")
     return r.json()
+
+
+@router.get("/api/editor/usage")
+async def api_usage(request: Request, workspace_id: str):
+    user = await _require_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Не авторизован")
+    if not _WS_ID_RE.fullmatch(workspace_id):
+        raise HTTPException(status_code=400, detail="Некорректный workspace_id")
+    await _assert_owns(user["user_id"], workspace_id)
+    r = await _sandbox_call("get", f"/workspace/{workspace_id}/usage")
+    if r.status_code != 200:
+        raise HTTPException(status_code=r.status_code if r.status_code in (400, 404) else 502,
+                            detail="Песочница: расход квоты недоступен")
+    data = r.json()
+    return _no_store({
+        "workspace_id": workspace_id,
+        "used_bytes": data.get("used_bytes"),
+        "limit_bytes": data["limit_bytes"],
+        "files_bytes": data.get("files_bytes"),
+        "docker_bytes": data["docker_bytes"],
+        "warning_ratio": data["warning_ratio"],
+        "approximate": True,
+    })
 
 
 @router.get("/api/editor/ttl")

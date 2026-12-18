@@ -593,7 +593,7 @@ services:
       - SANDBOX_API_TOKEN=${SANDBOX_API_TOKEN:-}
       - SANDBOX_UID_STRICT=${SANDBOX_UID_STRICT:-0}   # 1 после migrate_ws_uid.py: без владельца код не запускается
       # Workspace quota and shared-disk guard; see agent_sandbox/docs/workspace-quota.md.
-      - WS_QUOTA_GB=${WS_QUOTA_GB:-30}
+      - WS_QUOTA_GB=${WS_QUOTA_GB:-1}
       - WS_WARN_RATIO=${WS_WARN_RATIO:-0.8}
       - DISK_WARN_FREE_GB=${DISK_WARN_FREE_GB:-15}
       - DISK_MIN_FREE_GB=${DISK_MIN_FREE_GB:-5}

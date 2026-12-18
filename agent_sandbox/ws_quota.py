@@ -49,7 +49,7 @@ def _env_gb(name: str, default: float) -> int:
         return int(default * GiB)
 
 
-WS_QUOTA_BYTES = _env_gb("WS_QUOTA_GB", 30)
+WS_QUOTA_BYTES = _env_gb("WS_QUOTA_GB", 1)
 WS_WARN_RATIO = float(os.getenv("WS_WARN_RATIO", "0.8"))
 DISK_WARN_FREE = _env_gb("DISK_WARN_FREE_GB", 15)
 DISK_MIN_FREE = _env_gb("DISK_MIN_FREE_GB", 5)

@@ -66,13 +66,15 @@ def test_precheck_warns_on_low_disk(monkeypatch, tmp_path):
 
 def test_precheck_quota(monkeypatch, tmp_path):
     _disk(monkeypatch, 100)
-    u = {"files": 20 * GB, "docker": 15 * GB, "total": 35 * GB,
-         "docker_items": [{"kind": "контейнер", "name": "dsh-mcp-screens", "bytes": 15 * GB}]}
+    monkeypatch.setattr(q, "WS_QUOTA_BYTES", 1000)
+    monkeypatch.setattr(q, "WS_WARN_RATIO", 0.8)
+    u = {"files": 700, "docker": 500, "total": 1200,
+         "docker_items": [{"kind": "контейнер", "name": "dsh-mcp-screens", "bytes": 500}]}
     monkeypatch.setattr(q, "ws_usage", lambda p, wait=False: u)
     v = q.precheck(str(tmp_path), "npm install")
     assert v.block and "превысила квоту" in v.block and "dsh-mcp-screens" in v.block
     assert q.precheck(str(tmp_path), "docker rm -f dsh-mcp-screens").block is None
-    u2 = dict(u, total=26 * GB)
+    u2 = dict(u, files=400, total=900)
     monkeypatch.setattr(q, "ws_usage", lambda p, wait=False: u2)
     v = q.precheck(str(tmp_path), "npm install")
     assert v.block is None and "из квоты" in v.warning
@@ -209,3 +211,23 @@ def test_app_watchdog_kills_long_run(appmod, monkeypatch, tmp_path):
     assert time.monotonic() - t < 15
     assert res["ok"] is False and "Запуск прерван" in res["error"]
     assert "never" not in (res.get("stdout") or "")
+
+
+@pytest.mark.parametrize("setting, expected", [(None, GB), ("invalid", GB), ("2.5", int(2.5 * GB))])
+def test_quota_default_and_override(setting, expected):
+    env = {**os.environ, "OPENBLAS_NUM_THREADS": "1"}
+    env.pop("WS_QUOTA_GB", None)
+    if setting is not None:
+        env["WS_QUOTA_GB"] = setting
+    result = subprocess.run(
+        [sys.executable, "-c", "import ws_quota; print(ws_quota.WS_QUOTA_BYTES)"],
+        env=env, capture_output=True, text=True, check=True,
+    )
+    assert int(result.stdout) == expected
+
+
+def test_deployment_quota_defaults_match():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    assert "WS_QUOTA_GB=1\n" in (root / "env.example").read_text()
+    assert "WS_QUOTA_GB=${WS_QUOTA_GB:-1}" in (root / "docker-compose.yml").read_text()

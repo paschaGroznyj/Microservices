@@ -269,12 +269,77 @@
 
   async function loadTree() {
     if (!currentWs) return;
-    const data = await apiGet(`/api/editor/tree?workspace_id=${encodeURIComponent(currentWs)}`);
+    const ws = currentWs;
+    const data = await apiGet(`/api/editor/tree?workspace_id=${encodeURIComponent(ws)}`);
+    if (currentWs !== ws) return;
+    updateStorageFiles(data.tree || []);
+    void refreshStorage();
     const scroll = treeEl.scrollTop;
     treeEl.innerHTML = "";
     renderTree(data.tree || [], treeEl);
     treeEl.scrollTop = scroll;
   }
+
+  // ── Расход квоты: отдельный endpoint, без задержки загрузки дерева ──
+  const storageEl = $("ed-storage");
+  const storageFiles = $("ed-storage-files");
+  const storageCaption = $("ed-storage-caption");
+  const storagePercent = $("ed-storage-percent");
+  const storageMeter = $("ed-storage-meter");
+  const storageFill = $("ed-storage-fill");
+  let storageWs = null;
+  let storageRequest = 0;
+
+  function storageBytes(n) {
+    if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toLocaleString("ru", { maximumFractionDigits: 2 })} ГиБ`;
+    if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toLocaleString("ru", { maximumFractionDigits: 1 })} МиБ`;
+    if (n >= 1024) return `${(n / 1024).toLocaleString("ru", { maximumFractionDigits: 1 })} КиБ`;
+    return `${n} Б`;
+  }
+  function updateStorageFiles(tree) {
+    let count = 0, bytes = 0;
+    const walk = nodes => nodes.forEach(n => {
+      if (n.type === "dir") walk(n.children || []);
+      else { count++; bytes += Number(n.size) || 0; }
+    });
+    walk(tree);
+    const form = new Intl.PluralRules("ru").select(count);
+    const word = form === "one" ? "файл" : form === "few" ? "файла" : "файлов";
+    storageFiles.textContent = `В дереве: ${count.toLocaleString("ru")} ${word} · ${storageBytes(bytes)}`;
+  }
+  function storageUnknown(text) {
+    storageEl.dataset.state = "unknown";
+    storagePercent.textContent = "—";
+    storageFill.style.width = "0%";
+    storageMeter.removeAttribute("aria-valuenow");
+    storageMeter.setAttribute("aria-valuetext", text);
+    storageCaption.textContent = text;
+  }
+  async function refreshStorage() {
+    if (!currentWs || !storageEl) return;
+    const ws = currentWs, seq = ++storageRequest;
+    if (storageWs !== ws) { storageWs = ws; storageUnknown("Расчёт места…"); }
+    try {
+      const d = await apiGet(`/api/editor/usage?workspace_id=${encodeURIComponent(ws)}`);
+      if (ws !== currentWs || seq !== storageRequest) return;
+      if (!Number.isFinite(d.used_bytes) || !Number.isFinite(d.limit_bytes) || d.limit_bytes <= 0) {
+        storageUnknown("Расход места пока неизвестен"); return;
+      }
+      const percent = Math.max(0, d.used_bytes / d.limit_bytes * 100);
+      const full = percent >= 100;
+      storageEl.dataset.state = full ? "full" : percent >= (d.warning_ratio || .8) * 100 ? "warn" : "normal";
+      const usage = `≈ ${storageBytes(d.used_bytes)} / ${storageBytes(d.limit_bytes)}`;
+      storageCaption.textContent = full ? `${usage} · Лимит исчерпан` : `${usage} занято`;
+      storagePercent.textContent = `${Math.round(percent)}%`;
+      storageFill.style.width = `${Math.min(100, percent)}%`;
+      storageMeter.setAttribute("aria-valuenow", String(Math.min(100, percent)));
+      storageMeter.setAttribute("aria-valuetext", storageCaption.textContent);
+      storageEl.title = "Приблизительно, с кэшем до 5 минут. Учтены все файлы области, теневой git и привязанные Docker-ресурсы. Число файлов выше — только видимые в дереве.";
+    } catch (_) {
+      if (ws === currentWs && seq === storageRequest) storageUnknown("Не удалось получить расход места");
+    }
+  }
+  setInterval(() => { if (!document.hidden) void refreshStorage(); }, 60000);
 
   // ── TTL области ──────────────────────────────────────
   const ttlEl = $("ed-ttl");

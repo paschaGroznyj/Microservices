@@ -33,7 +33,7 @@ size settings are GiB (1 GiB = 1024³ bytes). Percentages use 0–100 units;
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `WS_QUOTA_GB` | `30` | Block new non-cleanup runs above this workspace usage. |
+| `WS_QUOTA_GB` | `1` | Block new non-cleanup runs above this workspace usage. |
 | `WS_WARN_RATIO` | `0.8` | Warn above this fraction of the workspace quota. |
 | `DISK_WARN_FREE_GB` | `15` | Absolute free-space warning threshold. |
 | `DISK_MIN_FREE_GB` | `5` | Absolute free-space admission threshold. |
@@ -51,6 +51,43 @@ percentage of total filesystem capacity, not the larger. Keep warning >
 admission > stop thresholds, use a positive quota and durations, and a warning
 ratio between 0 and 1. Invalid numeric settings are not consistently validated;
 zero/negative values are not a supported disable switch.
+
+## Usage API
+
+The default per-workspace limit is **1 GiB (1,073,741,824 bytes)**. Set
+`WS_QUOTA_GB` explicitly to override it for a deployment.
+
+`GET /workspace/{workspace_id}/usage` returns only these public fields:
+
+```json
+{
+  "workspace_id": "example",
+  "used_bytes": 125829120,
+  "limit_bytes": 1073741824,
+  "files_bytes": 104857600,
+  "docker_bytes": 20971520,
+  "warning_ratio": 0.8,
+  "approximate": true
+}
+```
+
+This uses the same accounting as admission, including hidden files, shadow
+snapshots and attributed Docker usage. No filesystem paths, Docker names/IDs,
+secret values or internal metadata are returned. `used_bytes` and `files_bytes`
+are `null` when filesystem sizing fails; Docker sizing is best-effort and may
+undercount on failure. The endpoint reuses a fresh `WS_USAGE_TTL` cache entry;
+an expired/missing entry is measured in a worker thread before responding.
+
+The authenticated `GET /api/editor/usage?workspace_id=...` gateway proxy checks
+workspace ownership before contacting the sandbox. Both usage endpoints return
+`Cache-Control: no-store`; this does not disable the server-side TTL cache.
+Invalid IDs return 400, missing sandbox workspaces return 404.
+
+`GET /workspace/{workspace_id}/files` also includes `usage` in this shape (or
+`null` for a missing workspace). Listing uses `ws_usage(wait=False)`: it does
+not wait for `du` or Docker. The first listing may report unknown usage, and an
+expired entry may be stale while it refreshes in the background. The agent's
+`list_workspace_files` tool preserves this field.
 
 ## Admission, warnings, and active runs
 
@@ -106,3 +143,18 @@ for all writes: uploads after admission, editor/other API writes, detached work
 after a run ends, and untracked DinD activity may grow storage without an active
 watcher. Monitor the host and DinD disk independently, retain headroom, and use
 filesystem quotas or separate storage where hard limits are required.
+
+## Editor storage indicator
+
+The file sidebar displays a usage bar with approximate used/limit amounts and
+percentage. Warning starts at `WS_WARN_RATIO` (80% by default); at/above the
+limit the bar is red, capped at 100%, while the actual percentage and amount
+remain visible. Unknown usage/API failure shows a neutral state, never zero.
+The smaller “В дереве” line counts only files visible in the editor tree, which
+excludes service directories and dependencies; it is not the quota measurement.
+Usage refreshes after tree updates and every minute while the page is visible,
+subject to the server's 300-second cache. There is no aggregate per-user quota.
+Existing workspaces are not deleted or shrunk when the default is reduced;
+clean them up before new non-cleanup runs if they exceed 1 GiB. If a deployment
+already sets `WS_QUOTA_GB=30`, change it to `1` and recreate the sandbox container:
+changing a default does not override an explicit environment setting.

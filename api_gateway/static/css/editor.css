@@ -1765,3 +1765,14 @@ body.is-resizing .ed-ai.chat-main-inner {
 
 /* readonly (Sigma): кнопка «Сохранить» скрыта */
 .ed-header-btn[hidden] { display: none !important; }
+
+/* Workspace storage uses the same accounting as admission: files + shadow + DinD. */
+.ed-storage { padding: 12px 14px; border-bottom: 1px solid var(--border); color: var(--text-primary); flex-shrink: 0; }
+.ed-storage-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 1.5; }
+.ed-storage-meta .meta { min-width: 0; overflow-wrap: anywhere; }
+.ed-storage-track { height: 5px; background: var(--border); border-radius: 4px; overflow: hidden; margin: 7px 0 6px; }
+.ed-storage-track > span { display: block; height: 100%; width: 0; background: var(--accent, #187f7b); border-radius: inherit; transition: width 180ms ease; }
+.ed-storage-caption { font-size: 12px; line-height: 1.5; color: var(--text-primary); overflow-wrap: anywhere; }
+.ed-storage[data-state="warn"] .ed-storage-track > span { background: #b87816; }
+.ed-storage[data-state="full"] .ed-storage-track > span { background: #cf4c49; }
+.ed-storage[data-state="unknown"] .ed-storage-track { opacity: .5; }

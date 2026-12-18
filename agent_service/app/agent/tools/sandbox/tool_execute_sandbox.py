@@ -908,6 +908,7 @@ So you can then spy on it/reuse it within the session.
                 for f in result.get("files", [])
             ],
             "total_size_bytes": result.get("total_size_bytes", 0),
+            "usage": result.get("usage"),
             "file_count": len(result.get("files", [])),
             "secret_names": [n for n in result.get("secret_names") or [] if isinstance(n, str)],
         })

@@ -16,6 +16,7 @@ agent_sandbox/app.py  —  v3: Async Submit + Kafka + Persistent Workspace
   POST /tasks/{task_id}/cancel — фоновые задачи, см. sandbox_tasks.py
   POST /workspace/create  — создать workspace
   GET  /workspace/{wid}/files — список файлов
+  GET  /workspace/{wid}/usage — приблизительный расход квоты (файлы + DinD)
   GET  /workspace/{wid}/file/{path} — скачать файл
   DELETE /workspace/{wid} — удалить workspace
   POST /workspace/{wid}/keep — закрепить workspace бессрочно (keep-маркер, иммунитет к TTL)
@@ -1670,16 +1671,44 @@ async def diff_attach_endpoint(req: DiffAttachRequest):
     return {"ok": True, "workspaces": hit}
 
 
+def _public_workspace_usage(workspace_id: str, usage: dict) -> dict:
+    return {
+        "workspace_id": workspace_id,
+        "used_bytes": usage.get("total"),
+        "limit_bytes": ws_quota.WS_QUOTA_BYTES,
+        "files_bytes": usage.get("files"),
+        "docker_bytes": usage.get("docker", 0),
+        "warning_ratio": ws_quota.WS_WARN_RATIO,
+        "approximate": True,
+    }
+
+
+@app.get("/workspace/{workspace_id}/usage")
+async def workspace_usage_endpoint(workspace_id: str):
+    if not _WS_ID_RE.fullmatch(workspace_id):
+        raise HTTPException(status_code=400, detail="Некорректный workspace_id")
+    ws_path = _get_workspace_path(workspace_id)
+    if ws_path is None:
+        raise HTTPException(status_code=404, detail="Workspace не найден")
+    usage = await asyncio.to_thread(ws_quota.ws_usage, ws_path, wait=True)
+    return JSONResponse(_public_workspace_usage(workspace_id, usage),
+                        headers={"Cache-Control": "no-store"})
+
+
 @app.get("/workspace/{workspace_id}/files")
 async def list_workspace_files_endpoint(workspace_id: str):
+    if not _WS_ID_RE.fullmatch(workspace_id):
+        raise HTTPException(status_code=400, detail="Некорректный workspace_id")
     files = _list_workspace_files(workspace_id)
     total = sum(f["size_bytes"] for f in files)
-    ws_path = _get_workspace_path(workspace_id) if _WS_ID_RE.match(workspace_id or "") else None
+    ws_path = _get_workspace_path(workspace_id)
     return {
         "workspace_id": workspace_id,
         "files": files,
         "total_size_bytes": total,
         "file_count": len(files),
+        "usage": _public_workspace_usage(workspace_id, ws_quota.ws_usage(ws_path, wait=False))
+        if ws_path else None,
         # только имена: агент обращается к секретам через os.environ / $ИМЯ
         "secret_names": sorted(_load_secrets(ws_path)) if ws_path else [],
     }

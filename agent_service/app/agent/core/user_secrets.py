@@ -109,6 +109,11 @@ async def resolve_router_api_key(agent) -> tuple[str | None, str | None]:
             key = await get_user_secret(pool, uid, ROUTERAI, secret_name)
             if key:
                 return key, None
+            fb = owner.get("fallback_user_id")  # автотриггер в чате: web-автор триггера
+            if fb:
+                key = await get_user_secret(pool, fb, ROUTERAI, "default")
+                if key:
+                    return key, None
         else:
             # Web: ключ default владельца
             key = await get_user_secret(pool, uid, ROUTERAI, "default")
@@ -141,6 +146,7 @@ async def resolve_cloud_llm_key(pool, owner: dict | None) -> LLMKey | None:
 
     Владелец тот же, что у RouterAPI (media_key_owner):
     - TG/MAX-чат (есть secret_name): только ключ этого чата, без отката на web-default;
+    - автотриггер в TG/MAX-чате: ключ чата, затем default web-автора (fallback_user_id);
     - web, «Модель», автотриггер: ключ default владельца.
     None — работаем на общем CLOUD_LLM_ACCESS_KEY (для всех, не только для админа).
     """
@@ -149,6 +155,9 @@ async def resolve_cloud_llm_key(pool, owner: dict | None) -> LLMKey | None:
     if not uid:
         return None
     key = await get_user_secret(pool, uid, CLOUDRU, owner.get("secret_name") or "default")
+    if not key and owner.get("fallback_user_id"):
+        # автотриггер в TG/MAX-чате без ключа чата: default web-автора триггера
+        key = await get_user_secret(pool, owner["fallback_user_id"], CLOUDRU, "default")
     return LLMKey(key, CLOUDRU) if key else None
 
 

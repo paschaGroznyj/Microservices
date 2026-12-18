@@ -3,7 +3,7 @@ uvicorn
 python-jose[cryptography]
 passlib[bcrypt]
 asyncpg
-kafka-python
+kafka-python==3.0.13
 dotenv
 requests
 websockets

@@ -60,6 +60,10 @@ def _run(monkeypatch, prod, partial=PARTIAL):
     monkeypatch.setattr(main, "agent", fake)
     monkeypatch.setattr(main, "_agent", fake, raising=False)
     from unittest.mock import AsyncMock, MagicMock
+    from agent.core.llm_key_gate import KeyGate
+    # Stop tests start an admitted run; key admission is covered separately.
+    # Never consult real secrets/onboarding DB in this unit test.
+    monkeypatch.setattr(main, "check_llm_key", AsyncMock(return_value=KeyGate({}, None, False, "user")))
     db = MagicMock(name="db")
     db.get_selected_skills_for_user = AsyncMock(return_value=[])
     db.increment_skills_uses = AsyncMock()

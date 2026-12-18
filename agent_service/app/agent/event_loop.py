@@ -95,7 +95,7 @@ def trigger_workspace_owner(owner, messenger_owner_id=None) -> int | None:
 
 
 async def _resolve_messenger_owner(db, tg_chat_id: str, is_telegram: bool) -> int | None:
-    """Возвращает web user_id владельца личного TG/MAX чата (added_by_user_id) или None."""
+    """Возвращает web user_id владельца TG/MAX чата (added_by_user_id) или None."""
     if not tg_chat_id or not db or not db.pool:
         return None
     table = "telegram_chats" if is_telegram else "max_chats"
@@ -104,7 +104,7 @@ async def _resolve_messenger_owner(db, tg_chat_id: str, is_telegram: bool) -> in
             row = await conn.fetchrow(
                 f"SELECT chat_type, added_by_user_id FROM {table} WHERE chat_id = $1",
                 str(tg_chat_id))
-        if row and row["chat_type"] == "private" and row["added_by_user_id"]:
+        if row and row["added_by_user_id"]:
             return int(row["added_by_user_id"])
     except Exception as e:
         logging.warning(f"[_resolve_messenger_owner] не удалось резолвить владельца {tg_chat_id}: {e}")
@@ -119,7 +119,27 @@ def media_key_owner(user_id, *, is_telegram: bool, is_max: bool,
     user_id — только наш web user_id (у ключей в vault он же). В TG/MAX личного
     чата владелец (added_by_user_id) передаётся через messenger_owner_id. В автотриггере
     решает автор триггера (из БД chats_service), а не user_id запроса.
+
+    Автотриггер внутри TG/MAX-чата: сначала ключ этого чата (tg_<id>/max_<id>
+    у added_by_user_id чата), кто бы ни создал триггер и откуда (web/tg/max);
+    если ключа чата нет — default web-автора триггера (fallback_user_id).
     """
+    if initiated and (is_telegram or is_max) and messenger_chat_id is not None and messenger_owner_id:
+        owner = trigger_owner if isinstance(trigger_owner, dict) else {}
+        out = {"user_id": None, "is_admin": trigger_owner_is_admin(owner),
+               "secret_name": f"{'tg' if is_telegram else 'max'}_{str(messenger_chat_id).strip().lower()}"}
+        try:
+            out["user_id"] = int(messenger_owner_id)
+        except (TypeError, ValueError):
+            out.pop("secret_name")
+        if owner.get("source") == "web":
+            try:
+                out["fallback_user_id"] = int(owner.get("user_id"))
+            except (TypeError, ValueError):
+                pass
+        if out["user_id"] is None:
+            out["user_id"] = out.pop("fallback_user_id", None)
+        return out
     if initiated:
         owner = trigger_owner if isinstance(trigger_owner, dict) else {}
         uid = owner.get("user_id") if owner.get("source") == "web" else None
@@ -983,7 +1003,11 @@ class HarnessAgent:
             builder_overrides=globals(),
         )
         # личный ключ cloud.ru запроса (ctx "cloud_llm_key") подменяет модели на лету
-        self.AGENT_MODELS = RequestScopedModels(_base_models, lambda: self._ctx_get("cloud_llm_key"))
+        self.AGENT_MODELS = RequestScopedModels(
+            _base_models,
+            lambda: self._ctx_get("cloud_llm_key"),
+            lambda: self._ctx_get("reasoning_level"),
+        )
         self.services = {"parsers": {"url": f"http://parsers_service:{PORT_PARSERS_SERVICE}",}}
         # Память: последние 10 сообщений (5 пар human/ai)
         self._memories: Dict[str, ConversationBufferWindowMemory] = {}
@@ -2160,6 +2184,7 @@ class HarnessAgent:
         tz_offset_minutes: int | None = None,
         initiated: bool = False,
         trigger_owner: dict | None = None,
+        reasoning_level: str | None = None,
     ) -> Dict[str, Any]:
         if not self.db:
             self.db = database
@@ -2175,6 +2200,9 @@ class HarnessAgent:
             # владелец запроса для submit_task: по нему chats_service будит агента после задачи
             "selected_tools": list(selected_tools or []),
             "context_size": context_size,
+            # глубина размышлений выбранной модели (None = дефолт из models_config.yaml)
+            "reasoning_level": (str(reasoning_level).strip().lower() or None)
+                                if reasoning_level else None,
             "pending_generated_images": [],
             # request-local буфер живого reasoning для Telegram (изоляция параллельных чатов)
             "tg_reasoning_buf": [],
@@ -2268,8 +2296,9 @@ class HarnessAgent:
             selected_tools = selected_tools or []
             use_journal = is_telegram or is_max or ("sessions" in selected_tools)
             # владелец личного ключа RouterAPI для generate_* (core/user_secrets.py)
+            # и для автотриггера: ключ чата работает для любого триггера внутри
             _msg_owner = (await _resolve_messenger_owner(self.db, tg_chat_id, is_telegram)
-                          if (is_telegram or is_max) and not initiated else None)
+                          if is_telegram or is_max else None)
             self._request_ctx.set({**(self._request_ctx.get() or {}),
                                    "media_key_owner": media_key_owner(
                                        user_id, is_telegram=is_telegram, is_max=is_max,
@@ -2662,7 +2691,7 @@ class HarnessAgent:
                                 "Попробуйте повторить запрос через несколько минут."
                             )
                         else:
-                            final_response = "Ошибка внутри цикла агента. Но агент запомнил шаги, попробуйте вернуться к запросу"
+                            final_response = f"Проблема с моделью {real_agent_model}, которая возвращает пустой ответ в цикле агента. Команда Cloud.ru взяла проблему в работу. Пока разбираются с пустыми ответами только у моделей Claude."
                         break
 
                     await _emit_content(content_router.flush())

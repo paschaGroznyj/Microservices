@@ -93,3 +93,16 @@ def test_unauth(wired):
     user.return_value = None
     assert c.get("/api/editor/raw", params={"workspace_id": "w1", "path": "a.mp4"}).status_code == 401
     assert not seen
+
+
+def test_step_version_forwarded(wired):
+    """request_id + call_id уходят в песочницу: превью шага берёт версию из снимка."""
+    c, _, seen, _ = wired
+    r = c.get("/api/editor/raw", params={"workspace_id": "w1", "path": "out/a.png",
+                                         "request_id": "r-1", "call_id": "toolu_01X"})
+    assert r.status_code == 200
+    assert seen[0].url.params["request_id"] == "r-1" and seen[0].url.params["call_id"] == "toolu_01X"
+    c.get("/api/editor/raw", params={"workspace_id": "w1", "path": "out/a.png"})
+    assert "request_id" not in seen[1].url.params and "call_id" not in seen[1].url.params
+    bad = c.get("/api/editor/raw", params={"workspace_id": "w1", "path": "a", "request_id": "r 1", "call_id": "x"})
+    assert bad.status_code == 400

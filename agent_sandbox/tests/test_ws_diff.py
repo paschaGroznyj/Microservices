@@ -375,3 +375,39 @@ def test_nested_ws_meta_and_git_copy_excluded(client):
         open(os.path.join(path, d, "obj"), "wb").write(b"\x78\x01blob")
     open(os.path.join(path, "copy/note.txt"), "w").write("n\n")
     assert [f["path"] for f in _sn(client, wid, "rn")["files"]] == ["copy/note.txt"]
+
+
+def test_non_utf8_patch_is_json_safe(client):
+    """cp1251/битые байты в файле: /diff/snap не падает, кириллица читается."""
+    wid, path = _create(client)
+    open(os.path.join(path, "ru.txt"), "wb").write("строка 1\n".encode("cp1251"))
+    open(os.path.join(path, "mix.txt"), "wb").write(b"ok\n")
+    client.post(f"/workspace/{wid}/diff/snap", json={"request_id": "r-enc"})
+    open(os.path.join(path, "ru.txt"), "wb").write("строка 2\n".encode("cp1251"))
+    open(os.path.join(path, "mix.txt"), "wb").write("утф\n".encode() + b"\x98\x98\n")
+    r = client.post(f"/workspace/{wid}/diff/snap", json={"request_id": "r-enc"})
+    assert r.status_code == 200
+    files = {f["path"]: f for f in r.json()["files"]}
+    assert "+строка 2" in files["ru.txt"]["patch"] and "-строка 1" in files["ru.txt"]["patch"]
+    mix = files["mix.txt"]["patch"]
+    assert "+утф" in mix and "\ufffd" in mix          # 0x98 нет в cp1251 -> U+FFFD
+
+
+def test_patch_cut_keeps_whole_lines(monkeypatch):
+    monkeypatch.setattr(ws_diff, "PATCH_FILE_MAX", 20)
+    monkeypatch.setattr(ws_diff, "_git", lambda *a, **k: "diff\n@@ -1 +1 @@\n+" + "жжжжжжжж\n" * 3)
+    body, cut = ws_diff._patch("gd", "a", "b", {"path": "x", "old_path": "x"})
+    assert cut and body == "@@ -1 +1 @@\n"
+
+
+def test_non_utf8_file_name(client):
+    """Имя файла в cp1251: снимок и шаг не падают, имя показано кириллицей."""
+    wid, path = _create(client)
+    client.post(f"/workspace/{wid}/diff/snap", json={"request_id": "r-fn"})
+    open(os.path.join(path.encode(), "файл.txt".encode("cp1251")), "wb").write(b"x\n")
+    r = client.post(f"/workspace/{wid}/diff/snap", json={"request_id": "r-fn", "call_id": "c1",
+                                                         "phase": "post"})
+    assert r.status_code == 200
+    assert [f["path"] for f in r.json()["files"]] == ["файл.txt"]
+    assert "+x" in r.json()["files"][0]["patch"]
+    assert client.get(f"/workspace/{wid}/diff", params={"request_id": "r-fn"}).status_code == 200

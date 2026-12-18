@@ -201,9 +201,12 @@ CREATE TABLE IF NOT EXISTS user_settings (
     selected_model VARCHAR(32) NOT NULL DEFAULT 'gpt',
     active_chat_id TEXT DEFAULT NULL,
     notify_enabled BOOLEAN NOT NULL DEFAULT FALSE,  -- Web Push об ответе агента
+    -- глубина размышлений выбранной модели (low/medium/high/xhigh/max), NULL = дефолт YAML
+    reasoning_level VARCHAR(16) DEFAULT NULL,
     updated_at     TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS notify_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS reasoning_level VARCHAR(16) DEFAULT NULL;
 
 -- Web Push-подписки браузеров: одна строка = один браузер (endpoint push-сервиса)
 CREATE TABLE IF NOT EXISTS push_subscriptions (

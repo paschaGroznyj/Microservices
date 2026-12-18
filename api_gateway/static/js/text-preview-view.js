@@ -42,10 +42,6 @@
         narrow: svg('M8 4v4H4M12 4v4h4M8 16v-4H4M12 16v-4h4'),
         minus: svg('M5 10h10', 1.8),
         plus: svg('M5 10h10M10 5v10', 1.8),
-        fitw: '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="4" y="5" width="12" height="10" rx="1.2" stroke="currentColor" stroke-width="1.5"/><path d="M1.8 10h2M16.2 10h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
-        fitp: '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="6" y="5" width="8" height="10" rx="1.2" stroke="currentColor" stroke-width="1.5"/><path d="M10 1.8v2M10 16.2v2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
-        prev: svg('M12 5l-5 5 5 5', 1.7),
-        next: svg('M8 5l5 5-5 5', 1.7),
         wrap: svg('M3 5h14M3 10h11a3 3 0 010 6h-3m0 0l2-2m-2 2l2 2M3 15h4', 1.5),
     };
     const ib = (cls, title, icon) => `<button type="button" class="tp-ib ${cls}" title="${title}" aria-label="${title}">${icon}</button>`;
@@ -503,6 +499,7 @@
         try { st.rio && st.rio.disconnect(); } catch (_) {}
         try { st.ro && st.ro.disconnect(); } catch (_) {}
         try { st.task && st.task.destroy(); } catch (_) {}
+        try { st.pinch && st.pinch(); } catch (_) {}
         const panel = $('text-preview-panel');
         if (panel) panel.classList.remove('no-rail');
     }
@@ -518,15 +515,17 @@
             '<div class="tpv-pdf">' +
             '<div class="tpv-rail" aria-label="Страницы"></div>' +
             '<div class="tpv-stage"><canvas class="tpv-amb" aria-hidden="true"></canvas><div class="tpv-sc" tabindex="0"><div class="tpv-pages"></div></div>' +
-            '<div class="tpv-zm" role="toolbar" aria-label="Масштаб">' +
-            ib('z-out', 'Уменьшить', IC.minus) + '<b class="z-val">100%</b>' + ib('z-in', 'Увеличить', IC.plus) +
-            '<span class="mm-dot"></span>' + ib('z-fw', 'По ширине', IC.fitw) + ib('z-fp', 'Страница целиком', IC.fitp) +
-            '<span class="mm-dot tpv-pgx"></span>' + ib('p-prev tpv-pgx', 'Предыдущая страница', IC.prev) +
-            '<span class="tpv-pgn"><b class="p-cur">1</b>&nbsp;/&nbsp;<span class="p-all">…</span></span>' +
-            ib('p-next tpv-pgx', 'Следующая страница', IC.next) + '</div></div></div>';
+            // Та же капсула зума, что у DOCX/XLSX/PPTX (стили .tpo-zoom в office-preview.css).
+            '<div class="tpo-zoom tpv-zm" role="toolbar" aria-label="Масштаб">' +
+            '<button type="button" class="z-out" title="Уменьшить (Ctrl+колесо)" aria-label="Уменьшить">' +
+            '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>' +
+            '<button type="button" class="z-fit tpo-zoom__v" title="Вписать в панель">100%</button>' +
+            '<button type="button" class="z-in" title="Увеличить (Ctrl+колесо)" aria-label="Увеличить">' +
+            '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8h9M8 3.5v9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>' +
+            '</div></div></div>';
         const root = render.firstElementChild;
         const sc = root.querySelector('.tpv-sc'), pagesEl = root.querySelector('.tpv-pages');
-        const rail = root.querySelector('.tpv-rail'), zval = root.querySelector('.z-val');
+        const rail = root.querySelector('.tpv-rail'), zval = root.querySelector('.z-fit');
 
         // Фон за страницами: цветные места видимых страниц, размытые в CSS.
         // Для каждой отрисованной страницы один раз делаем миниатюру шириной 64 px,
@@ -591,8 +590,6 @@
             const vp = p.getViewport({ scale: 1 });
             st.sizes.push([vp.width, vp.height]);
         }
-        root.querySelector('.p-all').textContent = String(doc.numPages);
-        root.classList.toggle('is-single', doc.numPages === 1);
 
         const frag = document.createDocumentFragment(), rfrag = document.createDocumentFragment();
         st.sizes.forEach(([w, h], i) => {
@@ -660,15 +657,23 @@
             if (anchor != null) sc.scrollTop = anchor * sc.scrollHeight - sc.clientHeight / 2;
             ambQ();
             zval.textContent = Math.round(st.zoom * 100) + '%';
-            root.querySelectorAll('.z-fw,.z-fp').forEach((b) => b.classList.toggle('is-on', b.classList.contains('z-' + st.mode)));
+            root.classList.toggle('is-zoomed', st.mode === 'free');
             drawVisible();
         }
         st.setMode = (mode) => { st.mode = mode; layout(); };
+        // Тач: pinch двумя пальцами и двойной тап (вписать), см. preview-pinch.js.
+        if (window.PreviewPinch) {
+            st.pinch = window.PreviewPinch.attach(sc, root.querySelector('.tpv-stage'), {
+                get: () => st.zoom,
+                unit: '.tpv-pg',
+                set: (z) => { st.mode = 'free'; st.zoom = clampZ(z); layout(false); },
+                reset: () => { const m = isWide() ? 'fp' : 'fw'; st.setMode(m); },
+            });
+        }
 
         function setCur(n) {
             if (n === st.cur) return;
             st.cur = n;
-            root.querySelector('.p-cur').textContent = String(n);
             rail.querySelectorAll('.tpv-th.is-on').forEach((t) => t.classList.remove('is-on'));
             const th = rail.children[n - 1];
             if (th) {
@@ -716,10 +721,7 @@
             const c = b.classList;
             if (c.contains('z-in')) { st.mode = 'free'; st.zoom = clampZ(zStep(st.zoom, 1)); layout(); }
             else if (c.contains('z-out')) { st.mode = 'free'; st.zoom = clampZ(zStep(st.zoom, -1)); layout(); }
-            else if (c.contains('z-fw')) st.setMode('fw');
-            else if (c.contains('z-fp')) { st.setMode('fp'); goPage(st.cur); }
-            else if (c.contains('p-prev')) goPage(st.cur - 1);
-            else if (c.contains('p-next')) goPage(st.cur + 1);
+            else if (c.contains('z-fit')) { const m = isWide() ? 'fp' : 'fw'; st.setMode(m); if (m === 'fp') goPage(st.cur); }
             else if (c.contains('tpv-th')) goPage(Number(b.dataset.n));
         });
 

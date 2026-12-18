@@ -29,6 +29,7 @@ from app.core.reactions import reaction_emojis
 from app.core import obs_file_storage
 from app.core.thumbhash import media_meta_from_bytes
 from app.core import file_thumbs
+from app.kafka_pub import PayloadTooLarge
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ UNREAD_CONTEXT = 20
 
 # выставляются из app.py при startup
 group_db = None       # GroupChatDB
-producer = None       # KafkaProducer (общий с основным app)
+producer = None       # SafeProducer (общий с основным app)
 
 
 def bind(db_instance, kafka_producer):
@@ -127,6 +128,9 @@ def _send_or_503(topic, key, value):
     ответ 200 мог уйти, хотя сообщение в Kafka не легло."""
     try:
         producer.send(topic, key=key, value=value).get(timeout=15)
+    except PayloadTooLarge as e:
+        logger.error(f"[group-chat] payload too large: {e}")
+        raise HTTPException(status_code=413, detail="message too large")
     except Exception as e:
         logger.error(f"[group-chat] kafka send failed: {e!r}")
         raise HTTPException(status_code=503, detail="kafka unavailable")

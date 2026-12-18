@@ -32,7 +32,7 @@ TRACE_FULL_LAST = int(os.getenv("TRACE_FULL_LAST", "2"))
 
 SEP = "; "
 TAIL_MARK = "\n\n[последние вызовы, сырые]\n"
-CONTENT_MARK = "\n\n[служебно: след инструментов этого ответа, пользователю не показывался]\n"
+CONTENT_MARK = "\n\n"
 
 logger = logging.getLogger(__name__)
 

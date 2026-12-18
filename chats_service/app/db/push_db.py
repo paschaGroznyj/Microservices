@@ -6,6 +6,7 @@ DDL_STATEMENTS (выполняет DataBaseChats.__init_db, идемпотент
 
 DDL_STATEMENTS = (
     "ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS notify_enabled BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS reasoning_level VARCHAR(16) DEFAULT NULL",
     """
     CREATE TABLE IF NOT EXISTS push_subscriptions (
         id          BIGSERIAL PRIMARY KEY,

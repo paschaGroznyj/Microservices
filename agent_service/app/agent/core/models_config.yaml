@@ -25,6 +25,11 @@ models:
     max_tokens: 16384
     reasoning:
       effort: "high"
+    reasoning_levels:
+      - "low"
+      - "medium"
+      - "high"
+      - "max"
     chars_per_token: 3.8
     imitate_tool_status: true
     tool_name_integrity_guidance: false
@@ -60,6 +65,13 @@ models:
     reasoning:
       type: "adaptive"
       display: "summarized"
+      effort: "high"
+    reasoning_levels:
+      - "low"
+      - "medium"
+      - "high"
+      - "xhigh"
+      - "max"
     chars_per_token: 2.4
     imitate_tool_status: false
     tool_name_integrity_guidance: false
@@ -93,10 +105,16 @@ models:
       - "glm"
     max_tokens: 16384
     reasoning: {}
+    reasoning_levels:
+      - "low"
+      - "medium"
+      - "high"
+      - "xhigh"
+      - "max"
     chars_per_token: 3.8
     imitate_tool_status: false
     tool_name_integrity_guidance: true
-    vision_target: "universal"
+    vision_target: "gemini"
     legacy_builder: "get_llm_model_glm"
     hint: "Модель от Zhipu AI. Универсальная, показывает reasoning (размышления)."
     accent: "#8b5cf6"
@@ -122,13 +140,21 @@ models:
     setting_key: "gemini"
     aliases:
       - "gemini"
-    max_tokens: 16384
+    # Reasoning и финальный ответ используют общий бюджет выходных токенов.
+    max_tokens: 32768
     reasoning:
       effort: "low"
+    reasoning_levels:
+      - "low"
+      - "medium"
+      - "high"
+      - "xhigh"
+      - "max"
     chars_per_token: 3.5
     imitate_tool_status: true
-    tool_name_integrity_guidance: true
-    vision_target: "designer"
+    # Нативный reasoning; не требуем дублировать его XML-блоками в content.
+    tool_name_integrity_guidance: false
+    vision_target: "gemini"
     legacy_builder: "get_llm_model_gemini"
     hint: "Модель от Google. Показывает tool-calling."
     accent: "#4285f4"
@@ -161,12 +187,16 @@ models:
       - "giga"
     max_tokens: 16384
     reasoning: {}
+    reasoning_levels:
+      - "low"
+      - "medium"
+      - "high"
     chars_per_token: 3.9
     # GigaChat 4 отдаёт prompt_tokens без cached_tokens (замер 27.11.2026)
     prompt_tokens_exclude_cached: true
     imitate_tool_status: false
     tool_name_integrity_guidance: true
-    vision_target: "coder"
+    vision_target: "gemini"
     legacy_builder: "get_llm_model_gigachat"
     hint: "Модель от Сбера (GigaChat 4, 708B MoE, рассуждает перед ответом)."
     accent: "#2563eb"
@@ -180,7 +210,7 @@ models:
       </svg>
 
   deepseek:
-    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    model: "deepseek-ai/DeepSeek-V4.1-Flash-1214"
     provider: "openai"
     label: "DeepSeek"
     setting_key: "deepseek"
@@ -189,6 +219,11 @@ models:
       - "ds"
     max_tokens: 16384
     reasoning: {}
+    reasoning_levels:
+      - "low"
+      - "high"
+      - "xhigh"
+      - "max"
     chars_per_token: 3.5
     imitate_tool_status: false
     tool_name_integrity_guidance: true

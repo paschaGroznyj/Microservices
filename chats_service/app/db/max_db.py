@@ -466,15 +466,17 @@ class MaxDB:
             ("lunch", "Обед", "13:00"),
             ("dinner", "Ужин", "18:00"),
         ]
+        added_by_source = "web" if added_by_user_id is not None else None
         async with self.pool.acquire() as conn:
             for preset_key, title, time_msk in defaults:
                 await conn.execute("""
                     INSERT INTO max_triggers
-                        (chat_id, added_by_user_id, kind, title, time_msk,
+                        (chat_id, added_by_user_id, added_by_source, kind, title, time_msk,
                          days_of_week, trigger_date, prompt, preset_key, addressed, is_active)
-                    VALUES ($1,$2,'recurring',$3,$4,NULL,NULL,NULL,$5,FALSE,TRUE)
+                    VALUES ($1,$2,$3,'recurring',$4,$5,NULL,NULL,NULL,$6,FALSE,TRUE)
                     ON CONFLICT (chat_id, preset_key) WHERE preset_key IS NOT NULL DO NOTHING
-                """, str(chat_id), added_by_user_id, title, time_msk, preset_key)
+                """, str(chat_id), added_by_user_id, added_by_source, title, time_msk, preset_key)
+
 
     async def get_alarm_trigger(self, chat_id: str, preset_key: str) -> dict | None:
         async with self.pool.acquire() as conn:

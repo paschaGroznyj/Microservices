@@ -403,7 +403,15 @@ def make_sandbox_execute_tool(agent):
             reusable: True — saves code to /sandbox/reusable/ (kept only after save_to_code_library, otherwise deleted in 30 min) for reuse
                       in future tasks (use for generic functions/templates,
                       not for one‑off scripts). Default is False.
-            workspace_id: workspace ID (transmit only during the final aggregation of the results of parallel tasks)
+            workspace_id: ID persistent воркспейса (из create_workspace).
+            ОБЯЗАТЕЛЕН, если код читает/пишет проектные файлы, использует результаты
+            предыдущих шагов или готовит артефакты для пользователя.
+            ПРАВИЛО: если работа идёт в рамках задачи/проекта или workspace_id уже
+            существует в контексте — ВСЕГДА явно передавай этот workspace_id.
+            Без workspace_id разрешены только чистые атомарные вычисления «на лету»
+            в одну итерацию.
+
+
 persist_script: True (by default) — with the specified workspace_id
                   The sandbox service will save the EXECUTED script INSIDE the workspace.
                   in output/.scripts/<run_id>.py (+ alias output/.scripts/last_script.py ).
@@ -550,12 +558,23 @@ So you can then spy on it/reuse it within the session.
         (A list of args is still accepted for back-compat — it runs directly
         without a shell, so pipes/chaining in list mode are NOT interpreted.)
 
-            changed_files: what these commands changes inside the workspace (only with workspace_id),
-                  for the user's live web editor. "" (default) — nothing / don't notify;
-                  "*" — files changed but you don't know which (full refresh);
-                  otherwise comma-separated paths relative to the workspace root
-                  (e.g. "repo/app.py,repo/static/main.css"). The editor is notified
-                  only after the run finishes. Pass it whenever you write/delete files.
+        changed_files: what these commands changes inside the workspace (only with workspace_id),
+            for the user's live web editor. "" (default) — nothing / don't notify;
+            "*" — files changed but you don't know which (full refresh);
+            otherwise comma-separated paths relative to the workspace root
+            (e.g. "repo/app.py,repo/static/main.css"). The editor is notified
+            only after the run finishes. Pass it whenever you write/delete files.
+        workspace_id: ID persistent воркспейса (из create_workspace).
+            ОБЯЗАТЕЛЕН для любой работы с файлами, репозиториями, git, сборками,
+            серверами и скриптами.
+            Без workspace_id команда исполняется в пустом эфемерном контейнере:
+            файлы не сохраняются, git-репозиторий и ветки недоступны,
+            переход в директории предыдущего шага невозможен.
+            ПРАВИЛО: если в диалоге уже создан/известен workspace_id — ТЫ ОБЯЗАН
+            всегда передавать его. Вызов без workspace_id допустим ИСКЛЮЧИТЕЛЬНО
+            для изолированных одноразовых утилит без сохранения состояния
+            (например, `curl <url>`, `date`, `echo $((2+2))`).
+
 
         Available features:
         - git clone / git pull / git push (internet access, tokens via env)

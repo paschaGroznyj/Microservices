@@ -1467,6 +1467,22 @@ class DataBaseChats:
             """, user_id, type_agent)
 
     @staticmethod
+    def _normalize_reasoning_level(level) -> str | None:
+        """Уровень reasoning из user_settings: low/medium/high/xhigh/max или None.
+
+        None — «не задан», работает дефолт из models_config.yaml. Список
+        допустимых берёт конкретная модель (agent_service), здесь только форма.
+        """
+        if level is None:
+            return None
+        lv = str(level).strip().lower()
+        if not lv or lv in ("auto", "default", "none", "null"):
+            return None
+        if lv not in ("low", "medium", "high", "xhigh", "max"):
+            return None
+        return lv
+
+    @staticmethod
     def _normalize_setting_model(model: str | None) -> str:
         raw = str(model or "").strip().lower()
         mapping = {
@@ -1492,6 +1508,8 @@ class DataBaseChats:
         active_chat_id: str | None = None,
         has_active_chat: bool = False,
         notify_enabled: bool | None = None,
+        reasoning_level: str | None = None,
+        has_reasoning_level: bool = False,
     ) -> dict:
         uid = int(user_id)
         norm_tools = None
@@ -1499,16 +1517,19 @@ class DataBaseChats:
             norm_tools = [str(t).strip() for t in selected_tools if str(t).strip()]
         norm_model = self._normalize_setting_model(selected_model) if selected_model is not None else None
         norm_chat = (str(active_chat_id).strip() or None) if active_chat_id is not None else None
+        norm_level = (self._normalize_reasoning_level(reasoning_level)
+                      if has_reasoning_level else None)
 
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
-                "SELECT selected_tools, selected_model, active_chat_id, notify_enabled FROM user_settings WHERE user_id = $1",
+                "SELECT selected_tools, selected_model, active_chat_id, notify_enabled, reasoning_level FROM user_settings WHERE user_id = $1",
                 uid,
             )
             cur_tools = []
             cur_model = "gpt"
             cur_chat = None
             cur_notify = False
+            cur_level = None
             if row:
                 raw_t = row["selected_tools"]
                 if isinstance(raw_t, str):
@@ -1521,29 +1542,33 @@ class DataBaseChats:
                 cur_model = self._normalize_setting_model(row["selected_model"])
                 cur_chat = row["active_chat_id"]
                 cur_notify = bool(row["notify_enabled"])
+                cur_level = self._normalize_reasoning_level(row["reasoning_level"])
 
             final_tools = norm_tools if norm_tools is not None else cur_tools
             final_model = norm_model if norm_model is not None else cur_model
             final_chat = norm_chat if has_active_chat else cur_chat
             final_notify = bool(notify_enabled) if notify_enabled is not None else cur_notify
+            final_level = norm_level if has_reasoning_level else cur_level
 
             saved = await conn.fetchrow(
                 """
-                INSERT INTO user_settings (user_id, selected_tools, selected_model, active_chat_id, notify_enabled, updated_at)
-                VALUES ($1, $2::jsonb, $3, $4, $5, CURRENT_TIMESTAMP)
+                INSERT INTO user_settings (user_id, selected_tools, selected_model, active_chat_id, notify_enabled, reasoning_level, updated_at)
+                VALUES ($1, $2::jsonb, $3, $4, $5, $6, CURRENT_TIMESTAMP)
                 ON CONFLICT (user_id) DO UPDATE SET
                     selected_tools = EXCLUDED.selected_tools,
                     selected_model = EXCLUDED.selected_model,
                     active_chat_id = EXCLUDED.active_chat_id,
                     notify_enabled = EXCLUDED.notify_enabled,
+                    reasoning_level = EXCLUDED.reasoning_level,
                     updated_at = CURRENT_TIMESTAMP
-                RETURNING user_id, selected_tools, selected_model, active_chat_id, notify_enabled
+                RETURNING user_id, selected_tools, selected_model, active_chat_id, notify_enabled, reasoning_level
                 """,
                 uid,
                 json.dumps(final_tools, ensure_ascii=False),
                 final_model,
                 final_chat,
                 final_notify,
+                final_level,
             )
             res_tools = saved["selected_tools"]
             if isinstance(res_tools, str):
@@ -1557,13 +1582,14 @@ class DataBaseChats:
                 "selected_model": self._normalize_setting_model(saved["selected_model"]),
                 "active_chat_id": saved["active_chat_id"],
                 "notify_enabled": bool(saved["notify_enabled"]),
+                "reasoning_level": self._normalize_reasoning_level(saved["reasoning_level"]),
             }
 
     async def get_user_settings(self, user_id: int) -> dict:
         uid = int(user_id)
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
-                "SELECT user_id, selected_tools, selected_model, active_chat_id, notify_enabled FROM user_settings WHERE user_id = $1",
+                "SELECT user_id, selected_tools, selected_model, active_chat_id, notify_enabled, reasoning_level FROM user_settings WHERE user_id = $1",
                 uid,
             )
             if not row:
@@ -1573,6 +1599,7 @@ class DataBaseChats:
                     "selected_model": "gpt",
                     "active_chat_id": None,
                     "notify_enabled": False,
+                    "reasoning_level": None,
                 }
             tools = row["selected_tools"]
             if isinstance(tools, str):
@@ -1612,6 +1639,7 @@ class DataBaseChats:
                 "selected_model": model,
                 "active_chat_id": active_chat_id,
                 "notify_enabled": bool(row["notify_enabled"]),
+                "reasoning_level": self._normalize_reasoning_level(row["reasoning_level"]),
             }
 
     async def _fetch_clean_selected_skill_ids(self, conn, uid: int, max_selected: int = 5) -> list[int]:

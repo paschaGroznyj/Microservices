@@ -98,6 +98,9 @@ services:
       USER_SECRETS_KEYS: ${USER_SECRETS_KEYS:-}
 
       CLOUD_LLM_ACCESS_KEY: ${CLOUD_LLM_ACCESS_KEY}
+      REQUIRE_USER_LLM_KEY: ${REQUIRE_USER_LLM_KEY:-1}
+      ONBOARDING_SHARED_LLM_KEY: ${ONBOARDING_SHARED_LLM_KEY:-1}
+      ONBOARDING_SHARED_LLM_REQUESTS: ${ONBOARDING_SHARED_LLM_REQUESTS:-3}
 
 
       # RouterAPI (routerai.ru) — paid media provider for admin-only
@@ -276,7 +279,7 @@ services:
       SANDBOX_API_TOKEN: ${SANDBOX_API_TOKEN:-}
       EDITOR_NOTIFY_TOKEN: ${EDITOR_NOTIFY_TOKEN:-} 
       DEVICE_BRIDGE_SERVICE_TOKEN: ${DEVICE_BRIDGE_SERVICE_TOKEN:-}
-      FORWARDED_ALLOW_IPS: "127.0.0.1,::1,172.28.0.1"
+      FORWARDED_ALLOW_IPS: "127.0.0.1,::1,172.16.0.0/12"
     volumes:
       - ./api_gateway:/app
       - ./gw_shared:/app/gw_shared

@@ -495,8 +495,10 @@ class ChatApp {
     // «Агент работает» в строке чата. Источник: Redis agent:running:{chat_id} / agent:loop:{chat_id}
     // (поле running в /api/chats/page и опрос POST /api/chats/running). Локальные отметки при
     // отправке/финале только ускоряют отклик, опрос их подтверждает.
-    get _runHtml() {
-        return '<span class="chat-run-dots" aria-hidden="true"><i></i><i></i><i></i></span>Агент работает';
+    // Иконка и подпись случайные на каждый прогон (static/js/run-anim.js), без него — точки.
+    _runHtml(chatId) {
+        if (window.RunAnim) return window.RunAnim.html(chatId);
+        return '<span class="ra-box"><span class="ra ra-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>Агент работает';
     }
 
     _markChatRunning(chatId, on) {
@@ -507,6 +509,7 @@ class ChatApp {
         this._runningLocalAt[id] = Date.now();
         const had = this._runningChats.has(id);
         if (on) this._runningChats.add(id); else this._runningChats.delete(id);
+        if (had && !on) window.RunAnim?.forget(id);
         if (had && !on && id === String(this.currentChat ?? '')) window.WsLive?.refresh();
         if (had !== !!on) this._paintChatRunning(id);
         this._scheduleRunningPoll();
@@ -529,7 +532,7 @@ class ChatApp {
                 if (!pv.classList.contains('chat-line--run')) {
                     pv.dataset.prev = pv.textContent || '';
                     pv.classList.add('chat-line--run');
-                    pv.innerHTML = this._runHtml;
+                    pv.innerHTML = this._runHtml(id);
                 }
             } else if (pv && pv.classList.contains('chat-line--run')) {
                 const prev = pv.dataset.prev || '';
@@ -592,14 +595,10 @@ class ChatApp {
             const had = this._runningChats.has(id);
             const isOn = on.has(id);
             if (had === isOn) continue;
-<<<<<<< HEAD
-            if (isOn) this._runningChats.add(id); else this._runningChats.delete(id);
-=======
             if (isOn) this._runningChats.add(id); else {
                 this._runningChats.delete(id); window.RunAnim?.forget(id);
                 if (id === String(this.currentChat ?? '')) window.WsLive?.refresh();
             }
->>>>>>> e4806ed (feat(ws-live): кольца живых областей на скрепке, продлить / закрепить)
             this._paintChatRunning(id);
         }
     }
@@ -692,7 +691,7 @@ class ChatApp {
                 const time = timeOf(chat.timestamp);
                 const run = !!this._runningChats?.has(String(chat.id));
                 const pvHtml = run
-                    ? `<div class="chat-line chat-line--preview chat-line--run" data-prev="${escapeHtml(sub)}">${this._runHtml}</div>`
+                    ? `<div class="chat-line chat-line--preview chat-line--run" data-prev="${escapeHtml(sub)}">${this._runHtml(chat.id)}</div>`
                     : (sub ? `<div class="chat-line chat-line--preview">${escapeHtml(sub)}</div>` : '');
                 return `
                 <div class="chat-item chat-item--c${String(chat.id) === String(this.currentChat) ? ' active' : ''}${run ? ' chat-item--running' : ''}"
@@ -2948,6 +2947,8 @@ class ChatApp {
         }, false);
         const nw = c.querySelector(sel);
         if (nw && next && next.parentNode === c && nw !== next) c.insertBefore(nw, next);
+        // Волна могла не подняться, пока узел пересоздавался: поднимаем по общему правилу.
+        this._syncBotPlaceholder();
     }
 
     _renderMessageFiles(files, messageId = '') {
@@ -4038,6 +4039,7 @@ class ChatApp {
                     task_ids:       window.TaskHint?.consume(this.currentChat, text),   // ручной триггер задачника
                     type_query:     window.QueryMode?.get() ?? 'agent',   // agent | model (MauDel без тулов)
                     agent_model:    window.ModelPicker?.getModel() ?? 'coder',
+                    reasoning_level: window.ModelPicker?.getReasoningLevel?.() ?? null,
                     selected_tools: window.ToolsPanel?.getSelectedCategories() ?? [],
                     context_size:   window.ToolsPanel?.getContextSize()   ?? 'medium',
                     loop:            window.ToolsPanel?.getLoopEnabled() ?? false,
@@ -4109,9 +4111,18 @@ class ChatApp {
         if (this._reserveTimer) clearTimeout(this._reserveTimer);
         this._reserveTimer = setTimeout(() => {
             this._reserveTimer = null;
-            if (String(this.currentChat) !== reserveChat || !lastWrapper.isConnected) return;
+            if (String(this.currentChat) !== reserveChat) return;
+            // Ответ send_message с packed (JSON правок документа, картинки, видео
+            // ушёл в файл) пересоздаёт узел сообщения. Берём актуальный, иначе
+            // таймер выходил и волна ожидания не появлялась.
+            let wrapper = lastWrapper;
+            if (!wrapper.isConnected) {
+                const all = msgContainer.querySelectorAll('.user-message-wrapper');
+                wrapper = all[all.length - 1];
+                if (!wrapper) return;
+            }
             const containerRect = msgContainer.getBoundingClientRect();
-            const wrapperRect   = lastWrapper.getBoundingClientRect();
+            const wrapperRect   = wrapper.getBoundingClientRect();
 
             // Целевой scrollTop: сообщение оказывается у верха + отступ
             const targetScrollTop = msgContainer.scrollTop
@@ -5965,8 +5976,21 @@ class ChatApp {
             }
             this._clearAllStatuses();
             this._onRunFinished(data.loop === true);
+        } else {
+            this._closeIdleBackgroundSse(key);
         }
         if (this._chatStatuses) delete this._chatStatuses[key];
+    }
+
+    /* Фоновый чат дописал ответ. По SSE его канал занимает одно из 6 соединений
+       HTTP/1.1 на хост, и после финала он больше не нужен: при возврате openChat
+       подключится заново и подтянет историю и run_status. WS-каналы не трогаем. */
+    _closeIdleBackgroundSse(key) {
+        const sock = this._sockets[key];
+        if (!sock || sock.transport !== 'sse' || this._isActiveChat(key)) return;
+        sock._intentionalClose = true;
+        try { sock.close(); } catch (_) {}
+        delete this._sockets[key];
     }
 
     _setSendButtonMode(mode = 'send') {

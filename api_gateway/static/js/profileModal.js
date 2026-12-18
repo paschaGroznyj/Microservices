@@ -163,8 +163,8 @@ function renderToolBars(tools) {
   }).join("");
 }
 
-function openProfile() {
-  selectProfileSection('me');
+function openProfile(section = 'me') {
+  selectProfileSection(section);
   overlay.classList.add('active');
   document.body.style.overflow = 'hidden';
   fetchProfileData();
@@ -209,3 +209,4 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && overlay.classList.contains('active')) closeProfile();
 });
+window.openProfileSection = (section) => openProfile(section);

@@ -848,3 +848,28 @@
 [data-theme="dark"] .tgx-how{background:color-mix(in srgb,var(--accent) 11%,#1f1f1f);border-color:color-mix(in srgb,var(--accent) 28%,var(--border))}
 [data-theme="dark"] .tgx-how-ol code{background:rgba(255,255,255,.12)}
 [data-theme="dark"] .tgx-how-ol li::marker{color:color-mix(in srgb,var(--text-primary) 70%,transparent)}
+
+/* Ключ Cloud.ru личного чата */
+.tgx-key-r{display:flex;align-items:center;gap:8px 12px;min-height:34px;flex-wrap:wrap}
+.tgx-key-st{display:flex;align-items:baseline;gap:8px;flex:1 1 auto;min-width:0;flex-wrap:wrap}
+.tgx-key-mask{font:600 13px/1.2 var(--font-code,ui-monospace,monospace);color:var(--text-primary);letter-spacing:.04em}
+.tgx-key-b{display:flex;gap:8px;flex:none;margin-left:auto}
+.tgx-key-f{display:flex;gap:8px;align-items:stretch}
+.tgx-key-f .tgc-input{flex:1;min-width:0;height:34px;box-sizing:border-box}
+.tgx-key-f .tgc-input.is-err{border-color:#ef4444}
+.tgx-key .tgx-btn{white-space:nowrap}
+.tgx-btn--dng{color:#dc2626}
+[data-theme="dark"] .tgx-btn--dng{color:#f87171}
+[data-theme="dark"] .tgx-key .tgx-btn:not(.tgx-btn--pri){border-color:color-mix(in srgb,var(--text-primary) 22%,transparent)}
+.tgx-key .tgc-msg{margin:6px 0 0;padding:0}
+.tgx-key .tgc-msg:empty{display:none}
+.tgc-msg--warn{color:#b45309}
+[data-theme="dark"] .tgc-msg--warn{color:#fbbf24}
+[data-theme="dark"] .tgx-key .tgc-msg--err{color:#fca5a5}
+.tgx-key-a{color:var(--accent);white-space:nowrap}
+@media (max-width:768px){
+  .tgx-key-f{flex-wrap:wrap}
+  .tgx-key-f .tgc-input{flex-basis:100%;height:38px}
+  .tgx-key-b{width:100%;margin-left:0}
+  .tgx-key-b .tgx-btn{flex:1;height:38px}
+}

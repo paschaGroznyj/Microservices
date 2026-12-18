@@ -646,11 +646,15 @@
                 if (x.files && x.files.rid) rid = rid || x.files.rid;
                 var e = { k: 'tool', id: x.id || ('h' + k), slot: x.slot || 'other', label: x.label || 'Инструмент',
                     t: t, gap: null, t1: t + ms, ms: ms, ts: t, ok: x.ok !== false, hist: true };
+                // Вызов прерван остановкой хода: то же, что в live-режиме ставит applyFlow по done ok:false.
+                if (x.stopped) { e.stopped = true; e.ok = null; }
                 if (x.files && typeof x.files === 'object' && +x.files.n > 0) e.files = x.files;
                 if (x.task) e.task = String(x.task);
                 m.ev.push(e);
                 wallMs = Math.max(wallMs, t + ms);
             });
+            // Ход, остановленный пользователем: ветка закрывается ⊗ (как в live по done ok:false).
+            if (steps.some(function (x) { return x.stopped; })) m.stop = wallMs || 1;
             m.rid = rid; m.chat = opts.chat != null ? opts.chat : null;
             var wrap = document.createElement('div');
             wrap.className = 'reasoning-block reasoning-collapsed';

@@ -78,6 +78,8 @@ def model_family(model: str | None) -> str | None:
 
 _STEP_KEYS = (("id", str), ("slot", str), ("label", str), ("step", int), ("i", int),
               ("par", int), ("t0", int), ("ms", int), ("task", str))
+# Вызовы, прерванные остановкой хода (агент пишет stopped=True в snapshot, см.
+# event_loop._stopped_snapshot): фронт рисует их «прерван» и завершает ветку ⊗.
 
 
 def _front_steps(raw) -> list[dict]:
@@ -106,6 +108,8 @@ def _front_steps(raw) -> list[dict]:
         f = c.get("files")
         if isinstance(f, dict) and f.get("n"):
             d["files"] = f
+        if c.get("stopped"):
+            d["stopped"] = True
         out.append(d)
     return out
 

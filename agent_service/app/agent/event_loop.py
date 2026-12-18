@@ -1006,6 +1006,9 @@ class HarnessAgent:
         # monotonic. Из него считаем gap_ms — сколько агент думал перед вызовом тула.
         self._flow_last: dict[str, float] = {}
         self._flow_calls: dict[str, dict] = {}  # request_id → call_id → {slot,label,files,task}
+        # Частичный итог хода, остановленного пользователем (request_id → dict):
+        # main.py забирает его через pop_stopped_run и кладёт в stop-сообщение.
+        self._stopped_runs: dict[str, dict] = {}
 
     # ------------------------------------------------------------------
     # Память per-user с загрузкой из БД через AgentDB
@@ -2047,6 +2050,97 @@ class HarnessAgent:
     # Основной цикл: ReAct-style через bind_tools + рекурсивный вызов
     # ------------------------------------------------------------------
 
+    STOP_NOTE = "Остановлено пользователем во время выполнения"
+    STOPPED_RUNS_MAX = 200
+
+    def pop_stopped_run(self, request_id: str | None) -> dict | None:
+        """Забрать частичный итог остановленного хода (один раз)."""
+        if not request_id:
+            return None
+        return self._stopped_runs.pop(request_id, None)
+
+    def _stopped_snapshot(self, lv: dict, inflight: dict) -> dict:
+        """Частичный итог хода из локальных переменных process_query на момент отмены.
+
+        Завершённые шаги — из tool_calls_log/tool_trace; тулы текущего шага
+        (gather отменён) добавляются с ok=False и пометкой stopped.
+        """
+        calls = [dict(c) for c in (lv.get("tool_calls_log") or [])]
+        trace = list(lv.get("tool_trace") or [])
+        request_id = lv.get("request_id") or ""
+        logged = {c.get("id") for c in calls if c.get("id")}
+        pending = list(inflight.get("calls") or [])
+        timing = list(inflight.get("timing") or [])
+        for k, tc in enumerate(pending):
+            cid = str(tc.get("id") or "")
+            if cid and cid in logged:
+                continue
+            rec = tool_call_record(
+                step=int(inflight.get("step") or lv.get("agent_steps") or 0),
+                name=str(tc.get("name") or "?"), ok=False, i=k, par=len(pending),
+                timing=timing[k] if k < len(timing) else None,
+                args=tc.get("args"), result=self.STOP_NOTE, result_dict={"error": self.STOP_NOTE},
+            )
+            if cid:
+                rec["id"] = cid
+                rec.update(self._flow_calls.get(request_id, {}).get(cid) or {})
+            rec["stopped"] = True
+            calls.append(rec)
+            try:
+                line = _summarize_tool_call(tc, self.STOP_NOTE)
+            except Exception:
+                line = None
+            if line:
+                trace.append(line)
+
+        trace_text = None
+        if trace:
+            cpt = 3.5
+            try:
+                spec = lv.get("model_spec")
+                cpt = CALIBRATOR.chars_per_token(lv.get("agent_model"),
+                                                 getattr(spec, "chars_per_token", None) or cpt) or cpt
+            except Exception:
+                pass
+            try:
+                trace_text, _ = compress_trace_fast(trace, cpt)
+            except Exception:
+                trace_text = "\n".join(trace)[-20000:]
+
+        tin = int(lv.get("total_input_tokens") or 0)
+        tout = int(lv.get("total_output_tokens") or 0)
+        cache = lv.get("total_cache") or {}
+        usage: dict = {
+            "input_tokens": tin, "output_tokens": tout, "total_tokens": tin + tout,
+            "cache_read_tokens": int(cache.get("cache_read_tokens") or 0),
+            "cache_creation_tokens": int(cache.get("cache_creation_tokens") or 0),
+            "context_tokens": int(lv.get("last_iter_in") or 0),
+            "stopped": True,
+        }
+        if lv.get("run_t0"):
+            usage["run_ms"] = int((time.monotonic() - lv["run_t0"]) * 1000)
+        try:
+            if lv.get("agent_model"):
+                usage["llm_key"] = self.llm_key_source(lv["agent_model"])
+            tools_usage = self._ctx_get("tool_usage") or {}
+            if tools_usage:
+                usage["tools"] = tools_usage
+        except Exception:
+            pass
+
+        out: dict = {
+            "agent_steps": int(lv.get("agent_steps") or 0),
+            "tool_calls": calls or None,
+            "tool_trace": trace_text,
+            "tokens_usage": usage,
+        }
+        model = lv.get("real_agent_model") or lv.get("agent_model")
+        if model:
+            out["agent_model"] = model
+        while len(self._stopped_runs) >= self.STOPPED_RUNS_MAX:
+            self._stopped_runs.pop(next(iter(self._stopped_runs)), None)
+        return out
+
     @request_logged
     async def process_query(
         self,
@@ -2105,6 +2199,7 @@ class HarnessAgent:
         if request_id:
             self._flow_last[request_id] = time.monotonic()
         await self._send_flow(request_id, "agent_start")
+        _inflight: dict = {}  # тулы текущего шага — для частичного trace при остановке
         try:
             # ── Настройки контекста ────────────────────────────────────────
             CONTEXT_PRESETS = {
@@ -2732,10 +2827,12 @@ class HarnessAgent:
                         finally:
                             tool_timing[k] = (int((t - run_t0) * 1000), int((time.monotonic() - t) * 1000))
 
+                    _inflight.update(calls=tool_calls, timing=tool_timing, step=agent_steps)
                     tool_results = await asyncio.gather(
                         *[_timed(k, tc) for k, tc in enumerate(tool_calls)],
                         return_exceptions=True,
                     )
+                    _inflight.clear()
                     # logging.info(f"Результаты тулзов: {tool_results}")
 
                     for tc_i, (tc, tr) in enumerate(zip(tool_calls, tool_results)):
@@ -2951,6 +3048,15 @@ class HarnessAgent:
                 "context": context,
                 "auto_title": auto_title
             }
+        except asyncio.CancelledError:
+            # «Остановлено пользователем»: сохраняем, что успели (вызовы тулов, trace,
+            # токены) — main.py положит это в stop-сообщение, и оно уйдёт в chats.
+            if request_id:
+                try:
+                    self._stopped_runs[request_id] = self._stopped_snapshot(locals(), _inflight)
+                except Exception as _snap_err:
+                    logging.error(f"[stop] частичный итог {request_id} не собран: {_snap_err}")
+            raise
         finally:
             # Очищаем request-local контекст текущего хода.
             self._request_ctx.reset(ctx_token)

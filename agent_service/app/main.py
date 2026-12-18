@@ -87,6 +87,22 @@ active_tasks: dict[str, asyncio.Task] = {}
 
 FILE_WAIT_TIMEOUT = 20.0  # сек, сколько kafka-хендлер готов ждать файлы
 
+
+async def _attach_ws_diff(request_id, message_id) -> None:
+    """«Изменённые файлы»: связать request_id с message_id пузыря (карточка после F5)."""
+    if not (request_id and message_id):
+        return
+    try:
+        import httpx as _hx
+        from app.agent.common.sandbox_auth import sandbox_headers as _sbh
+        async with _hx.AsyncClient(headers=_sbh(), timeout=5.0) as _c:
+            await _c.post(
+                f"{os.environ.get('SANDBOX_SERVICE_URL', 'http://agent_sandbox:8005')}/diff/attach",
+                json={"request_id": request_id, "message_id": str(message_id)},
+            )
+    except Exception as _e:
+        logging.debug(f"[ws_diff] attach {request_id}: {_e}")
+
 async def get_producer() -> AIOKafkaProducer:
     global producer
     if producer is None:
@@ -634,17 +650,8 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
 
         # «Изменённые файлы»: request_id → message_id ответа, чтобы карточка после F5
         # нашла свой пузырь (фронт ищет .agent-message[data-message-id]).
-        if request_id and message_id and gateway_target in ("main", "sigma"):
-            try:
-                import httpx as _hx
-                from app.agent.common.sandbox_auth import sandbox_headers as _sbh
-                async with _hx.AsyncClient(headers=_sbh(), timeout=5.0) as _c:
-                    await _c.post(
-                        f"{os.environ.get('SANDBOX_SERVICE_URL', 'http://agent_sandbox:8005')}/diff/attach",
-                        json={"request_id": request_id, "message_id": str(message_id)},
-                    )
-            except Exception as _e:
-                logging.debug(f"[ws_diff] attach {request_id}: {_e}")
+        if gateway_target in ("main", "sigma"):
+            await _attach_ws_diff(request_id, message_id)
 
         bot_message = {
             "user_id": -1,
@@ -721,9 +728,27 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                 "action": "stopped",
                 "gateway_target": gateway_target,
                 "tg_chat_id": tg_chat_id,
-                "max_chat_id": deliver_chat_id
+                "max_chat_id": deliver_chat_id,
+                "request_id": request_id,
             }
-            await prod.send_and_wait("chat-messages", value=stop_message)
+            # Что ход успел сделать до остановки: tool_calls / tool_trace / токены / шаги
+            # -> chats (как у обычного ответа), иначе по прерванному ходу не остаётся следов.
+            partial = agent.pop_stopped_run(request_id) if agent is not None else None
+            if partial:
+                stop_message.update(partial)
+                logging.info(
+                    f"[stop] partial run saved: request_id={request_id} steps={partial.get('agent_steps')} "
+                    f"tool_calls={len(partial.get('tool_calls') or [])}"
+                )
+            if gateway_target in ("main", "sigma"):
+                await _attach_ws_diff(request_id, stop_message["message_id"])
+            try:
+                await prod.send_and_wait("chat-messages", value=stop_message)
+            except MessageSizeTooLargeError:
+                # Трасса не влезла в лимит Kafka: само stop-сообщение важнее, шлём без неё.
+                for k in ("tool_calls", "tool_trace"):
+                    stop_message.pop(k, None)
+                await prod.send_and_wait("chat-messages", value=stop_message)
         except Exception as send_err:
             logging.error(f"Не удалось отправить stop-сообщение в Kafka: {send_err}")
         raise

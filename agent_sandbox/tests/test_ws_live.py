@@ -102,3 +102,24 @@ def test_size_cache_and_fresh(env):
     (ws / "b").write_bytes(b"b" * 5)
     assert ws_live.info("w3")["total_size_bytes"] == 10          # кэш
     assert ws_live.info("w3", fresh=True)["total_size_bytes"] == 15
+
+
+def test_live_public_quota(env, monkeypatch):
+    c, root, _ = env
+    mk(root, "quota")
+    monkeypatch.setattr(ws_live.ws_quota, "ws_usage", lambda path, wait=False: {"total": 900, "files": 800, "docker": 100, "docker_items": ["private"]})
+    item = c.post("/workspaces/live", json={"ids": ["quota", "gone"]}).json()["items"]
+    assert item[0]["usage"]["used_bytes"] == 900
+    assert item[0]["usage"]["limit_bytes"] == ws_live.ws_quota.WS_QUOTA_BYTES
+    assert item[0]["usage"]["docker_bytes"] == 100
+    assert "docker_items" not in item[0]["usage"]
+    assert item[1] == {"workspace_id": "gone", "exists": False}
+
+
+def test_live_unknown_quota(env, monkeypatch):
+    c, root, _ = env
+    mk(root, "unknown")
+    monkeypatch.setattr(ws_live.ws_quota, "ws_usage", lambda path, wait=False: {"total": None, "files": None, "docker": 0})
+    u = c.post("/workspaces/live", json={"ids": ["unknown"]}).json()["items"][0]["usage"]
+    assert u["used_bytes"] is None and u["files_bytes"] is None
+    assert u["limit_bytes"] > 0

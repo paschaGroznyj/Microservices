@@ -83,6 +83,18 @@ async def _sandbox(method: str, path: str, **kw) -> httpx.Response:
         raise HTTPException(status_code=502, detail="Песочница недоступна")
 
 
+_USAGE_FIELDS = (
+    "workspace_id", "used_bytes", "limit_bytes", "files_bytes", "docker_bytes",
+    "warning_ratio", "approximate", "warning", "error",
+)
+
+
+def _public_usage(usage) -> dict | None:
+    if not isinstance(usage, dict):
+        return None
+    return {key: usage[key] for key in _USAGE_FIELDS if key in usage}
+
+
 def _item(reg: dict, live: dict, chat_id: str) -> dict:
     wid = live["workspace_id"]
     return {
@@ -90,6 +102,7 @@ def _item(reg: dict, live: dict, chat_id: str) -> dict:
         "title": reg.get("title") or wid,
         "file_count": live.get("file_count", 0),
         "total_size_bytes": live.get("total_size_bytes", 0),
+        "usage": _public_usage(live.get("usage")),
         "truncated": bool(live.get("truncated")),
         "immortal": bool(live.get("immortal")),
         "remaining_seconds": live.get("remaining_seconds"),

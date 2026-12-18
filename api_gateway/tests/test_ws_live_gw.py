@@ -150,3 +150,15 @@ def test_delete_sandbox_500_is_502(env):
     up.request.side_effect = None
     up.request.return_value = httpx.Response(500, json={"detail": "boom"})
     assert c.delete("/api/chats/chat-1/workspaces/wA").status_code == 502
+
+
+def test_public_usage_filter():
+    from gw_shared.ws_live_gw import _item
+    live = {"workspace_id": "w", "usage": {"used_bytes": 850, "limit_bytes": 1024, "files_bytes": 800, "docker_bytes": 50, "warning_ratio": .8, "approximate": True, "docker_items": ["private"], "path": "/secret"}}
+    u = _item({}, live, "chat")["usage"]
+    assert u["used_bytes"] == 850 and u["limit_bytes"] == 1024
+    assert "docker_items" not in u and "path" not in u
+    live["usage"] = {"used_bytes": None, "limit_bytes": 1024}
+    assert _item({}, live, "chat")["usage"]["used_bytes"] is None
+    live.pop("usage")
+    assert _item({}, live, "chat")["usage"] is None

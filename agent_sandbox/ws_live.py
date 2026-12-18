@@ -17,6 +17,8 @@ import time
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+import ws_quota
+
 router = APIRouter()
 
 _WS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -114,6 +116,7 @@ def info(workspace_id: str, fresh: bool = False) -> dict:
         "ttl_seconds": ttl,
         "remaining_seconds": remaining,
         **_cached_usage(workspace_id, ws_path, fresh=fresh),
+        "usage": ws_quota.public_usage(workspace_id, ws_quota.ws_usage(ws_path, wait=False)),
     }
 
 

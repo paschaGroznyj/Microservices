@@ -285,6 +285,18 @@ def ws_usage(ws_path: str, wait: bool = False) -> dict:
     return hit[1] if hit else {}
 
 
+def public_usage(workspace_id: str, usage: dict) -> dict:
+    return {
+        "workspace_id": workspace_id,
+        "used_bytes": usage.get("total"),
+        "limit_bytes": WS_QUOTA_BYTES,
+        "files_bytes": usage.get("files"),
+        "docker_bytes": usage.get("docker", 0),
+        "warning_ratio": WS_WARN_RATIO,
+        "approximate": True,
+    }
+
+
 def invalidate(ws_path: str | None) -> None:
     if ws_path:
         with _usage_lock:

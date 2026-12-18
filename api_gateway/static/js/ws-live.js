@@ -70,6 +70,15 @@
     // мусорное ведро (как в chat-item-dropdown-delete / app.js)
     trash: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M3 6h18"></path><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"></path><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M10 11v6M14 11v6"></path></svg>',
   };
+  function storage(it) {
+    const u = it.usage;
+    if (!u || !Number.isFinite(u.used_bytes) || !Number.isFinite(u.limit_bytes) || u.limit_bytes <= 0) {
+      return '<div class="wsl-storage unknown">Заполненность уточняется…</div>';
+    }
+    const pct = Math.max(0, Math.round(u.used_bytes / u.limit_bytes * 100));
+    const state = u.used_bytes >= u.limit_bytes ? 'full' : u.used_bytes >= u.limit_bytes * (u.warning_ratio ?? .8) ? 'warn' : '';
+    return `<div class="wsl-storage ${state}"><div class="wsl-storage-label"><span>≈${size(u.used_bytes)} / ${size(u.limit_bytes)}</span><span>${pct}%</span></div><div class="wsl-storage-track" role="progressbar" aria-label="Заполненность области" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, pct)}" aria-valuetext="${pct}%"><span style="width:${Math.min(100, pct)}%"></span></div>${state === 'full' ? '<span class="wsl-storage-note">Лимит исчерпан</span>' : ''}</div>`;
+  }
   function row(it) {
     const l = left(it), pin = it.immortal, busy = st.busy.has(it.workspace_id) ? ' disabled' : '';
     const meta = `${it.file_count}${it.truncated ? '+' : ''} ${plural(it.file_count, 'файл', 'файла', 'файлов')} · ${size(it.total_size_bytes)}`;
@@ -77,7 +86,7 @@
       <span class="mr">${pin ? '' : ring(26, [11], 3, [it])}${pin ? '<span class="wsl-pin" aria-hidden="true">∞</span>' : ''}</span>
       <span class="nm" title="${esc(it.title)}">${esc(it.title)}</span>
       <span class="tm ${cls(l)}">${fmt(l)}</span>
-      <span class="meta">${meta}</span>
+      <span class="meta">В области: ${meta}</span>${storage(it)}
       <span class="acts">${pin
         ? `<button type="button" data-a="unpin"${busy}>Открепить</button>`
         : `<button type="button" data-a="ext"${busy}>Продлить</button><button type="button" data-a="pin"${busy}>Закрепить</button>`}
@@ -86,7 +95,7 @@
   }
   function fill() {
     const n = st.items.length;
-    menu.innerHTML = `<div class="grab"></div>
+    menu.innerHTML = `<div class="grab" aria-hidden="true"></div>
       <div class="sec"><div class="sh">Прикрепить</div>
         <button type="button" class="it" data-a="file">${IC.file}Файл с устройства</button>
         <button type="button" class="it" data-a="img">${IC.img}Фото и видео</button>

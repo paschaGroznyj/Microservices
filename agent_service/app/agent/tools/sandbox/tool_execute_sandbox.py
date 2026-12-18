@@ -249,6 +249,9 @@ async def _process_sandbox_result(
         response["error"] = result["error"]
     if save_warnings:
         response["warnings"] = save_warnings
+    # Квота области / мало места на диске фабрики (agent_sandbox/ws_quota.py)
+    if result.get("warning"):
+        response["disk_warning"] = result["warning"]
 
     return response
 

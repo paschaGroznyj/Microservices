@@ -59,6 +59,7 @@ import threading
 
 import sandbox_tasks
 import ws_diff
+import ws_quota
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -198,6 +199,8 @@ class ExecuteResponse(BaseModel):
     files: list[OutputFile] = Field(default_factory=list)
     run_id: str | None = None
     saved_script: str | None = None
+    # квота области / место на диске фабрики заканчивается (запуск прошёл)
+    warning: str | None = None
 
 
 class DiffSnapRequest(BaseModel):
@@ -486,7 +489,7 @@ _SECRET_RESERVED = {
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "TERM", "TMPDIR", "IFS",
     "ENV", "BASH_ENV", "PS4", "PROMPT_COMMAND", "MPLCONFIGDIR", "PLAYWRIGHT_BROWSERS_PATH",
     "PYTHONUNBUFFERED", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "DOCKER_HOST",
-    "KAFKA_BROKER_DIND", "GATEWAY_IP", "CAPTION_API_PORT",
+    "KAFKA_BROKER_DIND", "GATEWAY_IP", "CAPTION_API_PORT", ws_quota.TOKEN_ENV,
 }
 _SECRET_RESERVED_PREFIX = ("LD_", "PYTHON", "XDG_", "SANDBOX_", "BASH_FUNC_")
 _WS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -665,7 +668,46 @@ def _exec_process(args, *, stdin: str, timeout: int, cwd: str, env: dict,
     return subprocess.CompletedProcess(args, proc.returncode, "".join(out_chunks), "".join(err_chunks))
 
 
+# Доп. окружение запуска (метка сторожа диска AUGENT_RUN_TOKEN); ставит _guarded_run.
+_RUN_ENV: contextvars.ContextVar[dict] = contextvars.ContextVar("sandbox_run_env", default={})
+
+
+def _guarded_run(fn, ws_path: str | None, commands, docker_text) -> dict:
+    """Квота области и защита диска (ws_quota) вокруг одного запуска.
+
+    commands — для предпроверки (None = Python-код, уборкой не считается),
+    docker_text — текст запуска, по нему решаем, учитывать ли DinD-объекты области."""
+    root = ws_path or WORKDIR
+    verdict = ws_quota.precheck(ws_path, commands, root=root)
+    if verdict.block:
+        log.warning("[ws_quota] отклонён запуск ws=%s: %s", ws_path, verdict.block)
+        return {"ok": False, "error": verdict.block, "exit_code": None, "duration_ms": 0}
+    with ws_quota.watch(ws_path, root, docker_text) as w:
+        token = _RUN_ENV.set(w.env)
+        try:
+            result = fn()
+        finally:
+            _RUN_ENV.reset(token)
+    note = w.note()
+    if note:
+        result["ok"] = False
+        result["error"] = f"{note} {result.get('error') or ''}".strip()
+    if verdict.warning:
+        result["warning"] = verdict.warning
+    return result
+
+
 def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_id: str = None,
+    ws_path: str = None, persist_script: bool = False, run_id: str = None,
+    on_line=None, on_start=None) -> dict:
+    return _guarded_run(
+        lambda: _run_code_raw(code, timeout, run_dir, stdin, task_id, ws_path, persist_script,
+                              run_id, on_line, on_start),
+        ws_path, None, code,
+    )
+
+
+def _run_code_raw(code: str, timeout: int, run_dir: str, stdin: str = "", task_id: str = None,
     ws_path: str = None, persist_script: bool = False, run_id: str = None,
     on_line=None, on_start=None) -> dict:
     """
@@ -784,6 +826,7 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
                 **_secret_env(),
                 **ws_secrets,
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
+                **_RUN_ENV.get(),
                 "GATEWAY_IP": os.getenv("GATEWAY_IP", ""),
                 "CAPTION_API_PORT": os.getenv("CAPTION_API_PORT", ""),
             },
@@ -839,6 +882,13 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
 
 
 def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, stdin: str = "", task_id: str = None, ws_path: str = None) -> dict:
+    return _guarded_run(
+        lambda: _run_commands_raw(commands, timeout, run_dir, stdin, task_id, ws_path),
+        ws_path, commands, commands,
+    )
+
+
+def _run_commands_raw(commands: str | list[str], timeout: int, run_dir: str, stdin: str = "", task_id: str = None, ws_path: str = None) -> dict:
     """
     Синхронный запуск системных команд в subprocess.
     Строка ('ls | grep py && echo ok') выполняется через bash -lc (shell=True):
@@ -916,6 +966,7 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
                 **_secret_env(),
                 **ws_secrets,
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
+                **_RUN_ENV.get(),
                 "KAFKA_BROKER_DIND": os.getenv("KAFKA_BROKER_DIND", ""),
                 "GATEWAY_IP": os.getenv("GATEWAY_IP", ""),
                 "CAPTION_API_PORT": os.getenv("CAPTION_API_PORT", ""),
@@ -1217,6 +1268,7 @@ async def execute(req: ExecuteRequest):
         error=result.get("error"),
         run_id=result.get("run_id"),
         saved_script=result.get("saved_script"),
+        warning=result.get("warning"),
     )
 
 
@@ -1235,6 +1287,9 @@ async def upload_to_workspace_endpoint(
     ws_path = _get_workspace_path(workspace_id)
     if ws_path is None:
         raise HTTPException(status_code=404, detail="Workspace не найден")
+    _quota = ws_quota.precheck(ws_path, None, root=ws_path)
+    if _quota.block:
+        raise HTTPException(status_code=507, detail=_quota.block)
 
     if len(files) > MAX_UPLOAD_FILES:
         raise HTTPException(

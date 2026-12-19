@@ -1,6 +1,6 @@
 # run_status.py
 """
-Флаг «агент в работе» + тайминг по TTL и буфер рассуждений через Redis
+Флаг «агент в работе» с продлеваемым TTL и таймингом по started_at; Redis-буфер рассуждений
 (общий для обоих гейтвеев).
 """
 import os
@@ -12,8 +12,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-RUN_TTL = int(os.getenv("AGENT_RUN_TTL", "3600"))
-LOOP_TTL = int(os.getenv("AGENT_LOOP_TTL", "86400"))
+RUN_TTL = int(os.getenv("AGENT_RUN_TTL", "900"))
+LOOP_TTL = int(os.getenv("AGENT_LOOP_TTL", "900"))
 REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
 
 try:
@@ -41,7 +41,7 @@ def _loop_key(chat_id) -> str:
 # Пишет источник события (гейтвей: send/gateway/done, агент: accepted/agent_start/tool_*/think_end/answer/obs,
 # chats-consumer: db_saved), чтобы хронология не зависела от того, подписан ли сейчас SSE/WS.
 # Тексты размышлений сюда не дублируются — они в agent:reasoning:{chat_id}.steps.
-FLOW_TTL = int(os.getenv("FLOW_TTL", str(RUN_TTL)))
+FLOW_TTL = int(os.getenv("FLOW_TTL", "3600"))
 FLOW_MAX = int(os.getenv("FLOW_MAX", "600"))
 
 
@@ -88,7 +88,7 @@ async def get_flow(chat_id) -> list[dict]:
 
 
 async def _compute_elapsed_from_ttl(chat_id, fallback_started_at: float | None = None) -> tuple[int, int | None]:
-    """Считает прошедшее время (в секундах) через механизм TTL ключа в Redis."""
+    """Elapsed uses the immutable start time; TTL measures remaining lease only."""
     if _redis is None or chat_id is None:
         if fallback_started_at:
             return max(1, int(round(time.time() - float(fallback_started_at)))), None
@@ -97,13 +97,51 @@ async def _compute_elapsed_from_ttl(chat_id, fallback_started_at: float | None =
         pttl = await _redis.pttl(_key(chat_id))
         if pttl is not None and pttl > 0:
             ttl_rem = max(0, int(round(pttl / 1000.0)))
-            elapsed_ttl = max(0.0, float(RUN_TTL) - (float(pttl) / 1000.0))
+            elapsed_ttl = (max(0.0, time.time() - float(fallback_started_at))
+                           if fallback_started_at is not None else
+                           max(0.0, float(RUN_TTL) - (float(pttl) / 1000.0)))
             return max(1, int(round(elapsed_ttl))), ttl_rem
     except Exception as e:
         logger.debug("run_status._compute_elapsed_from_ttl failed: %s", e)
     if fallback_started_at:
         return max(1, int(round(max(0.0, time.time() - float(fallback_started_at))))), None
     return 1, None
+
+
+# An activity signal may extend an existing lease only, never resurrect a stopped
+# run or renew a newer request. Check + EXPIRE are one atomic Redis operation.
+_HEARTBEAT_LUA = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local ok, run = pcall(cjson.decode, raw)
+if not ok or type(run) ~= 'table' or run.request_id ~= ARGV[1] then return 0 end
+redis.call('EXPIRE', KEYS[1], ARGV[2])
+local state_raw = redis.call('GET', KEYS[3])
+if state_raw then
+    local valid, state = pcall(cjson.decode, state_raw)
+    if valid and type(state) == 'table' and state.request_id == ARGV[1] then
+        redis.call('EXPIRE', KEYS[3], ARGV[2])
+    end
+end
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    redis.call('EXPIRE', KEYS[2], ARGV[3])
+end
+return 1
+"""
+
+
+async def heartbeat(chat_id, request_id: str) -> bool:
+    """Refresh running/loop leases on agent activity, preserving original start time."""
+    if _redis is None or chat_id is None or not request_id:
+        return False
+    try:
+        return bool(await _redis.eval(
+            _HEARTBEAT_LUA, 3, _key(chat_id), _loop_key(chat_id), _reasoning_key(chat_id),
+            str(request_id), RUN_TTL, LOOP_TTL,
+        ))
+    except Exception as e:
+        logger.debug("run_status.heartbeat failed: %s", e)
+        return False
 
 
 async def mark_loop(chat_id) -> None:
@@ -370,7 +408,7 @@ async def get_reasoning_state(chat_id) -> dict | None:
 
 
 async def clear_running(chat_id, ok: bool = True, request_id: str | None = None) -> None:
-    """Снять флаг активной генерации и зафиксировать итоговое время рассуждений по TTL.
+    """Снять флаг активной генерации и зафиксировать время по started_at.
 
     ok=False — остановлено пользователем (стоп-кнопка): в хронологию FlowMap уходит done с ok=false."""
     if _redis is None or chat_id is None:

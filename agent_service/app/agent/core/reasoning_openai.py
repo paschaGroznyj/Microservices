@@ -19,6 +19,9 @@ from typing import Any, Optional
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_openai import ChatOpenAI
+from pydantic import Field
+
+from .llm_timeout import AsyncLLMDeadlineMixin, request_timeout_seconds
 
 REASONING_KEYS = ("reasoning_content", "reasoning")
 
@@ -52,7 +55,10 @@ def include_cached_in_prompt(usage: Any) -> Any:
     return fixed
 
 
-class ChatOpenAIWithReasoning(ChatOpenAI):
+class ChatOpenAIWithReasoning(AsyncLLMDeadlineMixin, ChatOpenAI):
+    llm_request_timeout_seconds: float = Field(
+        default_factory=request_timeout_seconds, gt=0, allow_inf_nan=False
+    )
     prompt_tokens_exclude_cached: bool = False
 
     def _convert_chunk_to_generation_chunk(

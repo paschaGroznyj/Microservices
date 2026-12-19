@@ -67,7 +67,7 @@ TRIGGER_TARGETS = tuple(GATEWAY_URLS) + tuple(MESSENGER_URLS)   # куда ум�
 MAX_AGE_S = int(os.getenv("TASK_TRIGGER_MAX_AGE_S", "3600"))   # старше — не будим (рестарт, зависание)
 BATCH_WAIT_S = int(os.getenv("TASK_BATCH_WAIT_S", "600"))      # сколько готовые ждут задачи своего запроса
 SWEEP_S = int(os.getenv("TASK_TRIGGER_SWEEP_S", "60"))
-RUN_TTL = int(os.getenv("AGENT_RUN_TTL", "3600"))              # как в run_status гейтвея
+RUN_TTL = int(os.getenv("AGENT_RUN_TTL", "900"))              # как в run_status гейтвея
 PUBLIC_FIELDS = (
     "task_id", "label", "kind", "status", "stages", "progress", "elapsed_ms", "exit_code",
     "error", "stderr_tail", "stdout_tail", "files", "workspace_id", "created_at",

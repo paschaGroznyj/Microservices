@@ -185,3 +185,62 @@ def test_giga4_spec_flag_reaches_llm(monkeypatch):
     llm = ap.build_llm_from_spec(spec)
     inner = getattr(llm, "bound", llm)
     assert getattr(inner, "prompt_tokens_exclude_cached", None) is True
+
+
+
+def test_structured_reasoning_details_and_summary_are_extracted():
+    from agent.core.reasoning_openai import delta_reasoning
+
+    def ev(delta):
+        return {"choices": [{"index": 0, "delta": delta}]}
+
+    assert delta_reasoning(ev({"reasoning_details": [
+        {"type": "reasoning.text", "text": "Проверяю входные данные. "},
+        {"type": "reasoning.text", "text": "Сверяю ограничения."},
+    ]})) == "Проверяю входные данные. Сверяю ограничения."
+    assert delta_reasoning(ev({"reasoning_summary": [
+        {"type": "summary_text", "text": "Короткое резюме."},
+    ]})) == "Короткое резюме."
+
+
+def test_structured_reasoning_content_blocks_do_not_leak_answer_blocks():
+    from agent.core.reasoning_openai import delta_reasoning
+
+    def ev(delta):
+        return {"choices": [{"index": 0, "delta": delta}]}
+
+    assert delta_reasoning(ev({"content": [
+        {"type": "reasoning_text", "text": "Плотное размышление."},
+        {"type": "text", "text": "Обычный ответ."},
+    ]})) == "Плотное размышление."
+    assert delta_reasoning(ev({"content": [
+        {"type": "text", "text": "Только ответ."},
+    ]})) == ""
+
+
+def test_structured_reasoning_message_is_saved_as_native_reasoning():
+    llm = ChatOpenAIWithReasoning(model="x", api_key="replay")
+    resp = {"model": "openai/gpt-6.1-sol", "choices": [{"index": 0, "finish_reason": "stop",
+        "message": {"role": "assistant", "content": "Ответ.",
+                     "reasoning_details": [{"type": "reasoning.text", "text": "Вторая область."}]}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+    msg = llm._create_chat_result(resp).generations[0].message
+    assert msg.content == "Ответ."
+    assert msg.additional_kwargs["reasoning_content"] == "Вторая область."
+
+
+
+def test_nested_reasoning_object_and_typed_summary_block():
+    from agent.core.reasoning_openai import delta_reasoning
+
+    def ev(delta):
+        return {"choices": [{"index": 0, "delta": delta}]}
+
+    assert delta_reasoning(ev({"reasoning": {
+        "summary": [{"type": "summary_text", "text": "Сначала анализирую."}],
+        "details": [{"type": "reasoning.text", "text": " Затем проверяю."}],
+    }})) == "Сначала анализирую."
+    assert delta_reasoning(ev({"content": [{
+        "type": "reasoning",
+        "summary": [{"type": "summary_text", "text": "Структурный блок."}],
+    }]})) == "Структурный блок."

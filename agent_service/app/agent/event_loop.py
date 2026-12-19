@@ -8,6 +8,7 @@ import re
 import ast
 import httpx
 from .core.content_stream import ContentStreamRouter
+from .core.llm_timeout import is_llm_timeout
 from .core.timezone_utils import HISTORY_TIME_NOTE, stamp_history_text, user_tzinfo
 from .core.observability import LOG_CONTEXT, log_event, fingerprint, request_logged, tool_logged, llm_logged
 import hashlib
@@ -596,6 +597,8 @@ async def _invoke_with_retry(llm, messages, iteration: int, max_retries: int = 3
         try:
             return await llm.ainvoke(messages)
         except Exception as e:
+            if is_llm_timeout(e):
+                raise
             log_event('llm.retry', reason='exception', error_type=type(e).__name__)
             last_error = e
             logging.warning(
@@ -926,6 +929,8 @@ async def _astream_collect(llm, messages, on_chunk=None, iteration: int = 0, err
             log_event('llm.fallback', reason='no_stream_chunks', mode='ainvoke')
             return await llm.ainvoke(messages, **call_kwargs)
         except Exception as e:
+            if is_llm_timeout(e):
+                raise
             last_error = e
             logging.warning(
                 f"[iteration={iteration}] astream попытка {attempt + 1}/{MAX_ATTEMPTS} упала: "
@@ -952,6 +957,8 @@ async def _astream_collect(llm, messages, on_chunk=None, iteration: int = 0, err
     try:
         return await llm.ainvoke(messages, **call_kwargs)
     except Exception as e:
+        if is_llm_timeout(e):
+            raise
         logging.error(f"[iteration={iteration}] ainvoke-фолбэк тоже упал: {e}")
         if error_info is not None:
             error_info["reason"] = f"{type(e).__name__}: {e}"
@@ -1475,6 +1482,8 @@ class HarnessAgent:
                     )
                 return resp
             except Exception as e:
+                if is_llm_timeout(e):
+                    raise
                 last_error = e
                 logging.error(
                     f"Лайт-модель #{i} "
@@ -1659,6 +1668,23 @@ class HarnessAgent:
 
         sigma-гейтвей подписан на этот канал и релеит фрейм в SSE. Все ошибки
         глушим — стриминг не должен ронять ответ."""
+        # Reuse existing activity, not a periodic liveness timer. Sigma has no
+        # HTTP content stream; this POST only renews its Redis lease. Debounce
+        # chunks per request so fast token streams do not flood HTTP.
+        ctx = self._request_ctx.get()
+        if isinstance(ctx, dict) and ctx.get("chat_id") is not None:
+            now = time.monotonic()
+            if now - ctx.get("lease_sent_at", float("-inf")) >= 30:
+                ctx["lease_sent_at"] = now
+                try:
+                    client = await self._get_http_client()
+                    await client.post(
+                        f"{GATEWAY_SIGMA_URL}/internal/bot_stream",
+                        json={"chat_id": str(ctx["chat_id"]), "request_id": request_id},
+                        timeout=2,
+                    )
+                except Exception as e:
+                    logger.debug("[stream] sigma lease refresh failed: %s", e)
         r = await self._get_redis()
         if r is None:
             return
@@ -2546,8 +2572,10 @@ class HarnessAgent:
                 if CALIBRATOR.calibratable(messages) else 0
             )
 
+            llm_timed_out = False
+
             async def agent_event_loop(messages: list):
-                nonlocal total_input_tokens, total_output_tokens, last_iter_in, last_breakdown, last_cache_read, agent_steps # Не видит из-за +=
+                nonlocal llm_timed_out, total_input_tokens, total_output_tokens, last_iter_in, last_breakdown, last_cache_read, agent_steps # Не видит из-за +=
                 iteration = 0
                 # ФОНОВЫЙ супервизор: храним текущий asyncio-таск (или None).
                 supervisor_task = None
@@ -2664,6 +2692,7 @@ class HarnessAgent:
                             extra_headers=openai_cache_headers,
                         )
                     except Exception as _exc:
+                        llm_timed_out = is_llm_timeout(_exc)
                         _llm_error["reason"] = f"{type(_exc).__name__}: {_exc}"
                         response = None
                     # Parsed result metadata is emitted by @llm_logged, never full reasoning/signatures.
@@ -2677,6 +2706,14 @@ class HarnessAgent:
                         logging.error(f"[iteration={iteration}] Все попытки llm провалены, прерываю цикл: {_err_reason}")
                         if _llm_error.get("key_error") and self._ctx_get("cloud_llm_key"):
                             final_response = CLOUD_KEY_ERROR_MSG
+                            break
+                        if llm_timed_out:
+                            _limit = getattr(llm_with_tools, "llm_request_timeout_seconds", 600)
+                            final_response = (
+                                f"⚠️ Превышено время ожидания модели ({_limit:g} с). "
+                                "Текущий LLM-вызов прерван без повторной попытки. "
+                                "Можно повторить запрос."
+                            )
                             break
                         _is_provider_down = any(kw in str(_err_reason).lower() for kw in (
                             "all providers failed", "503", "service unavailable",
@@ -3067,7 +3104,7 @@ class HarnessAgent:
                 "agent_steps": agent_steps,
                 "tool_calls": tool_calls_log,
                 "agent_run": agent_run,
-                "success": True,
+                "success": not llm_timed_out,
                 "files_to_send": files_to_send,
                 "tool_trace": trace_out,
                 # asyncio.Task | None: итоговый tool_trace с LLM-сводкой головы (в Kafka не идёт)

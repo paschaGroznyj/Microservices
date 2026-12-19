@@ -663,7 +663,7 @@ class DataBaseChats:
                         SELECT m.chat_id
                         FROM chat_sidebar_meta m
                         JOIN target_user tu ON tu.user_id = m.user_id
-                        WHERE NOT m.is_deleted AND chat_has_web_owner(m.chat_id, m.user_id)
+                        WHERE NOT m.is_deleted AND (m.mini_agent_type IS NOT NULL OR chat_has_web_owner(m.chat_id, m.user_id))
                     ),
                     matches AS (
                         SELECT
@@ -739,13 +739,21 @@ class DataBaseChats:
                 WITH owner AS (SELECT id FROM users WHERE username = $1),
                 web_chats AS (
                     -- Прямые веб-чаты владельца (gateway_target уже отфильтрован)
-                    SELECT c.chat_id, c.user_id FROM chats c JOIN owner o ON o.id = c.user_id
+                    SELECT DISTINCT c.chat_id, c.user_id FROM chats c JOIN owner o ON o.id = c.user_id
                     WHERE lower(COALESCE(c.gateway_target, '')) NOT IN ('telegram', 'max', 'mobile')
+                      AND NOT EXISTS (
+                          SELECT 1 FROM chat_sidebar_meta m
+                          WHERE m.chat_id = c.chat_id AND m.user_id = c.user_id AND m.mini_agent_type IS NOT NULL
+                      )
                 ),
                 agent_chats AS (
                     -- Агентные чаты, не числящиеся мессенджерными
                     SELECT t.chat_id, t.user_id FROM chat_types_agent t JOIN owner o ON o.id = t.user_id
                     WHERE NOT EXISTS (
+                        SELECT 1 FROM chat_sidebar_meta m
+                        WHERE m.chat_id = t.chat_id AND m.user_id = t.user_id AND m.mini_agent_type IS NOT NULL
+                    )
+                    AND NOT EXISTS (
                         SELECT 1 FROM chats ch WHERE ch.chat_id = t.chat_id
                           AND lower(COALESCE(ch.gateway_target, '')) IN ('telegram', 'max', 'mobile')
                     )
@@ -755,6 +763,10 @@ class DataBaseChats:
                     SELECT f.child_chat_id AS chat_id, f.user_id
                     FROM chats_forks f JOIN owner o ON o.id = f.user_id
                     WHERE NOT EXISTS (
+                        SELECT 1 FROM chat_sidebar_meta m
+                        WHERE m.chat_id = f.child_chat_id AND m.user_id = f.user_id AND m.mini_agent_type IS NOT NULL
+                    )
+                    AND NOT EXISTS (
                         SELECT 1 FROM chats ch WHERE ch.chat_id = f.child_chat_id
                           AND lower(COALESCE(ch.gateway_target, '')) IN ('telegram', 'max', 'mobile')
                     )
@@ -830,7 +842,7 @@ class DataBaseChats:
         return bool(await conn.fetchval("""
             SELECT TRUE FROM chat_sidebar_meta
             WHERE chat_id = $1 AND user_id = $2 AND NOT is_deleted
-              AND chat_has_web_owner(chat_id, user_id)
+              AND (mini_agent_type IS NOT NULL OR chat_has_web_owner(chat_id, user_id))
             FOR UPDATE
         """, str(chat_id), int(user_id)))
 
@@ -1014,13 +1026,14 @@ class DataBaseChats:
                 -- Чаты без сообщений и без форк-строки: момент создания, пустое превью
                 SELECT o.chat_id, 0, o.created_at, NULL::text, FALSE
                 FROM owned o
-                LEFT JOIN (SELECT DISTINCT c.chat_id FROM chats c
-                            WHERE (c.user_id = (SELECT id FROM tu) OR c.user_id = -1)
-                              AND lower(COALESCE(c.gateway_target, '')) NOT IN ('telegram', 'max', 'mobile')) cm
-                       ON cm.chat_id = o.chat_id
-                LEFT JOIN (SELECT DISTINCT f.child_chat_id, f.user_id FROM chats_forks f) fk
-                       ON fk.child_chat_id = o.chat_id AND fk.user_id = o.user_id
-                WHERE cm.chat_id IS NULL AND fk.child_chat_id IS NULL
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM chats c
+                    WHERE c.chat_id = o.chat_id
+                      AND lower(COALESCE(c.gateway_target, '')) NOT IN ('telegram', 'max', 'mobile')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM chats_forks f WHERE f.child_chat_id = o.chat_id
+                )
             ) x
             ORDER BY x.chat_id, x.created_at DESC, x.row_id DESC
         )
@@ -1093,10 +1106,14 @@ class DataBaseChats:
             favorites = []
             total = None
             if cur is None:
-                # Сколько всего неудалённых чатов (избранные + обычные) — для счётчика в сайдбаре.
-                total = await conn.fetchval(
-                    "SELECT COUNT(*) FROM (" + sql.format(where="TRUE", limit="") + ") t",
-                    username, n)
+                # Быстрый подсчёт неудалённых чатов пользователя по индексу chat_sidebar_meta.
+                total = await conn.fetchval("""
+                    SELECT COUNT(*)
+                    FROM chat_sidebar_meta m
+                    WHERE m.user_id = (SELECT id FROM users WHERE username = $1)
+                      AND NOT m.is_deleted
+                      AND (m.mini_agent_type IS NOT NULL OR chat_has_web_owner(m.chat_id, m.user_id))
+                """, username)
                 favorites = await conn.fetch(
                     sql.format(where="COALESCE(m.is_favorite, FALSE) = TRUE", limit=""),
                     username, n)
@@ -1235,10 +1252,10 @@ class DataBaseChats:
                 mini_agent = await conn.fetchrow("""
                     SELECT m.mini_agent_type, m.mini_agent_name
                     FROM chat_sidebar_meta m
-                    JOIN users u ON u.id = m.user_id
-                    WHERE m.chat_id = $1 AND u.username = $2
+                    WHERE m.chat_id = $1
+                      AND m.user_id = (SELECT id FROM users WHERE username = $2)
                       AND m.user_id <> -1 AND NOT m.is_deleted
-                      AND chat_has_web_owner(m.chat_id, m.user_id)
+                      AND (m.mini_agent_type IS NOT NULL OR chat_has_web_owner(m.chat_id, m.user_id))
                 """, str(chat_id), username)
 
                 total_count = await conn.fetchval(f"""

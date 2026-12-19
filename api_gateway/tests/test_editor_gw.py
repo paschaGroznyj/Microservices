@@ -286,3 +286,81 @@ def test_watch_limits_subscribers_per_workspace(make):
     for _ in range(eg._WATCH_MAX_PER_WS):
         _subscribe("ws1")
     assert client.get("/api/editor/watch?workspace_id=ws1").status_code == 429
+
+
+# ---------- GET /api/editor/usage ----------
+
+USAGE = {"workspace_id": "ws1", "used_bytes": 120, "files_bytes": 100,
+         "docker_bytes": 20, "limit_bytes": 1073741824, "warning_ratio": 0.8,
+         "approximate": True}
+
+
+@pytest.mark.parametrize("readonly", [False, True])
+@pytest.mark.parametrize("unknown", [False, True])
+def test_usage_proxies_safe_fields_and_token(make, monkeypatch, readonly, unknown):
+    client, http, _ = make(readonly=readonly)
+    monkeypatch.setenv("SANDBOX_API_TOKEN", "sandbox-token")
+    expected = dict(USAGE)
+    if unknown:
+        expected.update(used_bytes=None, files_bytes=None)
+    http.get.side_effect = [
+        _resp({"owns": True}),
+        _resp({**expected, "docker_items": [{"name": "private"}], "path": "/internal",
+               "secret": "do-not-expose"}),
+    ]
+    r = client.get("/api/editor/usage", params={"workspace_id": "ws1"})
+    assert r.status_code == 200 and r.json() == expected
+    assert r.headers["cache-control"] == "no-store"
+    assert http.get.await_args_list[0].args == ("http://chats/editor/owns",)
+    assert http.get.await_args_list[0].kwargs["params"] == {"user_id": 56, "workspace_id": "ws1"}
+    assert http.get.await_args.args == ("http://sandbox/workspace/ws1/usage",)
+    assert http.get.await_args.kwargs["headers"] == {"X-Sandbox-Token": "sandbox-token"}
+
+
+def test_usage_requires_auth(make):
+    client, http, _ = make(user=None)
+    assert client.get("/api/editor/usage?workspace_id=ws1").status_code == 401
+    http.get.assert_not_awaited()
+
+
+def test_usage_requires_ownership(make):
+    client, http, _ = make(owns=False)
+    assert client.get("/api/editor/usage?workspace_id=ws1").status_code == 403
+    assert http.get.await_count == 1
+    assert http.get.await_args.args == ("http://chats/editor/owns",)
+
+
+@pytest.mark.parametrize("wid", ["../ws1", "", "x" * 65, "ws1\n", "bad!"])
+def test_usage_rejects_bad_workspace_id(make, wid):
+    client, http, _ = make()
+    assert client.get("/api/editor/usage", params={"workspace_id": wid}).status_code == 400
+    http.get.assert_not_awaited()
+
+
+def test_usage_requires_workspace_id(make):
+    client, http, _ = make()
+    assert client.get("/api/editor/usage").status_code == 422
+    http.get.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status, expected", [(400, 400), (404, 404), (401, 502), (500, 502)])
+def test_usage_sandbox_errors(make, status, expected):
+    client, http, _ = make()
+    http.get.side_effect = [_resp({"owns": True}), _resp({"detail": "/private/path"}, status=status)]
+    r = client.get("/api/editor/usage?workspace_id=ws1")
+    assert r.status_code == expected
+    assert "/private/path" not in r.text
+
+
+def test_usage_sandbox_unavailable(make):
+    client, http, _ = make()
+    http.get.side_effect = [_resp({"owns": True}), RuntimeError("private error")]
+    r = client.get("/api/editor/usage?workspace_id=ws1")
+    assert r.status_code == 502 and "private error" not in r.text
+
+
+def test_usage_registry_unavailable(make):
+    client, http, _ = make()
+    http.get.side_effect = RuntimeError("offline")
+    assert client.get("/api/editor/usage?workspace_id=ws1").status_code == 502
+    assert http.get.await_count == 1

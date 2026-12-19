@@ -16,8 +16,10 @@ agent_sandbox/app.py  —  v3: Async Submit + Kafka + Persistent Workspace
   POST /tasks/{task_id}/cancel — фоновые задачи, см. sandbox_tasks.py
   POST /workspace/create  — создать workspace
   GET  /workspace/{wid}/files — список файлов
+  GET  /workspace/{wid}/usage — приблизительный расход квоты (файлы + DinD)
   GET  /workspace/{wid}/file/{path} — скачать файл
   DELETE /workspace/{wid} — удалить workspace
+  POST /workspaces/live, POST /workspace/{wid}/touch — живые области чата, см. ws_live.py
   POST /workspace/{wid}/keep — закрепить workspace бессрочно (keep-маркер, иммунитет к TTL)
   GET/PUT /workspace/{wid}/secrets, DELETE /workspace/{wid}/secrets/{name} — секреты области
        (env процессов по имени, GET отдаёт только последние 4 символа)
@@ -50,6 +52,7 @@ import shutil
 import stat
 import subprocess
 import time
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -58,7 +61,9 @@ import signal
 import threading
 
 import sandbox_tasks
+import ws_live
 import ws_diff
+import ws_quota
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -163,7 +168,7 @@ _synced_hold_state: dict[str, bool] = {}
 KAFKA_BROKER = os.getenv("KAFKA_BROKER")
 
 # Лимиты приёма (defense in depth)
-MAX_UPLOAD_SIZE = 100 * 1024 * 1024      # 100 MB на один файл
+MAX_UPLOAD_SIZE = 500 * 1024 * 1024      # 500 MB на один файл
 MAX_UPLOAD_FILES = 50                     # не больше 50 файлов за раз
 
 MAX_FILE_SIZE_FOR_EDIT = 2_000_000
@@ -198,6 +203,8 @@ class ExecuteResponse(BaseModel):
     files: list[OutputFile] = Field(default_factory=list)
     run_id: str | None = None
     saved_script: str | None = None
+    # квота области / место на диске фабрики заканчивается (запуск прошёл)
+    warning: str | None = None
 
 
 class DiffSnapRequest(BaseModel):
@@ -486,7 +493,7 @@ _SECRET_RESERVED = {
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "TERM", "TMPDIR", "IFS",
     "ENV", "BASH_ENV", "PS4", "PROMPT_COMMAND", "MPLCONFIGDIR", "PLAYWRIGHT_BROWSERS_PATH",
     "PYTHONUNBUFFERED", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "DOCKER_HOST",
-    "KAFKA_BROKER_DIND", "GATEWAY_IP", "CAPTION_API_PORT",
+    "KAFKA_BROKER_DIND", "GATEWAY_IP", "CAPTION_API_PORT", ws_quota.TOKEN_ENV,
 }
 _SECRET_RESERVED_PREFIX = ("LD_", "PYTHON", "XDG_", "SANDBOX_", "BASH_FUNC_")
 _WS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -665,7 +672,46 @@ def _exec_process(args, *, stdin: str, timeout: int, cwd: str, env: dict,
     return subprocess.CompletedProcess(args, proc.returncode, "".join(out_chunks), "".join(err_chunks))
 
 
+# Доп. окружение запуска (метка сторожа диска AUGENT_RUN_TOKEN); ставит _guarded_run.
+_RUN_ENV: contextvars.ContextVar[dict] = contextvars.ContextVar("sandbox_run_env", default={})
+
+
+def _guarded_run(fn, ws_path: str | None, commands, docker_text) -> dict:
+    """Квота области и защита диска (ws_quota) вокруг одного запуска.
+
+    commands — для предпроверки (None = Python-код, уборкой не считается),
+    docker_text — текст запуска, по нему решаем, учитывать ли DinD-объекты области."""
+    root = ws_path or WORKDIR
+    verdict = ws_quota.precheck(ws_path, commands, root=root)
+    if verdict.block:
+        log.warning("[ws_quota] отклонён запуск ws=%s: %s", ws_path, verdict.block)
+        return {"ok": False, "error": verdict.block, "exit_code": None, "duration_ms": 0}
+    with ws_quota.watch(ws_path, root, docker_text) as w:
+        token = _RUN_ENV.set(w.env)
+        try:
+            result = fn()
+        finally:
+            _RUN_ENV.reset(token)
+    note = w.note()
+    if note:
+        result["ok"] = False
+        result["error"] = f"{note} {result.get('error') or ''}".strip()
+    if verdict.warning:
+        result["warning"] = verdict.warning
+    return result
+
+
 def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_id: str = None,
+    ws_path: str = None, persist_script: bool = False, run_id: str = None,
+    on_line=None, on_start=None) -> dict:
+    return _guarded_run(
+        lambda: _run_code_raw(code, timeout, run_dir, stdin, task_id, ws_path, persist_script,
+                              run_id, on_line, on_start),
+        ws_path, None, code,
+    )
+
+
+def _run_code_raw(code: str, timeout: int, run_dir: str, stdin: str = "", task_id: str = None,
     ws_path: str = None, persist_script: bool = False, run_id: str = None,
     on_line=None, on_start=None) -> dict:
     """
@@ -784,6 +830,7 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
                 **_secret_env(),
                 **ws_secrets,
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
+                **_RUN_ENV.get(),
                 "GATEWAY_IP": os.getenv("GATEWAY_IP", ""),
                 "CAPTION_API_PORT": os.getenv("CAPTION_API_PORT", ""),
             },
@@ -839,6 +886,13 @@ def _run_code_sync(code: str, timeout: int, run_dir: str, stdin: str = "", task_
 
 
 def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, stdin: str = "", task_id: str = None, ws_path: str = None) -> dict:
+    return _guarded_run(
+        lambda: _run_commands_raw(commands, timeout, run_dir, stdin, task_id, ws_path),
+        ws_path, commands, commands,
+    )
+
+
+def _run_commands_raw(commands: str | list[str], timeout: int, run_dir: str, stdin: str = "", task_id: str = None, ws_path: str = None) -> dict:
     """
     Синхронный запуск системных команд в subprocess.
     Строка ('ls | grep py && echo ok') выполняется через bash -lc (shell=True):
@@ -916,6 +970,7 @@ def _run_commands_sync(commands: str | list[str], timeout: int, run_dir: str, st
                 **_secret_env(),
                 **ws_secrets,
                 "DOCKER_HOST": os.getenv("DOCKER_HOST", "tcp://sandbox_dind:2375"),
+                **_RUN_ENV.get(),
                 "KAFKA_BROKER_DIND": os.getenv("KAFKA_BROKER_DIND", ""),
                 "GATEWAY_IP": os.getenv("GATEWAY_IP", ""),
                 "CAPTION_API_PORT": os.getenv("CAPTION_API_PORT", ""),
@@ -1217,6 +1272,7 @@ async def execute(req: ExecuteRequest):
         error=result.get("error"),
         run_id=result.get("run_id"),
         saved_script=result.get("saved_script"),
+        warning=result.get("warning"),
     )
 
 
@@ -1235,6 +1291,9 @@ async def upload_to_workspace_endpoint(
     ws_path = _get_workspace_path(workspace_id)
     if ws_path is None:
         raise HTTPException(status_code=404, detail="Workspace не найден")
+    _quota = ws_quota.precheck(ws_path, None, root=ws_path)
+    if _quota.block:
+        raise HTTPException(status_code=507, detail=_quota.block)
 
     if len(files) > MAX_UPLOAD_FILES:
         raise HTTPException(
@@ -1615,16 +1674,32 @@ async def diff_attach_endpoint(req: DiffAttachRequest):
     return {"ok": True, "workspaces": hit}
 
 
+@app.get("/workspace/{workspace_id}/usage")
+async def workspace_usage_endpoint(workspace_id: str):
+    if not _WS_ID_RE.fullmatch(workspace_id):
+        raise HTTPException(status_code=400, detail="Некорректный workspace_id")
+    ws_path = _get_workspace_path(workspace_id)
+    if ws_path is None:
+        raise HTTPException(status_code=404, detail="Workspace не найден")
+    usage = await asyncio.to_thread(ws_quota.ws_usage, ws_path, wait=True)
+    return JSONResponse(ws_quota.public_usage(workspace_id, usage),
+                        headers={"Cache-Control": "no-store"})
+
+
 @app.get("/workspace/{workspace_id}/files")
 async def list_workspace_files_endpoint(workspace_id: str):
+    if not _WS_ID_RE.fullmatch(workspace_id):
+        raise HTTPException(status_code=400, detail="Некорректный workspace_id")
     files = _list_workspace_files(workspace_id)
     total = sum(f["size_bytes"] for f in files)
-    ws_path = _get_workspace_path(workspace_id) if _WS_ID_RE.match(workspace_id or "") else None
+    ws_path = _get_workspace_path(workspace_id)
     return {
         "workspace_id": workspace_id,
         "files": files,
         "total_size_bytes": total,
         "file_count": len(files),
+        "usage": ws_quota.public_usage(workspace_id, ws_quota.ws_usage(ws_path, wait=False))
+        if ws_path else None,
         # только имена: агент обращается к секретам через os.environ / $ИМЯ
         "secret_names": sorted(_load_secrets(ws_path)) if ws_path else [],
     }
@@ -1681,8 +1756,13 @@ _RAW_TYPES = {".webp": "image/webp", ".avif": "image/avif", ".mkv": "video/x-mat
 
 
 @app.get("/workspace/{workspace_id}/raw")
-async def workspace_raw_endpoint(workspace_id: str, path: str, download: int = 0):
+async def workspace_raw_endpoint(request: Request, workspace_id: str, path: str, download: int = 0,
+                                 request_id: str | None = None, call_id: str | None = None):
+    """request_id + call_id: версия файла после этого шага из теневого снимка (ws_diff),
+    а не живой файл. Если версии в снимке нет (крупное медиа), отдаём живой файл
+    с заголовком X-Ws-Version: live."""
     import mimetypes
+    from fastapi.responses import Response
     ws_path = _get_workspace_path(workspace_id)
     if ws_path is None:
         raise HTTPException(status_code=404, detail="Workspace не найден")
@@ -1691,7 +1771,7 @@ async def workspace_raw_endpoint(workspace_id: str, path: str, download: int = 0
     except ValueError:
         raise HTTPException(status_code=403, detail="Путь вне workspace")
     rel = os.path.relpath(target, os.path.realpath(ws_path))
-    if _is_service_path(rel) or not os.path.isfile(target):
+    if _is_service_path(rel):
         raise HTTPException(status_code=404, detail="Файл не найден")
     if not download and ws_diff._is_secret(rel):
         raise HTTPException(status_code=403, detail="Секретный файл: только скачивание")
@@ -1699,10 +1779,28 @@ async def workspace_raw_endpoint(workspace_id: str, path: str, download: int = 0
     mt = _RAW_TYPES.get(ext) or mimetypes.guess_type(target)[0] or "application/octet-stream"
     if mt.startswith("text/") or mt in ("application/json", "image/svg+xml", "application/javascript"):
         mt += "; charset=utf-8"
-    return FileResponse(
+    if request_id and call_id:
+        ver = await asyncio.to_thread(ws_diff.step_blob, ws_path, request_id, call_id,
+                                      rel.replace(os.sep, "/"))
+        if ver:
+            sha, data = ver
+            etag = f'"{sha}"'
+            headers = {"ETag": etag, "X-Ws-Version": sha}
+            if request.headers.get("if-none-match") == etag:
+                return Response(status_code=304, headers=headers)
+            disp = "attachment" if download else "inline"
+            headers["Content-Disposition"] = (
+                f"{disp}; filename*=utf-8''{urllib.parse.quote(os.path.basename(target))}")
+            return Response(content=data, media_type=mt, headers=headers)
+    if not os.path.isfile(target):
+        raise HTTPException(status_code=404, detail="Файл не найден")
+    resp = FileResponse(
         path=target, media_type=mt, filename=os.path.basename(target),
         content_disposition_type="attachment" if download else "inline",
     )
+    if request_id and call_id:
+        resp.headers["X-Ws-Version"] = "live"
+    return resp
 
 
 class SecretSetRequest(BaseModel):
@@ -2291,6 +2389,18 @@ sandbox_tasks.bind(
     after_run=_task_after_run,
 )
 app.include_router(sandbox_tasks.router)
+
+ws_live.bind(
+    workspaces_dir=lambda: WORKSPACES_DIR,
+    ttl_seconds=WORKSPACE_TTL_SECONDS,
+    keep_marker=WORKSPACE_KEEP_MARKER,
+    service_names=WS_SERVICE_NAMES,
+    meta_dir=WS_META_DIR,
+    touch_workspace=lambda wid: _touch_workspace(wid),
+    notify_ttl=lambda *a: _notify_chats_workspace_ttl_sync(*a),
+    editor_notify=lambda wid, ev, data: _editor_notify(wid, ev, data),
+)
+app.include_router(ws_live.router)
 
 
 @app.get("/health")

@@ -41,7 +41,15 @@
           <svg class="sidebar-collapse-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.25" stroke="currentColor" stroke-width="1.4"></rect><line x1="8" y1="3.75" x2="8" y2="16.25" stroke="currentColor" stroke-width="1.4"></line></svg>
         </button>
       </div>
-      <div class="sidebar-section ed-tree" id="ed-tree"></div>
+      <div class="sidebar-section sec-list" id="sec-list">
+        <section class="ed-storage" id="ed-storage" aria-label="Заполненность области">
+          <div class="ed-storage-meta"><span class="meta" id="ed-storage-files">Загрузка файлов…</span><span id="ed-storage-percent"></span></div>
+          <div class="ed-storage-track" id="ed-storage-meter" role="progressbar" aria-label="Занято места в области" aria-valuemin="0" aria-valuemax="100"><span id="ed-storage-fill"></span></div>
+          <div class="ed-storage-caption" id="ed-storage-caption" role="status">Расчёт места…</div>
+        </section>
+        <div class="ed-tree" id="ed-tree"></div>
+      </div>
+      <div class="sidebar-resizer" id="ed-sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Ширина панели файлов" aria-valuemin="250" aria-valuemax="500" aria-valuenow="250" tabindex="0" title="Потяните, чтобы изменить ширину. Двойной клик — сброс"></div>
     </aside>
 
     <!-- ══════════════════════════════

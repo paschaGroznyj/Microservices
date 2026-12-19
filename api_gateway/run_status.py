@@ -523,6 +523,19 @@ def normalize_setting_model(model: str | None) -> str:
     return _SETTING_MODEL_MAP.get(raw, "gpt")
 
 
+REASONING_LEVELS = ("low", "medium", "high", "xhigh", "max")
+
+
+def normalize_reasoning_level(level) -> str | None:
+    """Уровень reasoning из настроек: low/medium/high/xhigh/max или None (дефолт YAML)."""
+    if level is None:
+        return None
+    lv = str(level).strip().lower()
+    if not lv or lv in ("auto", "default", "none", "null"):
+        return None
+    return lv if lv in REASONING_LEVELS else None
+
+
 def _user_settings_state_key(user_id: int) -> str:
     return f"user:settings:state:{int(user_id)}"
 
@@ -533,6 +546,8 @@ async def push_user_settings(
     selected_model: str | None = None,
     active_chat_id: str | None = None,
     has_active_chat: bool = False,
+    reasoning_level: str | None = None,
+    has_reasoning_level: bool = False,
 ) -> bool:
     if _redis is None or user_id is None:
         return False
@@ -546,6 +561,8 @@ async def push_user_settings(
         norm_chat = str(active_chat_id).strip() if active_chat_id is not None else ""
         event["active_chat_id"] = norm_chat or None
         event["has_active_chat"] = True
+    if has_reasoning_level:
+        event["reasoning_level"] = normalize_reasoning_level(reasoning_level)
 
     try:
         state_key = _user_settings_state_key(uid)
@@ -555,6 +572,7 @@ async def push_user_settings(
             "selected_tools": [],
             "selected_model": "gpt",
             "active_chat_id": None,
+            "reasoning_level": None,
         }
         if "selected_tools" in event:
             cur["selected_tools"] = event["selected_tools"]
@@ -562,6 +580,8 @@ async def push_user_settings(
             cur["selected_model"] = event["selected_model"]
         if has_active_chat:
             cur["active_chat_id"] = event["active_chat_id"]
+        if has_reasoning_level:
+            cur["reasoning_level"] = event["reasoning_level"]
         await _redis.set(state_key, json.dumps(cur, ensure_ascii=False), ex=USER_SETTINGS_STATE_TTL)
         await _redis.rpush(USER_SETTINGS_QUEUE_KEY, json.dumps(event, ensure_ascii=False))
         return True

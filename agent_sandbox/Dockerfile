@@ -69,9 +69,7 @@ RUN --mount=type=cache,target=/tmp/npm_cache \
     && node -e "const { JSDOM } = require('jsdom'); const dom = new JSDOM('<p>ok</p>'); if (dom.window.document.querySelector('p').textContent !== 'ok') process.exit(1); dom.window.close();"
 
 RUN --mount=type=cache,target=/tmp/npm_cache \
-    npm install --no-save animejs
-RUN --mount=type=cache,target=/tmp/npm_cache \
-    npm install -g @playwright/mcp@latest ctx7 skillui
+    npm install -g @playwright/mcp@latest
 
 # /opt/playwright-browsers не chown-им: браузерам хватает прав на чтение/запуск,
 # а chown -R копирует их в новый слой целиком (+650 МБ).
@@ -79,14 +77,10 @@ RUN mkdir -p /tmp/matplotlib_cache /tmp/npm_cache /tmp/.local /tmp/.config /tmp/
     chmod 1777 /tmp/matplotlib_cache /tmp/npm_cache /tmp/.local /tmp/.config /tmp/.cache && \
     chown -R sandboxrunner:sandboxrunner /app /home/sandboxrunner
 
-RUN npx -y skills add -y emilkowalski/skills
-RUN npx skills
-
 # КОД копируем В САМОМ КОНЦЕ — это уже так и есть
 COPY . .
 
 USER sandboxrunner
-RUN python3 -c "import matplotlib.pyplot"
 # Сервер песочницы работает от root с урезанным набором caps (см. compose: cap_drop ALL +
 # CHOWN/DAC_OVERRIDE/FOWNER/SETUID/SETGID/KILL, no-new-privileges): ему нужно делать chown
 # папок воркспейсов и запускать код каждого воркспейса от UID его владельца

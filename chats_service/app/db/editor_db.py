@@ -201,6 +201,32 @@ class EditorDB:
                 )
             return [_serialize_workspace_row(r) for r in rows]
 
+    async def list_for_chat(self, user_id: int, chat_id: str, limit: int = 30) -> list[dict]:
+        """Области чата для колец на скрепке. Без TTL-фильтра и без деактивации:
+        реестр знает только время создания, живость и таймер берутся из agent_sandbox
+        (область могла жить дольше 24 ч от создания за счёт активности)."""
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT workspace_id, title, is_active,
+                       COALESCE(is_permanent, FALSE) AS is_permanent,
+                       created_at, updated_at
+                FROM editor_workspaces
+                WHERE user_id = $1 AND chat_id = $2
+                ORDER BY updated_at DESC
+                LIMIT $3
+                """,
+                int(user_id), str(chat_id), int(limit),
+            )
+        out = []
+        for r in rows:
+            d = dict(r)
+            for k in ("created_at", "updated_at"):
+                if d.get(k) is not None:
+                    d[k] = d[k].isoformat()
+            out.append(d)
+        return out
+
     async def owns(self, user_id: int, workspace_id: str) -> bool:
         """Проверка: принадлежит ли активный и живой по TTL воркспейс юзеру."""
         async with self.pool.acquire() as conn:

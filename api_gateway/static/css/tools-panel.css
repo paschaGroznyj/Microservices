@@ -268,13 +268,6 @@
     left: 12px !important;
     right: 12px;
   }
-
-  /* Панель, открытая на СТАРТОВОМ экране (поле ввода по центру):
-     JS даёт минимум 10px сверху и ограничивает max-height доступным
-     местом. Секции сворачиваем в скролл, чтобы влезли в эту высоту. */
-  .tools-panel.tp-on-start {
-    margin-top: 10px;
-  }
 }
 
 /* ═══════════════════════════════════════════════
@@ -457,28 +450,110 @@
   background: var(--text-muted);
 }
 
+/* Цвета статуса: текст с контрастом >= 4.5:1 в обеих темах, точка яркая. */
+.mp-panel {
+  --mp-up: #157038;         --mp-up-dot: #16a34a;
+  --mp-down: var(--danger); --mp-down-dot: #dc2626;
+  --mp-wait: var(--text-secondary);
+}
+[data-theme="dark"] .mp-panel {
+  --mp-up: #22c55e;         --mp-up-dot: #22c55e;
+  --mp-down: #f87171;       --mp-down-dot: #ef4444;
+}
+
 .mp-option-status[data-state="up"] {
-  color: #16a34a;
+  color: var(--mp-up);
 }
 .mp-option-status[data-state="up"] .mp-status-dot {
-  background: #16a34a;
-  box-shadow: 0 0 0 3px color-mix(in srgb, #16a34a 20%, transparent);
+  background: var(--mp-up-dot);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mp-up-dot) 22%, transparent);
 }
 
 .mp-option-status[data-state="down"] {
-  color: #dc2626;
+  color: var(--mp-down);
 }
 .mp-option-status[data-state="down"] .mp-status-dot {
-  background: #dc2626;
-  box-shadow: 0 0 0 3px color-mix(in srgb, #dc2626 20%, transparent);
+  background: var(--mp-down-dot);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mp-down-dot) 22%, transparent);
 }
 
 .mp-option-status[data-state="unknown"] {
-  color: var(--text-muted);
+  color: var(--mp-wait);
 }
+/* «Проверка»: полое кольцо, чтобы не путать с серой «выключенной» точкой. */
 .mp-option-status[data-state="unknown"] .mp-status-dot {
-  background: var(--text-muted);
+  width: 7px;
+  height: 7px;
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--mp-wait);
   animation: mp-status-pulse 1s ease-in-out infinite;
+}
+
+/* Недоступная модель: гасим только значок, название остаётся читаемым. */
+.mp-option[data-state="down"] .mp-option-icon {
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+}
+.mp-option[data-state="down"] .mp-option-icon > svg {
+  filter: grayscale(1);
+  opacity: .45;
+}
+
+/* Вторая строка опции: «статус | версия». */
+.mp-option-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-top: 3px;
+}
+.mp-option-sub .mp-option-status {
+  margin: 0;
+  flex-shrink: 0;
+  font-size: .74rem;
+}
+.mp-option-sep {
+  flex-shrink: 0;
+  width: 1px;
+  height: 11px;
+  margin: 0 2px;
+  background: color-mix(in srgb, var(--text-secondary) 65%, transparent);
+}
+.mp-option-ver {
+  min-width: 0;
+  font-size: .74rem;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Уровень размышлений справа в строке модели. */
+.mp-option-lvl {
+  flex-shrink: 0;
+  min-width: 34px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  text-align: center;
+  font-size: .74rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+}
+.mp-option-lvl--def {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-secondary) 40%, transparent);
+}
+.mp-option--active .mp-option-lvl {
+  color: color-mix(in srgb, var(--mp-accent) 55%, var(--text-primary));
+  background: color-mix(in srgb, var(--mp-accent) 14%, transparent);
+}
+
+/* Светлая тема: акцент на светлом фоне даёт ~3.2:1, подмешиваем основной текст. */
+html:not([data-theme="dark"]) .mp-option--active .mp-option-label {
+  color: color-mix(in srgb, var(--mp-accent) 62%, var(--text-primary));
 }
 
 @keyframes mp-status-pulse {
@@ -486,24 +561,9 @@
   50%      { opacity: 1; }
 }
 
-/* Галочка активной опции */
+/* Галочку не показываем: выбор видно по рамке, справа стоит уровень размышлений. */
 .mp-option-check {
-  flex-shrink: 0;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--mp-accent);
-  background: transparent;
-  opacity: 0;
-  transition: opacity .12s;
-}
-
-.mp-option--active .mp-option-check {
-  opacity: 1;
-  background: color-mix(in srgb, var(--mp-accent) 15%, transparent);
+  display: none;
 }
 
 /* ── Мобильный override ──────────────────────── */
@@ -539,4 +599,127 @@
 .tools-panel.tp-on-start,
 .mp-panel.mp-on-start {
   max-height: min(70vh, 340px);
+}
+
+/* ── Глубина размышлений (reasoning) под списком моделей ───────────
+   Секция показывается только у моделей с reasoningLevels из /api/models.
+   Уровни — сегмент из .mp-rsn-chip, активный красится акцентом модели. */
+/* Док секции: прилипает к низу панели, пока список моделей прокручивается. */
+.mp-rsn-dock {
+  position: sticky;
+  bottom: -6px;               /* компенсируем нижний padding панели */
+  z-index: 2;
+  margin: 0 -6px -6px;
+  padding: 0 6px 6px;
+  background: var(--surface);
+  border-radius: 0 0 13px 13px;
+  box-shadow: 0 -6px 12px -8px rgba(0,0,0,.18);
+}
+
+.mp-rsn-sep {
+  height: 1px;
+  margin: 6px 10px;
+  background: var(--border);
+}
+
+.mp-rsn-section {
+  padding: 8px 10px 6px;
+  border-top: 1px solid var(--border);
+}
+
+.mp-rsn-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: .68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  color: var(--text-secondary);
+}
+
+.mp-rsn-for {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: .62rem;
+  letter-spacing: 0;
+  text-transform: none;
+  /* Цвет бейджа смешан с основным текстом темы: контраст >= 4.5:1 в обеих темах. */
+  color: color-mix(in srgb, var(--mp-accent, var(--accent)) 55%, var(--text-primary));
+  background: color-mix(in srgb, var(--mp-accent, var(--accent)) 12%, transparent);
+}
+
+.mp-rsn-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-muted) 10%, transparent);
+  max-width: 100%;
+}
+
+.mp-rsn-seg--full {
+  display: flex;
+  width: 100%;
+}
+
+.mp-rsn-seg--full .mp-rsn-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+}
+
+.mp-rsn-chip {
+  padding: 5px 2px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: .66rem;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background .12s, color .12s;
+}
+
+.mp-rsn-chip:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--mp-accent, var(--accent)) 12%, transparent);
+}
+
+.mp-rsn-chip--on,
+.mp-rsn-chip--on:hover {
+  /* Акцент модели притемнён: белый текст держит контраст >= 4.5:1. */
+  color: #fff;
+  background: color-mix(in srgb, var(--mp-accent, var(--accent)) 72%, #000);
+}
+
+[data-theme="dark"] .mp-rsn-seg {
+  background: color-mix(in srgb, var(--text-muted) 22%, transparent);
+}
+
+.mp-rsn-note {
+  margin-top: 8px;
+  font-size: .66rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.mp-rsn-note b {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+@media (max-width: 480px) {
+  .mp-rsn-chip {
+    padding: 11px 2px;
+    font-size: .72rem;
+  }
 }

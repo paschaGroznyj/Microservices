@@ -1,0 +1,141 @@
+/* Живые области чата (ws-live.js): кольца вокруг скрепки и меню «Прикрепить + Области». */
+
+/* ── кольца ── */
+.attach-btn.ws-clip { position: relative; overflow: visible; }
+.attach-btn.ws-clip > svg:not(.wsr) { width: 13px; height: 13px; position: relative; }
+.attach-btn.ws-clip svg.wsr,
+.wsm .ws .mr svg.wsr {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; transform: rotate(-90deg); overflow: visible;
+}
+.attach-btn.ws-clip svg.wsr { inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); }
+.wsr .tr { fill: none; stroke: color-mix(in srgb, var(--text-muted) 26%, transparent); }
+[data-theme="dark"] .wsr .tr { stroke: color-mix(in srgb, var(--text-muted) 48%, transparent); }
+.wsr .ar { fill: none; stroke-linecap: round; transition: stroke-dasharray .6s ease, stroke .3s; }
+.wsl-ok   { stroke: #2e9a58; color: #2e9a58; }
+.wsl-warn { stroke: #c27c00; color: #b87500; }
+.wsl-hot  { stroke: #e0473c; color: #e0473c; }
+[data-theme="dark"] .wsl-ok   { stroke: #4cc27a; color: #4cc27a; }
+[data-theme="dark"] .wsl-warn { stroke: #f0b43c; color: #f0b43c; }
+[data-theme="dark"] .wsl-hot  { stroke: #ff6a5e; color: #ff6a5e; }
+@keyframes wslHot { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+.wsr .ar.wsl-hot { animation: wslHot 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .wsr .ar.wsl-hot { animation: none; } }
+
+.wsl-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 99px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  color: #fff;
+  background: #2e9a58;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.wsl-badge.wsl-warn { background: #d4900a; }
+.wsl-badge.wsl-hot  { background: #e0473c; }
+[data-theme="dark"] .wsl-badge { color: #0f1725; }
+[data-theme="dark"] .wsl-badge.wsl-ok { background: #4cc27a; }
+
+/* ── меню / шторка ── */
+.wsm-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .32); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 1190; }
+.wsm {
+  position: fixed; z-index: 1191; background: var(--bg); border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg, 0 10px 30px rgba(0, 0, 0, .18)); color: var(--text-primary);
+  opacity: 0; pointer-events: none; transition: opacity .18s, transform .22s ease;
+  display: flex; flex-direction: column; font-size: 14px; line-height: 1.45;
+}
+.wsm.on, .wsm-back.on { opacity: 1; pointer-events: auto; }
+@media (min-width: 769px) {
+  .wsm-back { background: transparent; }
+  .wsm { width: 360px; max-height: min(520px, calc(100vh - 160px)); border-radius: 14px; transform: translateY(6px); }
+  .wsm.on { transform: none; }
+  .wsm .grab { display: none; }
+}
+@media (max-width: 768px) {
+  .wsm { left: 0; right: 0; bottom: 0; max-height: 78vh; border-radius: 18px 18px 0 0; border-left: 0; border-right: 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom); transform: translateY(100%); }
+  .wsm.on { transform: none; }
+}
+.wsm .grab { width: 36px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text-muted) 55%, transparent); margin: 8px auto 2px; flex: none; }
+.wsm .sec { padding: 8px 8px 4px; }
+.wsm .sec:not(.list) { flex: none; }
+.wsm .sec + .sec { border-top: 1px solid var(--border); }
+.wsm .sh {
+  display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 600;
+  color: var(--text-secondary); text-transform: uppercase; letter-spacing: .04em; padding: 4px 8px 6px;
+}
+.wsm .sh small { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.wsm .it {
+  display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; border: 0;
+  background: transparent; color: var(--text-primary); text-align: left; font: inherit; font-size: 13.5px;
+  padding: 8px; border-radius: 10px; cursor: pointer;
+}
+.wsm .it:hover { background: var(--surface2); }
+.wsm .it svg { width: 18px; height: 18px; flex: none; color: var(--text-secondary); }
+.wsm .list { overflow-y: auto; flex: 1; min-height: 0; padding-bottom: 12px; scroll-padding-bottom: 12px; }
+.wsm .ws {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) auto;
+  grid-template-areas: 'mr nm tm' 'mr meta meta' '. storage storage' '. acts acts';
+  gap: 2px 10px; align-items: center; padding: 8px; border-radius: 10px;
+}
+.wsm .ws:hover { background: var(--surface2); }
+.wsm .ws .mr { grid-area: mr; width: 26px; height: 26px; position: relative; align-self: start; margin-top: 2px; }
+.wsm .ws .nm { grid-area: nm; font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.wsm .ws .tm { grid-area: tm; font: 600 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; }
+.wsm .ws.pin .tm { color: var(--text-muted); font-family: inherit; font-weight: 500; }
+.wsm .ws .meta { grid-area: meta; font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wsm .ws .acts { grid-area: acts; display: flex; gap: 6px; margin-top: 4px; }
+.wsm .ws .acts button {
+  border: 1px solid var(--border); background: var(--surface2); color: var(--text-primary);
+  border-radius: 7px; font-size: 11.5px; padding: 2px 7px; cursor: pointer;
+}
+.wsm .ws .acts button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.wsm .ws .acts button:disabled { opacity: .5; cursor: progress; }
+/* Удалить область: иконка без подписи, прижата к правому краю, при наведении как chat-item-dropdown-delete */
+.wsm .ws .acts .wsl-del {
+  margin-left: auto; display: inline-flex; align-items: center; justify-content: center;
+  padding: 2px 5px; color: var(--text-secondary);
+  transition: background .13s, color .13s, border-color .13s;
+}
+.wsm .ws .acts .wsl-del svg { width: 14px; height: 14px; display: block; }
+.wsm .ws .acts .wsl-del:hover:not(:disabled),
+.wsm .ws .acts .wsl-del:focus-visible {
+  border-color: #ef4444;
+  background: #ef4444;
+  color: #fff;
+  outline: none;
+}
+.wsl-pin { position: absolute; inset: 0; display: grid; place-items: center; font-size: 16px; color: var(--text-muted); }
+.wsl-empty { padding: 6px 8px 10px; font-size: 12.5px; color: var(--text-muted); }
+.wsm .foot {
+  flex: none; padding: 8px 16px 12px; font-size: 11.5px; color: var(--text-secondary);
+  border-top: 1px solid var(--border); box-shadow: 0 -6px 12px -8px rgba(0, 0, 0, .25);
+}
+@media (max-width: 768px) {
+  .wsm .it { padding: 12px 10px; font-size: 15px; }
+  .wsm .ws { padding: 10px; }
+  .wsm .ws .acts button { padding: 5px 10px; font-size: 12.5px; }
+  .wsm .foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+}
+
+/* Заполненность учитывает файлы, теневой git и Docker, а не только видимые файлы. */
+.wsm .wsl-storage { grid-area:storage; min-width:0; margin-top:5px; font-size:11px; color:var(--text-secondary); }
+.wsl-storage-label { display:flex; justify-content:space-between; gap:8px; }
+.wsl-storage-track { height:4px; background:color-mix(in srgb,var(--text-primary) 12%,transparent); border-radius:4px; margin-top:5px; overflow:hidden; }
+.wsl-storage-track > span { display:block; height:100%; background:#2e9a58; border-radius:inherit; }
+.wsl-storage.warn .wsl-storage-track > span { background:#d4900a; }
+.wsl-storage.full .wsl-storage-track > span { background:#e0473c; }
+.wsl-storage-note { display:block; margin-top:3px; }
+@media (max-width:768px) {
+  .wsm { border-radius:16px 16px 0 0; }
+  .wsm .grab { margin:6px auto 4px; background:color-mix(in srgb,var(--text-primary) 25%,transparent); }
+  [data-theme="dark"] .wsm { background:#1a1a1a; border-top:1px solid rgba(255,255,255,.08); }
+  [data-theme="dark"] .wsm .grab { background:#5a5a5a; }
+}

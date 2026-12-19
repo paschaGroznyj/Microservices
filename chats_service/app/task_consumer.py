@@ -157,6 +157,7 @@ def build_trigger_payload(rows: list, request_id: str, chat_id: str, owner: dict
         "message_id": f"task-{first}" if len(tasks) == 1 else f"tasks-{request_id}",
         "has_files": False, "files": [],
         "agent_model": owner.get("agent_model"),
+        "reasoning_level": owner.get("reasoning_level"),
         "gateway_target": str(owner.get("gateway_target") or "main").lower(),
         "input_format": "text", "timezone_name": owner.get("timezone_name"),
         "task_trigger": True, "owner_user_id": owner.get("user_id"),
@@ -422,7 +423,8 @@ class TaskConsumer:
 
 
 async def _run():
-    from kafka import KafkaConsumer, KafkaProducer
+    from kafka import KafkaConsumer
+    from app.kafka_pub import SafeProducer
     import redis as redis_sync
     from app.core.config import KAFKA_BROKER
     from app.db.chats_tables import DataBaseChats
@@ -444,10 +446,10 @@ async def _run():
     except Exception as e:
         log.error(f"[tasks] Redis недоступен, побудка ждёт его восстановления: {e}")
         rc = None
-    producer = KafkaProducer(
+    producer = SafeProducer(
         bootstrap_servers=[KAFKA_BROKER],
+        api_version=None,
         value_serializer=lambda v: json.dumps(v, ensure_ascii=False, default=str).encode("utf-8"),
-        key_serializer=lambda k: str(k).encode("utf-8"),
     )
     consumer = KafkaConsumer(
         TASK_EVENTS_TOPIC, bootstrap_servers=[KAFKA_BROKER], group_id="chats-task-consumer",

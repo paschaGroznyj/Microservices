@@ -827,10 +827,11 @@ async def _consume_apikey(info: dict) -> bool:
         except Exception:
             deleted = False
     value = (info.get("text") or "").strip()
-    ok, err = (await apikeys_ui.save(CHATS_SERVICE_URL, chat_id, value)) if value else (False, "Пустой ключ")
-    log.info(f"[apikeys] set chat={chat_id} ok={ok} msg_deleted={deleted}")
+    provider = apikeys_ui.norm_provider(flag) or apikeys_ui.PROVIDER
+    ok, err = (await apikeys_ui.save(CHATS_SERVICE_URL, chat_id, value, provider)) if value else (False, "Пустой ключ")
+    log.info(f"[apikeys] set chat={chat_id} provider={provider} ok={ok} msg_deleted={deleted}")
     item, st_err = await apikeys_ui.fetch_status(CHATS_SERVICE_URL, chat_id)
-    note = "✅ Ключ сохранён." if ok else f"❌ Не сохранён: {apikeys_ui._md(err or 'ошибка')}"
+    note = apikeys_ui.saved_note(provider, ok, err)
     if not deleted:
         note += "\n\nНе получилось удалить сообщение с ключом, удали его вручную."
     if client is not None:
@@ -1055,35 +1056,38 @@ async def handle_callback(update: dict) -> None:
             await ack()
             await _show_keys()
             return
-        if data == "max:keys:set":
+        if data == "max:keys:set" or data.startswith("max:keys:set:"):
+            prov = apikeys_ui.norm_provider(data[len("max:keys:set:"):] if data.startswith("max:keys:set:") else None)
             try:
                 r = await get_redis()
-                await r.set(_k_apikey(chat_id, user_id), apikeys_ui.PROVIDER, ex=apikeys_ui.AWAIT_TTL)
+                await r.set(_k_apikey(chat_id, user_id), prov, ex=apikeys_ui.AWAIT_TTL)
             except Exception:
                 await ack("Redis недоступен, попробуй позже")
                 return
             await ack()
             if message_id:
                 try:
-                    await client.edit_message(message_id, apikeys_ui.await_text(),
+                    await client.edit_message(message_id, apikeys_ui.await_text(prov),
                                               attachments=keyboard([[_btn("Отмена", "max:keys:cancel")]]),
                                               fmt=None)
                 except Exception:
                     pass
             return
-        if data == "max:keys:del":
+        if data == "max:keys:del" or data.startswith("max:keys:del:"):
+            prov = apikeys_ui.norm_provider(data[len("max:keys:del:"):] if data.startswith("max:keys:del:") else None)
             await ack()
             if message_id:
                 try:
                     await client.edit_message(
-                        message_id, "Удалить ключ RouterAPI? Он удалится и из профиля AuGent.",
-                        attachments=keyboard([[_btn("Да, удалить", "max:keys:delok")],
+                        message_id, apikeys_ui.delete_question(prov),
+                        attachments=keyboard([[_btn("Да, удалить", f"max:keys:delok:{prov}")],
                                               [_btn("Отмена", "max:menu:keys")]]), fmt=None)
                 except Exception:
                     pass
             return
-        if data == "max:keys:delok":
-            ok = await apikeys_ui.delete(CHATS_SERVICE_URL, chat_id)
+        if data == "max:keys:delok" or data.startswith("max:keys:delok:"):
+            prov = apikeys_ui.norm_provider(data[len("max:keys:delok:"):] if data.startswith("max:keys:delok:") else None)
+            ok = await apikeys_ui.delete(CHATS_SERVICE_URL, chat_id, prov)
             await ack("Ключ удалён" if ok else "Не удалось удалить")
             await _show_keys()
             return

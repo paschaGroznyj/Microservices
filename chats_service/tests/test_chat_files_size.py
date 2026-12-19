@@ -136,5 +136,5 @@ def test_add_message_writes_type_query():
         asyncio.run(db.add_message(user_id=56, message="hi", chat_id="c1", is_from_bot=False,
                                    message_id="m1", type_query=given))
         kind, sql, args = next(e for e in db.pool.log if "INSERT INTO chats" in e[1])
-        assert "type_query" in sql and "$15" in sql
-        assert args[-1] == saved
+        assert "type_query" in sql and "$14, $15, $16, $17::jsonb" in sql
+        assert args[14] == saved

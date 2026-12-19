@@ -7,9 +7,9 @@
   if (!mount) return;
 
   const PROVIDERS = {
-    cloudru:  { label: 'Cloud.ru', sub: 'Модели агента за счёт вашего ключа. Без него запросы идут через общий ключ',
+    cloudru:  { label: 'Cloud.ru', sub: 'Личный ключ для работы с моделями агента',
                 ph: 'Ключ API Foundation Models', max: 512, link: 'https://console.cloud.ru',
-                delWarn: 'Запросы к моделям пойдут через общий ключ.' },
+                delWarn: 'Без ключа доступ к моделям будет ограничен после пробных запросов.' },
     routerai: { label: 'RouterAPI', sub: 'Видео, речь и музыка за счёт вашего ключа',
                 ph: 'sk-…', max: 256, link: 'https://routerai.ru',
                 delWarn: 'Генерация видео и аудио перестанет работать.' },
@@ -136,5 +136,32 @@
 
   // Профиль открывается кнопкой #profile-btn — подтягиваем свежие даты при каждом открытии.
   document.addEventListener('click', (e) => { if (e.target.closest('#profile-btn')) load(); });
-  load();
+  let navigating = false;
+  async function openCloudKey() {
+    if (navigating) return;
+    navigating = true;
+    try {
+      window.openProfileSection('keys');
+      await load();
+      editing = 'cloudru';
+      render();
+      const row = mount.querySelector('.us-row[data-p="cloudru"]');
+      if (!row) return;
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      row.scrollIntoView({ block: 'center', behavior: reduced ? 'instant' : 'smooth' });
+      row.classList.add('us-row--target');
+      row.querySelector('input')?.focus({ preventScroll: true });
+      setTimeout(() => row.classList.remove('us-row--target'), 1800);
+    } finally { navigating = false; }
+  }
+  document.addEventListener('click', (e) => {
+    const link = e.target.closest('a[href]');
+    if (!link || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const url = new URL(link.href, location.href);
+    if (url.origin !== location.origin || url.pathname !== '/' || url.hash !== '#profile-cloudru') return;
+    e.preventDefault();
+    openCloudKey();
+  });
+  if (location.hash === '#profile-cloudru') openCloudKey();
+  else load();
 })();

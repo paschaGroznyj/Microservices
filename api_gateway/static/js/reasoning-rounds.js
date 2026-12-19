@@ -255,6 +255,8 @@
     }
     function filesPanel(m, x) {
         var fs = x.files, list = fs.list || [], out = '';
+        // Версия файла после этого шага (теневой снимок), а не живой файл области.
+        var ver = { rid: fs.rid || m.rid, cid: x.id };
         // «и ещё N»: полный список шага берём из того же GET /ws_diff/step, что и patch.
         var full = m.fm[x.id] && stepCache[(fs.rid || m.rid) + '|' + x.id];
         if (full && full.st === 'ok' && full.files.length > list.length) {
@@ -270,13 +272,14 @@
             var side = live && it.b && W && W.kindOf ? W.kindOf(p) : null;
             if (side) open = false;
             out += '<div class="rg-fp is-' + badge + (open ? ' is-open' : '') + (side ? ' is-side' : '') + '" role="button" tabindex="0"' +
-                (side ? ' aria-haspopup="dialog" data-side="' + side + '" data-ws="' + esc(it.ws) + '"' : ' aria-expanded="' + open + '"') +
+                (side ? ' aria-haspopup="dialog" data-side="' + side + '" data-ws="' + esc(it.ws) + '"' +
+                    (ver.rid ? ' data-rid="' + esc(ver.rid) + '"' : '') : ' aria-expanded="' + open + '"') +
                 ' data-p="' + esc(p) + '" title="' + esc(p) + '">' + IC.chev +
                 '<span class="rg-fb">' + badge + '</span>' +
                 '<span class="rg-fpn"><span class="rg-fdir"><bdi>' + esc(cut >= 0 ? p.slice(0, cut + 1) : '') + '</bdi></span>' +
                 '<span class="rg-fname">' + esc(p.slice(cut + 1)) + '</span></span>' +
                 (it.b ? '<span class="rg-fbin">бинарный</span>' : statHtml(+it.a || 0, +it.d || 0)) +
-                (live && W && W.rawUrl ? '<a class="rg-fo rg-fdl" href="' + esc(W.rawUrl(it.ws, p, 1)) + '" download="' + esc(p.slice(cut + 1)) + '" title="Скачать" aria-label="Скачать">' + IC.dl + '</a>' : '') +
+                (live && W && W.rawUrl ? '<a class="rg-fo rg-fdl" href="' + esc(W.rawUrl(it.ws, p, 1, ver)) + '" download="' + esc(p.slice(cut + 1)) + '" title="Скачать" aria-label="Скачать">' + IC.dl + '</a>' : '') +
                 (live ? '<button class="rg-fo" type="button" data-ws="' + esc(it.ws) + '" title="Открыть в редакторе" aria-label="Открыть в редакторе">' + IC.ext + '</button>' : '<span class="rg-fo-sp" aria-hidden="true"></span>') + '</div>' +
                 (open ? '<div class="rg-fx" data-p="' + esc(p) + '"></div>' : '');
         });
@@ -646,11 +649,15 @@
                 if (x.files && x.files.rid) rid = rid || x.files.rid;
                 var e = { k: 'tool', id: x.id || ('h' + k), slot: x.slot || 'other', label: x.label || 'Инструмент',
                     t: t, gap: null, t1: t + ms, ms: ms, ts: t, ok: x.ok !== false, hist: true };
+                // Вызов прерван остановкой хода: то же, что в live-режиме ставит applyFlow по done ok:false.
+                if (x.stopped) { e.stopped = true; e.ok = null; }
                 if (x.files && typeof x.files === 'object' && +x.files.n > 0) e.files = x.files;
                 if (x.task) e.task = String(x.task);
                 m.ev.push(e);
                 wallMs = Math.max(wallMs, t + ms);
             });
+            // Ход, остановленный пользователем: ветка закрывается ⊗ (как в live по done ok:false).
+            if (steps.some(function (x) { return x.stopped; })) m.stop = wallMs || 1;
             m.rid = rid; m.chat = opts.chat != null ? opts.chat : null;
             var wrap = document.createElement('div');
             wrap.className = 'reasoning-block reasoning-collapsed';
@@ -690,7 +697,8 @@
     function openSide(fp) {
         var W = window.WsDiff, ws = fp.getAttribute('data-ws'), p = fp.getAttribute('data-p'), kind = fp.getAttribute('data-side');
         if (!W || !W.rawUrl || !ws || !p) return;
-        var url = W.rawUrl(ws, p), dl = W.rawUrl(ws, p, 1), name = p.split('/').pop();
+        var row = fp.closest('.rg-r'), ver = { rid: fp.getAttribute('data-rid'), cid: row && row.getAttribute('data-cid') };
+        var url = W.rawUrl(ws, p, 0, ver), dl = W.rawUrl(ws, p, 1, ver), name = p.split('/').pop();
         var app = window.__catchpmApp, FT = window.FileTiles;
         if ((kind === 'image' || kind === 'video') && app && app._openMediaLightbox) {
             app._openMediaLightbox([{ isVideo: kind === 'video', url: url, dlUrl: dl, name: name, imageKey: null }], 0);

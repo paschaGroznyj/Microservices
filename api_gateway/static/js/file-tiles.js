@@ -404,13 +404,22 @@
     const PV_TEXT = new Set(['txt', 'log', 'text', 'rst', 'tex', 'srt', 'vtt', 'gitignore', 'editorconfig']);
     const PV_MAX_BYTES = 2 * 1024 * 1024;
     const PV_PDF_MAX_BYTES = 60 * 1024 * 1024;
+    // Офисные форматы: файл целиком, рендер в браузере (office-preview.js, библиотеки лениво).
+    const PV_OFFICE = { docx: 'docx', docm: 'docx', xlsx: 'xlsx', xlsm: 'xlsx', pptx: 'pptx', pptm: 'pptx' };
+    const PV_OFFICE_MIME = {
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+    };
+    const PV_OFFICE_MAX_BYTES = 30 * 1024 * 1024;
+    const isOffice = (type) => type === 'docx' || type === 'xlsx' || type === 'pptx';
     // Ноутбук с картинками весит мегабайты из-за base64 в outputs, обрезанный JSON не разбирается.
     const PV_MAX_BYTES_EXT = { ipynb: 25 * 1024 * 1024 };
     const pvMaxBytes = (name) => PV_MAX_BYTES_EXT[extOf(name)] || PV_MAX_BYTES;
     const PV_HL_MAX = 200 * 1024;
     const PV_CSV_ROWS = 500;
 
-    // Тип превью файла: md | json | csv | html | code | text | null (рендерить нечего).
+    // Тип превью файла: pdf | docx | xlsx | pptx | md | json | csv | html | code | text | null (рендерить нечего).
     function previewTypeOf(name, mime) {
         const n = String(name || '').toLowerCase();
         const base = n.split('/').pop();
@@ -419,6 +428,10 @@
         if (!ext && base.startsWith('.')) ext = base.slice(1);
         const m = String(mime || '').toLowerCase();
         if ((ext === 'pdf' || m === 'application/pdf') && window.TPView) return 'pdf';
+        if (window.OfficePreview) {
+            const off = PV_OFFICE[ext] || (!ext && PV_OFFICE_MIME[m]);
+            if (off) return off;
+        }
         if (PV_MD.has(ext)) return 'md';
         if (PV_JSON.has(ext)) return 'json';
         if (PV_CSV.has(ext)) return 'csv';
@@ -495,6 +508,7 @@
     function fileMeta() {
         const size = fmtSize(FP.totalSize);
         if (FP.type === 'pdf') return [FP.pages ? `${FP.pages} стр.` : '', size].filter(Boolean).join(' · ');
+        if (isOffice(FP.type)) return [FP.officeMeta || '', size].filter(Boolean).join(' · ');
         if (FP.type === 'html') return size;
         // JSON показывается отформатированным: число строк исходника (часто 1) только путает
         if (FP.type === 'json') return size;
@@ -542,8 +556,9 @@
         const wasTextChip = !!FP.textChip;
         FP.token++;
         FP.tile = null; FP.type = null; FP.text = ''; FP.loaded = false;
-        FP.textChip = null; FP.textMode = 'raw'; FP.pages = 0;
+        FP.textChip = null; FP.textMode = 'raw'; FP.pages = 0; FP.officeMeta = '';
         TPV()?.closePdf();
+        window.OfficePreview?.close();
         emitFp('exit');
         if (!wasFile && !wasTextChip) return;
         const tok = FP.token;
@@ -645,8 +660,9 @@
         const tok = ++FP.token;
         FP.tile = t; FP.type = type; FP.text = ''; FP.loaded = false;
         FP.textChip = null; FP.textMode = 'raw';
-        FP.truncated = false; FP.totalSize = 0; FP.name = t.dataset.name || 'файл'; FP.pages = 0;
+        FP.truncated = false; FP.totalSize = 0; FP.name = t.dataset.name || 'файл'; FP.pages = 0; FP.officeMeta = '';
         TPV()?.closePdf();
+        window.OfficePreview?.close();
         t.classList.add('is-preview-open');
 
         panel.classList.add('text-preview-panel--file');
@@ -660,7 +676,7 @@
         render.hidden = true; render.innerHTML = '';
         body.hidden = false; body.classList.remove('is-code');
         const SK = window.Skeleton;
-        if (SK) body.innerHTML = type === 'pdf' ? SK.pdf() : (type === 'md' || type === 'html') ? SK.doc() : SK.code();
+        if (SK) body.innerHTML = (type === 'pdf' || type === 'docx' || type === 'pptx') ? SK.pdf() : (type === 'md' || type === 'html' || type === 'xlsx') ? SK.doc() : SK.code();
         else body.textContent = 'Загружаю…';
         setNote('');
         panel.inert = false;
@@ -669,6 +685,7 @@
         emitFp('open');
 
         if (type === 'pdf') return openPdfPreview(t, tok);
+        if (isOffice(type)) return openOfficePreview(t, tok, type);
 
         let text = '';
         const maxBytes = pvMaxBytes(FP.name);
@@ -759,6 +776,69 @@
         return true;
     }
 
+    // DOCX / XLSX / PPTX: файл целиком, рендер в office-preview.js (библиотеки грузятся здесь, при первом открытии).
+    async function openOfficePreview(t, tok, type) {
+        const { body, render } = pvEls();
+        const fail = (msg) => {
+            if (tok !== FP.token) return true;
+            window.OfficePreview?.close();
+            body.hidden = false; body.textContent = '';
+            render.hidden = true; render.innerHTML = '';
+            setNote(msg, true);
+            return true;
+        };
+        const OP = window.OfficePreview;
+        // Библиотеку начинаем грузить параллельно со скачиванием файла.
+        const libP = OP.load(type).catch((err) => err);
+        let buf;
+        try {
+            const src = pvSource(t);
+            let blob = src.blob || null;
+            if (!blob) {
+                if (!src.url) throw new Error('нет ссылки на файл');
+                const r = await fetch(src.url, { credentials: 'same-origin' });
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                const len = Number(r.headers.get('Content-Length') || 0);
+                if (len > PV_OFFICE_MAX_BYTES) throw new Error(`файл больше ${fmtSize(PV_OFFICE_MAX_BYTES)}, скачайте его`);
+                blob = await r.blob();
+            }
+            if (blob.size > PV_OFFICE_MAX_BYTES) throw new Error(`файл больше ${fmtSize(PV_OFFICE_MAX_BYTES)}, скачайте его`);
+            FP.totalSize = blob.size;
+            buf = await blob.arrayBuffer();
+        } catch (err) {
+            return fail(`Не удалось загрузить файл: ${err && err.message ? err.message : err}`);
+        }
+        if (tok !== FP.token) return true;
+        const libErr = await libP;
+        if (tok !== FP.token) return true;
+        if (libErr instanceof Error) return fail(`Не удалось загрузить просмотрщик: ${libErr.message}`);
+        syncHead();
+        const name = { docx: 'Документ', xlsx: 'Таблица', pptx: 'Презентация' }[type];
+        let res;
+        try {
+            // Render должен быть видимым до разбора: страницы меряются по реальной ширине панели.
+            // Скелетон переносим в него, пока библиотека не заменит содержимое.
+            render.className = 'text-preview-body text-preview-render text-preview-render--office';
+            render.innerHTML = body.innerHTML;
+            body.hidden = true; body.textContent = '';
+            render.hidden = false;
+            res = await OP[type](render, buf, { onNote: (text) => { if (tok === FP.token) setNote(text); } });
+        } catch (err) {
+            return fail(`${name} не открылся: ${err && err.message ? err.message : err}`);
+        }
+        if (tok !== FP.token || !res) return true;
+        body.hidden = true; body.textContent = '';
+        render.hidden = false;
+        const pl = TPV()?.plural || ((n, a, b, c) => c);
+        if (type === 'docx') FP.officeMeta = `${res.pages} стр.`;
+        if (type === 'pptx') FP.officeMeta = `${res.slides} ${pl(res.slides, 'слайд', 'слайда', 'слайдов')}`;
+        if (type === 'xlsx') FP.officeMeta = `${res.sheets} ${pl(res.sheets, 'лист', 'листа', 'листов')}`;
+        FP.loaded = true;
+        syncHead();
+        emitFp('loaded');
+        return true;
+    }
+
     function curMode() {
         if (!PV_HAS_RENDER.has(FP.type)) return 'preview';
         return FP.modePref[FP.type] || 'preview';
@@ -777,7 +857,7 @@
     function renderFilePreview() {
         const { body, render } = pvEls();
         if (!FP.loaded || !body || !render) return;
-        if (FP.type === 'pdf') return; // PDF рисует TPView.pdf, перерисовка не нужна
+        if (FP.type === 'pdf' || isOffice(FP.type)) return; // PDF и офисные файлы рисуются один раз при открытии
         const mode = curMode();
         syncModeBtns();
         const sizeNote = FP.truncated

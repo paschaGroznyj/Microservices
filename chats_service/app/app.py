@@ -7,9 +7,10 @@ import asyncio
 import asyncpg
 from fastapi import FastAPI, Header, Query
 from app.kafka_pub import SafeProducer, PayloadTooLarge
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Literal
 from app.db.chats_tables import DataBaseChats
+from app.core.mini_agents import MiniAgentType, validate_mini_agent
 from fastapi import Depends, HTTPException, Request, status
 from app.chat_owner import ChatOwnerConflict
 from jose import JWTError, jwt
@@ -1293,6 +1294,8 @@ async def get_chat_messages(
         )
         return {
             "chat_id": chat_id,
+            "mini_agent_type": result.get("mini_agent_type"),
+            "mini_agent_name": result.get("mini_agent_name"),
             "total": len(messages),
             "total_count": result["total_count"],
             "has_more": result["has_more"],
@@ -1342,7 +1345,40 @@ class ChatSidebarAction(BaseModel):
 class ChatRenameAction(BaseModel):
     chat_id: str
     user_id: int
-    new_title: str
+    new_title: str = Field(min_length=1, max_length=200)
+
+
+class ChatMiniAgentAction(ChatSidebarAction):
+    mini_agent_type: MiniAgentType | None = None
+    mini_agent_name: str | None = None
+
+    @field_validator("mini_agent_type", "mini_agent_name", mode="before")
+    @classmethod
+    def validate_identity_field(cls, value, info):
+        if value is None:
+            raise ValueError("Identity fields cannot be null")
+        validate_mini_agent(**{info.field_name: value})
+        return value
+
+    @model_validator(mode="after")
+    def require_identity_field(self):
+        if self.mini_agent_type is None and self.mini_agent_name is None:
+            raise ValueError("At least one mini-agent field is required")
+        return self
+
+
+class ChatCreateAction(BaseModel):
+    user_id: int
+    type_agent: str = Field(default="pm", min_length=1, max_length=100)
+    # Legacy messenger callers omit this and must retain UUID-only allocation.
+    gateway_target: Literal["main", "sigma", "telegram", "max", "mobile"] | None = None
+
+    @field_validator("user_id")
+    @classmethod
+    def real_owner(cls, value):
+        if value == -1:
+            raise ValueError("A real owner is required")
+        return value
 
 
 class ChatFavoriteAction(BaseModel):
@@ -1386,8 +1422,11 @@ async def get_user_chats_page(
 @app.post("/chat/delete")
 async def delete_chat(action: ChatSidebarAction):
     try:
-        await db.mark_chat_deleted(action.chat_id, action.user_id)
+        if not await db.mark_chat_deleted(action.chat_id, action.user_id):
+            raise HTTPException(status_code=404, detail="Chat not found")
         return {"ok": True}
+    except HTTPException:
+        raise
     except Exception as e:
         logging.error(f"Ошибка удаления чата {action.chat_id}: {e}")
         raise HTTPException(status_code=500, detail="Не удалось пометить чат на удаление")
@@ -1399,7 +1438,8 @@ async def rename_chat(action: ChatRenameAction):
         new_title = (action.new_title or "").strip()
         if not new_title:
             raise HTTPException(status_code=400, detail="new_title required")
-        await db.rename_chat(action.chat_id, action.user_id, new_title)
+        if not await db.rename_chat(action.chat_id, action.user_id, new_title):
+            raise HTTPException(status_code=404, detail="Chat not found")
         return {"ok": True}
     except HTTPException:
         raise
@@ -1411,8 +1451,11 @@ async def rename_chat(action: ChatRenameAction):
 @app.post("/chat/favorite")
 async def favorite_chat(action: ChatFavoriteAction):
     try:
-        await db.set_chat_favorite(action.chat_id, action.user_id, action.is_favorite)
+        if not await db.set_chat_favorite(action.chat_id, action.user_id, action.is_favorite):
+            raise HTTPException(status_code=404, detail="Chat not found")
         return {"ok": True}
+    except HTTPException:
+        raise
     except Exception as e:
         logging.error(f"Ошибка избранного для чата {action.chat_id}: {e}")
         raise HTTPException(status_code=500, detail="Не удалось обновить избранное")
@@ -1448,9 +1491,23 @@ async def fork_chat(action: ChatForkAction):
     return {"ok": True, **res}
 
 
+@app.post("/chat/mini-agent")
+async def update_chat_mini_agent(action: ChatMiniAgentAction):
+    result = await db.update_chat_mini_agent(
+        action.chat_id, action.user_id, action.mini_agent_type, action.mini_agent_name,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return result
+
+
 @app.post("/chat/new")
-async def create_chat(request: Request):
-    return {"chat_id": str(uuid.uuid4())}
+async def create_chat(action: ChatCreateAction):
+    chat_id = str(uuid.uuid4())
+    if action.gateway_target not in ("main", "sigma"):
+        # Session IDs for TG/MAX are externally scoped; do not manufacture a web owner.
+        return {"chat_id": chat_id}
+    return await db.allocate_chat(chat_id, action.user_id, action.type_agent)
 
 
 @app.get("/chats/{chat_id}/poll_answers")

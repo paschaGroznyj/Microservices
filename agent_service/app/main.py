@@ -412,7 +412,9 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                     except Exception as _bridge_err:
                         logging.error(f"[mobile] ошибка озвучки/отправки мостика: {_bridge_err}")
 
+                mini_agent_name = await db.get_mini_agent_name(chat_id, user_id, loop_tick=loop_tick)
                 response = await agent.process_query(user_input=message,
+                                                mini_agent_name=mini_agent_name,
                                                 request_id=request_id, user_id=user_id,
                                                 chat_id=chat_id, database=db, selected_tools=selected_tools,
                                                 context_size=context_size,
@@ -430,7 +432,9 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                 response["agent_model"] = get_real_model_name("lite")
                 response_text = lite_raw
         elif type_query == "model":
+            mini_agent_name = await db.get_mini_agent_name(chat_id, user_id, loop_tick=loop_tick)
             response = await llmodel.process_query(user_input=message,
+                                            mini_agent_name=mini_agent_name,
                                             request_id=request_id, user_id=user_id,
                                             chat_id=chat_id, agent_model=agent_model,
                                             context_size=context_size,
@@ -439,7 +443,9 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                                             timezone_name=client_tz_name)
             response_text = response["message"]
         else:
+            mini_agent_name = await db.get_mini_agent_name(chat_id, user_id, loop_tick=loop_tick)
             response = await agent.process_query(user_input=message,
+                                            mini_agent_name=mini_agent_name,
                                             request_id=request_id, user_id=user_id,
                                             chat_id=chat_id, database=db, selected_tools=selected_tools,
                                             context_size=context_size,

@@ -1937,7 +1937,8 @@ async def create_new_chat(request: Request):
     try:
         response = await app.state.http_client.post(
             f"{SERVICES['chats']['url']}/chat/new",
-            json={"user_id": user["user_id"], "type_agent": type_agent}
+            json={"user_id": user["user_id"], "type_agent": type_agent,
+                "gateway_target": "main"}
         )
 
         await _remember_created_chat(user["username"], response)
@@ -2458,3 +2459,10 @@ from gw_shared import avatars_gw as _avatars_gw
 _avatars_gw.bind(get_client=lambda: app.state.http_client, chats_url=SERVICES['chats']['url'],
                  get_user=get_current_user)
 app.include_router(_avatars_gw.router)
+
+
+# Persistent mini-agent identity; shared by the main and Sigma gateways.
+from gw_shared import mini_agents_gw as _mini_agents_gw
+_mini_agents_gw.bind(get_client=lambda: app.state.http_client,
+                     get_user=get_current_user, chats_url=SERVICES['chats']['url'])
+app.include_router(_mini_agents_gw.router)

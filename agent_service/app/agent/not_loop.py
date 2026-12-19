@@ -29,6 +29,7 @@ from .core.agent_provider import get_model_spec, get_real_model_name, resolve_mo
 from .core.content_stream import ContentStreamRouter
 from .core.reasoning_clean import ReasoningCleaner, clean_reasoning
 from .core.token_calibration import CALIBRATOR
+from .common.mini_agent import mini_agent_system_line
 from .common.trace_budget import attach_traces
 from .prompts.system_prompt import DEFAULT_AGENT_IDENTITY, INTERACTIVE_POLL_GUIDANCE
 from .title_generator import generate_chat_title, is_first_turn
@@ -145,11 +146,15 @@ class LLModel:
         return datetime.now(tz).strftime("%d.%m.%Y %H:%M, %A") + f" ({tz.key})"
 
     async def build_messages(self, user_input: str, chat_id, context_size: str | None,
-                             timezone_name: str | None, model_tag: str | None = None) -> List[BaseMessage]:
+                             timezone_name: str | None, model_tag: str | None = None,
+                             mini_agent_name: str | None = None) -> List[BaseMessage]:
         max_tokens = MODEL_CONTEXT_TOKENS.get(context_size or "medium", MODEL_CONTEXT_TOKENS["medium"])
         history = await self._history(chat_id, max_tokens, model_tag, tz=user_tzinfo(timezone_name))
+        system_content = MODEL_SYSTEM_PROMPT
+        if name_line := mini_agent_system_line(mini_agent_name):
+            system_content += "\n" + name_line
         return [
-            SystemMessage(content=MODEL_SYSTEM_PROMPT),
+            SystemMessage(content=system_content),
             SystemMessage(content=(
                 f"🕒 ТЕКУЩИЙ КОНТЕКСТ:\nCurrent date and time: {self._now(timezone_name)}\n{HISTORY_TIME_NOTE}"
             )),
@@ -169,6 +174,7 @@ class LLModel:
         gateway_target: str = "main",
         timezone_name: str | None = None,
         reasoning_level: str | None = None,
+        mini_agent_name: str | None = None,
         **_ignored,
     ) -> Dict[str, Any]:
         from .event_loop import _astream_collect, media_key_owner  # ленивый импорт: без цикла модулей
@@ -196,7 +202,10 @@ class LLModel:
             tag = resolve_model_tag(agent_model, agent.AGENT_MODELS)
             llm = agent.AGENT_MODELS[tag]
             real_model = get_real_model_name(llm)
-            messages = await self.build_messages(user_input, chat_id, context_size, timezone_name, model_tag=tag)
+            messages = await self.build_messages(
+                user_input, chat_id, context_size, timezone_name, model_tag=tag,
+                mini_agent_name=mini_agent_name,
+            )
             logger.info(
                 f"[model] type_query=model chat={chat_id} model={tag} ({real_model}) "
                 f"messages={len(messages)}"

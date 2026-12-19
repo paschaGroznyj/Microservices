@@ -21,21 +21,77 @@ from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_openai import ChatOpenAI
 
 REASONING_KEYS = ("reasoning_content", "reasoning")
+# Cloud.ru/OpenAI-compatible gateways have used several wire shapes for GPT
+# reasoning.  Keep these separate from ordinary answer content: only blocks with
+# an explicit reasoning/thinking type are accepted from the content area.
+_STRUCTURED_REASONING_KEYS = ("reasoning_summary", "reasoning_details", "thinking")
+_REASONING_BLOCK_TYPES = {
+    "reasoning", "thinking", "redacted_thinking", "reasoning_summary",
+    "reasoning_detail", "reasoning.text", "reasoning_text", "reasoning_content",
+    "thinking_text", "summary", "summary_text",
+}
+
+
+def _structured_text(value: Any) -> str:
+    """Flatten text-bearing values used by reasoning/summary blocks."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "".join(_structured_text(item) for item in value)
+    if isinstance(value, dict):
+        # Do not stringify arbitrary dictionaries: signatures/metadata must not
+        # leak into the visible reasoning stream.
+        for key in ("text", "thinking", "reasoning", "reasoning_content", "summary_text"):
+            if key in value:
+                text = _structured_text(value[key])
+                if text:
+                    return text
+        for key in ("summary", "details", "content", "parts"):
+            if key in value:
+                text = _structured_text(value[key])
+                if text:
+                    return text
+    return ""
+
+
+def _reasoning_from_value(value: Any) -> str:
+    """Extract reasoning from a known reasoning field or typed content block."""
+    if isinstance(value, dict):
+        block_type = str(value.get("type") or "").strip().lower()
+        if block_type and block_type not in _REASONING_BLOCK_TYPES:
+            return ""
+        return _structured_text(value)
+    return _structured_text(value)
+
+
+def _reasoning_from_delta(delta: dict) -> str:
+    for key in REASONING_KEYS + _STRUCTURED_REASONING_KEYS:
+        if key in delta:
+            text = _reasoning_from_value(delta[key])
+            if text:
+                return text
+    # Some gateways put typed reasoning blocks under the otherwise normal
+    # content key.  Ordinary {type: text} answer blocks are deliberately ignored.
+    content = delta.get("content")
+    if isinstance(content, list):
+        text = "".join(
+            _reasoning_from_value(block)
+            for block in content
+            if isinstance(block, dict)
+            and str(block.get("type") or "").strip().lower() in _REASONING_BLOCK_TYPES
+        )
+        if text:
+            return text
+    return ""
 
 
 def delta_reasoning(chunk: dict) -> str:
-    """Текст рассуждения из одного SSE-чанка или пустая строка."""
+    """Текст рассуждения из одного SSE-чанка, включая structured blocks."""
     choices = chunk.get("choices") or (chunk.get("chunk") or {}).get("choices") or []
     if not choices:
         return ""
     delta = choices[0].get("delta") or {}
-    for key in REASONING_KEYS:
-        val = delta.get(key)
-        if isinstance(val, str) and val:
-            # без чистки: strip() на чанке съедает пробелы и переносы на стыках;
-            # markdown снимает ReasoningCleaner в event_loop на склеенном тексте
-            return val
-    return ""
+    return _reasoning_from_delta(delta)
 
 
 def include_cached_in_prompt(usage: Any) -> Any:
@@ -81,7 +137,19 @@ class ChatOpenAIWithReasoning(ChatOpenAI):
         result = super()._create_chat_result(data, generation_info)
         for gen, choice in zip(result.generations, data.get("choices") or []):
             msg = (choice or {}).get("message") or {}
-            text = next((msg[k] for k in REASONING_KEYS if isinstance(msg.get(k), str) and msg[k]), "")
+            text = ""
+            for key in REASONING_KEYS + _STRUCTURED_REASONING_KEYS:
+                if key in msg:
+                    text = _reasoning_from_value(msg[key])
+                    if text:
+                        break
+            if not text and isinstance(msg.get("content"), list):
+                text = "".join(
+                    _reasoning_from_value(block)
+                    for block in msg["content"]
+                    if isinstance(block, dict)
+                    and str(block.get("type") or "").strip().lower() in _REASONING_BLOCK_TYPES
+                )
             if text and isinstance(gen.message, AIMessage):
                 gen.message.additional_kwargs["reasoning_content"] = text
         return result

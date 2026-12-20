@@ -650,3 +650,42 @@ def test_service_initializer_does_not_apply_mini_agent_schema():
                 "WHERE n.nspname=current_schema() AND p.proname LIKE 'chat_mini_agent_%'"
             )
     asyncio.run(isolated(scenario))
+
+
+def test_allocate_client_chat_id_is_idempotent_and_owner_guarded():
+    from app.chat_owner import ChatOwnerConflict
+
+    async def scenario(db, pool):
+        await pool.execute(MANUAL_SQL)
+        first = await db.allocate_chat('client-1', 7, mini_agent_type='teal', mini_agent_name='VegaLux')
+        assert identity(first) == ('teal', 'VegaLux')
+        # Ретрай того же владельца возвращает сохранённую личность, а не новую.
+        again = await db.allocate_chat('client-1', 7, mini_agent_type='pink', mini_agent_name='NyxZen')
+        assert identity(again) == ('teal', 'VegaLux')
+        assert await pool.fetchval("SELECT count(*) FROM chat_types_agent WHERE chat_id='client-1'") == 1
+        # Без предложенной личности её заполняет триггер.
+        identity(await db.allocate_chat('client-2', 7))
+        # Сообщения владельца и бота уже есть (поздний ретрай) — это всё ещё его чат.
+        await pool.execute("""INSERT INTO chats(user_id,chat_id,message_text) VALUES
+            (7,'with-msg','hi'), (-1,'with-msg','answer'), (8,'foreign-msg','x')""")
+        assert identity(await db.allocate_chat('with-msg', 7, mini_agent_type='blue',
+                                               mini_agent_name='ExaAeon')) == ('blue', 'ExaAeon')
+        # Чужой chat_id занять нельзя ни через chat_types_agent/meta, ни через chats.
+        for cid, uid in (('client-1', 8), ('foreign-msg', 7)):
+            with pytest.raises(ChatOwnerConflict):
+                await db.allocate_chat(cid, uid, mini_agent_type='mint', mini_agent_name='AstraIon')
+        assert not await pool.fetchval("SELECT 1 FROM chat_types_agent WHERE chat_id='client-1' AND user_id=8")
+        assert not await pool.fetchval("SELECT 1 FROM chat_sidebar_meta WHERE chat_id='foreign-msg'")
+        # Удалённый чат повторной аллокацией не воскрешается.
+        assert await db.mark_chat_deleted('client-1', 7)
+        with pytest.raises(ChatOwnerConflict):
+            await db.allocate_chat('client-1', 7)
+        # Параллельные ретраи дают одну строку и одну личность.
+        results = await asyncio.gather(*(
+            db.allocate_chat('race', 7, mini_agent_type='mint', mini_agent_name='AstraIon') for _ in range(5)
+        ))
+        assert {identity(row) for row in results} == {('mint', 'AstraIon')}
+        assert await pool.fetchval("SELECT count(*) FROM chat_sidebar_meta WHERE chat_id='race'") == 1
+        with pytest.raises(ValueError):
+            await db.allocate_chat('bad', 7, mini_agent_type='robot')
+    asyncio.run(isolated(scenario))

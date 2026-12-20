@@ -16,8 +16,10 @@ def api(monkeypatch):
     database.update_chat_mini_agent = AsyncMock(return_value={
         'chat_id': 'owned', 'user_id': 7, 'mini_agent_type': 'mint', 'mini_agent_name': 'AetherXii',
     })
-    database.allocate_chat = AsyncMock(side_effect=lambda chat_id, user_id, type_agent: {
-        'chat_id': chat_id, 'user_id': user_id, 'mini_agent_type': 'blue', 'mini_agent_name': 'ExaAeon',
+    database.allocate_chat = AsyncMock(side_effect=lambda chat_id, user_id, type_agent, **identity: {
+        'chat_id': chat_id, 'user_id': user_id,
+        'mini_agent_type': identity.get('mini_agent_type') or 'blue',
+        'mini_agent_name': identity.get('mini_agent_name') or 'ExaAeon',
     })
     database.rename_chat = AsyncMock(return_value=True)
     monkeypatch.setattr(module, 'db', database)
@@ -72,7 +74,55 @@ def test_new_chat_allocates_metadata_and_type(api):
     result = response.json()
     UUID(result['chat_id'])
     assert result['mini_agent_name'] == 'ExaAeon'
-    database.allocate_chat.assert_awaited_once_with(result['chat_id'], 7, 'research')
+    database.allocate_chat.assert_awaited_once_with(
+        result['chat_id'], 7, 'research', mini_agent_type=None, mini_agent_name=None)
+
+
+def test_new_chat_keeps_client_id_and_identity(api):
+    client, database = api
+    chat_id = '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b'
+    response = client.post('/chat/new', json={
+        'user_id': 7, 'gateway_target': 'main', 'chat_id': chat_id,
+        'mini_agent_type': 'teal', 'mini_agent_name': 'VegaLux',
+    })
+    assert response.status_code == 200
+    assert response.json()['chat_id'] == chat_id
+    assert response.json()['mini_agent_type'] == 'teal'
+    database.allocate_chat.assert_awaited_once_with(
+        chat_id, 7, 'pm', mini_agent_type='teal', mini_agent_name='VegaLux')
+
+
+@pytest.mark.parametrize('extra', [
+    {'chat_id': 'not-a-uuid'},
+    {'chat_id': '3F2B8C1E-9A4D-4E6F-8B7A-1C2D3E4F5A6B'},
+    {'chat_id': '3f2b8c1e9a4d4e6f8b7a1c2d3e4f5a6b'},
+    {'mini_agent_type': 'robot'},
+    {'mini_agent_name': '1bad name'},
+])
+def test_new_chat_rejects_invalid_client_values(api, extra):
+    client, database = api
+    body = {'user_id': 7, 'gateway_target': 'main', **extra}
+    assert client.post('/chat/new', json=body).status_code == 422
+    database.allocate_chat.assert_not_awaited()
+
+
+def test_new_chat_conflict_on_taken_client_id(api):
+    from app.chat_owner import ChatOwnerConflict
+    client, database = api
+    database.allocate_chat.side_effect = ChatOwnerConflict('taken')
+    response = client.post('/chat/new', json={
+        'user_id': 7, 'gateway_target': 'main', 'chat_id': '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b',
+    })
+    assert response.status_code == 409
+
+
+def test_messenger_new_chat_ignores_client_id(api):
+    client, database = api
+    chat_id = '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b'
+    response = client.post('/chat/new', json={'user_id': 7, 'gateway_target': 'telegram', 'chat_id': chat_id})
+    assert response.status_code == 200
+    assert response.json()['chat_id'] != chat_id
+    database.allocate_chat.assert_not_awaited()
 
 
 @pytest.mark.parametrize('body', [{}, {'user_id': -1}, {'user_id': 7, 'type_agent': ''}])
@@ -157,4 +207,4 @@ def test_sigma_allocation_is_persistent(api):
     client, database = api
     response = client.post('/chat/new', json={'user_id': 7, 'gateway_target': 'sigma'})
     assert response.status_code == 200
-    database.allocate_chat.assert_awaited_once_with(response.json()['chat_id'], 7, 'pm')
+    database.allocate_chat.assert_awaited_once_with(response.json()['chat_id'], 7, 'pm', mini_agent_type=None, mini_agent_name=None)

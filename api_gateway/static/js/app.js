@@ -1164,11 +1164,14 @@ class ChatApp {
         container.scrollTop = container.scrollHeight;
     }
 
-    async _allocateSidebarChat(preview = 'Новый чат') {
+    async _allocateSidebarChat(preview = 'Новый чат', proposal = null) {
+        // proposal = {chat_id, mini_agent_type, mini_agent_name} от оптимистичного
+        // первого сообщения: строка чата уже в сайдбаре, сервер подтверждает личность.
         const res = await fetch('/api/chats/new', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            credentials: 'include'
+            credentials: 'include',
+            body: JSON.stringify(proposal || {})
         });
         if (!res.ok) throw new Error('Ошибка создания чата');
 
@@ -1176,8 +1179,11 @@ class ChatApp {
         const chatId = data.chat_id;
 
         if (!chatId || !data.mini_agent_type || !data.mini_agent_name) throw new Error('Не получен мини-агент чата');
-        this.chats.push({ id: chatId, last_message: preview, timestamp: new Date().toISOString(),
-            mini_agent_type: data.mini_agent_type, mini_agent_name: data.mini_agent_name });
+        if (proposal?.chat_id && String(chatId) !== String(proposal.chat_id)) throw new Error('Сервер вернул другой chat_id');
+        const identity = { mini_agent_type: data.mini_agent_type, mini_agent_name: data.mini_agent_name };
+        const existing = this.chats.find(c => String(c.id) === String(chatId));
+        if (existing) Object.assign(existing, identity);
+        else this.chats.push({ id: chatId, last_message: preview, timestamp: new Date().toISOString(), ...identity });
         this._miniMutationVersion = (this._miniMutationVersion || 0) + 1;
         return chatId;
     }
@@ -3817,6 +3823,7 @@ class ChatApp {
 
         let _sendChatId = this.currentChat;
         let navigation = this._miniNavigationVersion || 0;
+        let allocation = null;
         const isCurrentSend = () => (this._miniNavigationVersion || 0) === navigation
             && String(this.currentChat) === String(_sendChatId);
         const draft = !isCustom && field ? (field.tagName === 'TEXTAREA' ? field.value : {
@@ -3863,53 +3870,41 @@ class ChatApp {
         const chatPreviewText = text || (attachedMeta[0]?.name ? `📎 ${attachedMeta[0].name}` : 'Файл');
 
         if (!this.currentChat) {
-            if (this._creatingSidebarChat) return;
-            this._creatingSidebarChat = true;
-            const allocationNavigation = this._miniNavigationVersion || 0;
-            const initialInput = field ? (field.tagName === 'TEXTAREA' ? field.value : field.innerHTML) : null;
-            const wasInert = container?.inert || false;
-            // Inert locks text, attachment and send controls during allocation only;
-            // navigation remains available and cancels this pending first send.
-            if (container) container.inert = true;
-            try {
-                const newChatId = await this._allocateSidebarChat(chatPreviewText);
-                if (this.currentChat || (this._miniNavigationVersion || 0) !== allocationNavigation) {
-                    this.renderChats(this.chats);
-                    return; // The untouched start-screen draft was saved by navigation.
-                }
-                const currentInput = field ? (field.tagName === 'TEXTAREA' ? field.value : field.innerHTML) : null;
-                if (currentInput !== initialInput) {
-                    this.renderChats(this.chats);
-                    this.showToast('Черновик изменился. Сообщение не отправлено — нажмите отправить ещё раз.');
-                    return;
-                }
-                // Clear the start-screen draft only after durable allocation succeeds.
-                if (!isCustom && field) {
-                    this.clearInput(field);
-                    this._clearInputDraft(null);
-                }
-                const dropNode = window.StartThread?.prepareDrop?.();
-                this._sendingInFlightChat = String(newChatId);
-                this.renderChats(this.chats);
-                window.FileAttach?.moveTo?.('a:' + this._inputDraftKey(newChatId));
-                _sendChatId = newChatId;
-                const opening = this.openChat(newChatId, { isNewChat: true });
-                navigation = this._miniNavigationVersion || 0;
-                await opening;
-                if (!isCurrentSend()) {
-                    preserveDraft();
-                    if (String(this._sendingInFlightChat) === String(_sendChatId)) this._sendingInFlightChat = null;
-                    return;
-                }
-                dropNode?.(newChatId);
-            } catch (error) {
-                console.error('New chat allocation failed:', error);
-                this.showToast('Не удалось создать чат. Текст и файлы сохранены — попробуйте ещё раз.');
-                return;
-            } finally {
-                this._creatingSidebarChat = false;
-                if (container) container.inert = wasInert;
+            if (!isCustom && field) {
+                this.clearInput(field);
+                this._clearInputDraft(null);
             }
+            const newChatId = this.generateChatId();
+            const identity = window.ChatMiniAgents?.randomIdentity?.() || {};
+            const dropNode = window.StartThread?.prepareDrop?.();
+            this._sendingInFlightChat = String(newChatId);
+            _sendChatId = newChatId;
+            // Экран переключаем сразу, как в main. Запись чата и мини-агента идёт
+            // фоном; send_message ниже ждёт её, чтобы агент уже знал своё имя.
+            allocation = this._allocateSidebarChat(chatPreviewText, { chat_id: newChatId, ...identity })
+                .then(() => {
+                    const chat = this.chats.find(c => String(c.id) === String(newChatId));
+                    if (chat && (chat.mini_agent_type !== identity.mini_agent_type
+                        || chat.mini_agent_name !== identity.mini_agent_name)) this.renderChats(this.chats);
+                })
+                .catch(error => console.error('New chat allocation failed:', error));
+            this.chats.push({
+                id: newChatId,
+                last_message: chatPreviewText,
+                timestamp: new Date().toISOString(),
+                ...identity
+            });
+            this.renderChats(this.chats);
+            window.FileAttach?.moveTo?.('a:' + this._inputDraftKey(newChatId));
+            const opening = this.openChat(newChatId, { isNewChat: true });
+            navigation = this._miniNavigationVersion || 0;
+            await opening;
+            if (!isCurrentSend()) {
+                preserveDraft();
+                if (String(this._sendingInFlightChat) === String(_sendChatId)) this._sendingInFlightChat = null;
+                return;
+            }
+            dropNode?.(newChatId);
         } else {
             const existing = this.chats.find(c => c.id === this.currentChat);
             if (existing) {
@@ -3970,6 +3965,7 @@ class ChatApp {
 
         try {
             await this._waitForWS();
+            if (allocation) await allocation;
 
             // ВАЖНО: файлы заливаем ДО отправки сообщения. Иначе на сервере
             // возникает гонка — kafka-сообщение долетает мгновенно и

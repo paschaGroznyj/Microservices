@@ -9,6 +9,12 @@
     ].map(([type, label, color]) => Object.freeze({type, label, color})));
     const escape = text => String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const name = chat => /^[A-Za-z][A-Za-z0-9]{0,31}$/.test(chat?.mini_agent_name || '') ? chat.mini_agent_name : 'AetherXii';
+    // Те же списки, что в chat_mini_agent_default_name() (09_chat_mini_agents.sql):
+    // клиент сразу рисует нового агента, сервер сохраняет ровно эту личность.
+    const NAME_HEADS = Object.freeze(['Aether', 'Exa', 'Zyra', 'Nova', 'Orion', 'Vega', 'Astra', 'Nyx']);
+    const NAME_TAILS = Object.freeze(['Xii', 'Aeon', 'Nova', 'Lux', 'Vox', 'Ion', 'Zen', 'Nex']);
+    const pick = list => list[Math.floor(Math.random() * list.length)];
+    const randomIdentity = () => ({mini_agent_type: pick(catalog).type, mini_agent_name: pick(NAME_HEADS) + pick(NAME_TAILS)});
     const variant = chat => catalog.some(c => c.type === chat?.mini_agent_type) ? chat.mini_agent_type : 'mint';
     const find = (app, id) => (app.chats || []).find(c => String(c.id) === String(id));
     const rowOf = id => Array.from(document.querySelectorAll('.sidebar .chat-item--c[data-chat-id]')).find(el => el.dataset.chatId === String(id));
@@ -93,10 +99,10 @@
         input.autocomplete = 'off'; input.spellcheck = false;
         input.disabled = !!e.busy;
         const save = document.createElement('button');
-        save.type = 'submit'; save.className = 'chat-inline-save'; save.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'; save.disabled = !!e.busy;
+        save.type = 'submit'; save.className = 'chat-inline-save'; save.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="M5 12l5 5L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>'; save.disabled = !!e.busy;
         save.setAttribute('aria-label', 'Сохранить');
         const cancel = document.createElement('button');
-        cancel.type = 'button'; cancel.className = 'chat-inline-cancel mm-ib att-x'; cancel.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'; cancel.disabled = !!e.busy;
+        cancel.type = 'button'; cancel.className = 'chat-inline-cancel'; cancel.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>'; cancel.disabled = !!e.busy;
         cancel.setAttribute('aria-label', 'Отменить'); cancel.onclick = () => cancelEdit(app);
         form.append(input, save, cancel);
         target.replaceChildren(form);
@@ -151,7 +157,7 @@
         const p = app._miniPicker, row = rowOf(p.id), chat = find(app,p.id);
         if (!row || !chat || row.querySelector('.mini-agent-picker')) return;
         const panel = document.createElement('section'); panel.className = 'mini-agent-picker'; panel.setAttribute('aria-label','Форма мини-агента');
-        panel.innerHTML = '<div class="mini-agent-picker__head"><span>Форма агента</span><button type="button" class="mini-agent-prev" aria-label="Предыдущие формы"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" points="15,6 9,12 15,18"/></svg></button><button type="button" class="mini-agent-next" aria-label="Следующие формы"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" points="9,6 15,12 9,18"/></svg></button><button type="button" class="mini-agent-close mm-ib att-x" aria-label="Закрыть выбор формы"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div><div class="mini-agent-strip" role="listbox" aria-label="Формы мини-агента" aria-orientation="horizontal"></div><div class="mini-agent-picker__status" role="status" aria-live="polite"></div>';
+        panel.innerHTML = '<div class="mini-agent-picker__head"><span>Форма агента</span><button type="button" class="mini-agent-prev" aria-label="Предыдущие формы"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" points="15,6 9,12 15,18"/></svg></button><button type="button" class="mini-agent-next" aria-label="Следующие формы"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" points="9,6 15,12 9,18"/></svg></button><button type="button" class="mini-agent-close" aria-label="Закрыть выбор формы"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg></button></div><div class="mini-agent-strip" role="listbox" aria-label="Формы мини-агента" aria-orientation="horizontal"></div><div class="mini-agent-picker__status" role="status" aria-live="polite"></div>';
         const strip = panel.querySelector('.mini-agent-strip');
         const selected = variant(chat);
         for (const item of catalog) {
@@ -202,5 +208,5 @@
             }
         }
     }
-    global.ChatMiniAgents = Object.freeze({catalog, name, variant, preview, paint, beforeRender, hydrate, edit, choose});
+    global.ChatMiniAgents = Object.freeze({catalog, name, variant, randomIdentity, preview, paint, beforeRender, hydrate, edit, choose});
 })(window);

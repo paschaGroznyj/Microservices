@@ -110,7 +110,8 @@ function makeApp(current = null) {
         showToast() {},
         openChat: new AsyncFunction('chatId', 'opts = {}', METHODS.open),
         sendMessage: new AsyncFunction('customText = null', 'pollAnswer = null', METHODS.send),
-        _allocateSidebarChat: new AsyncFunction("preview = 'Новый чат'", METHODS.allocate),
+        _allocateSidebarChat: new AsyncFunction("preview = 'Новый чат'", 'proposal = null', METHODS.allocate),
+        generateChatId: () => 'allocated', order: [],
     };
     window.FileAttach = {
         getFiles: () => app.fileList,
@@ -125,10 +126,14 @@ function makeApp(current = null) {
     window.QueryMode = {isModel: () => false, get: () => 'agent'};
     window.TaskHint = {consume(id) {app.taskChat = id; return [];}};
     global.fetch = async (url, opts) => {
-        if (url === '/api/chats/new') return {
-            ok: true, json: async () => ({chat_id: 'allocated', mini_agent_type: 'mint', mini_agent_name: 'Aeon'})
-        };
+        if (url === '/api/chats/new') {
+            app.order.push('new');
+            const proposal = JSON.parse(opts.body);
+            if (app.allocationGate) await app.allocationGate.promise;
+            return {ok: true, json: async () => ({chat_id: proposal.chat_id, mini_agent_type: 'mint', mini_agent_name: 'Aeon'})};
+        }
         assert.equal(url, '/api/chats/send_message');
+        app.order.push('send');
         app.sent.push(JSON.parse(opts.body));
         if (app.responseGate) await app.responseGate.promise;
         return {clone: () => ({json: async () => {
@@ -279,7 +284,22 @@ async function run(scenario) {
             assert.deepEqual(app.added, []);
             if(contenteditable) assert.deepEqual(app._inputDrafts.allocated,{html:'first message',chips:[],asFile:[]});
             else assert.equal(app._inputDrafts.allocated, 'first message');
-            assert.equal(app._creatingSidebarChat, false);
+            assert.ok(!app._creatingSidebarChat);
+        } else if (scenario === 'first-slow-allocation') {
+            // Экран и бабл появляются до ответа /api/chats/new, send_message — после.
+            app.allocationGate = deferred();
+            const sending = app.sendMessage();
+            await tick();
+            assert.equal(app.currentChat, 'allocated');
+            assert.equal(app.added.length, 1);
+            assert.equal(app.added[0][0], 'allocated');
+            assert.equal(app.box.field.value, '');
+            assert.deepEqual(app.sent, []);
+            app.allocationGate.resolve();
+            await sending;
+            assert.equal(app.sent.length, 1);
+            assert.deepEqual(app.order, ['new', 'send']);
+            assert.equal(app.chats.find(c => c.id === 'allocated').mini_agent_name, 'Aeon');
         } else {
             await app.sendMessage();
             assert.equal(app.sent.length, 1);
@@ -288,7 +308,8 @@ async function run(scenario) {
             assert.equal(app.taskChat, 'allocated');
             assert.equal(app._activeRequestId, 'request-A');
             assert.equal(app._sendingInFlightChat, null);
-            assert.equal(app._creatingSidebarChat, false);
+            assert.ok(!app._creatingSidebarChat);
+            assert.deepEqual(app.order, ['new', 'send']);
             assert.equal(app.box.inert, false);
             assert.equal(app.box.field.value, '');
             assert.equal(app.added[0][0], 'allocated');
@@ -332,7 +353,7 @@ run(__SCENARIO__).catch(err => {console.error(err); process.exit(1);});
 @pytest.mark.parametrize('scenario', [
     'history-old-first', 'history-new-first', 'history-target-old-first',
     'history-aba', 'same-chat-noop', 'status-aba',
-    'send-ws', 'send-ws-aba', 'first-success', 'first-open-canceled',
+    'send-ws', 'send-ws-aba', 'first-success', 'first-slow-allocation', 'first-open-canceled',
     'response-fetch', 'response-json', 'send-contenteditable', 'first-open-canceled-contenteditable',
 ])
 def test_navigation_methods(filename, scenario):
@@ -351,7 +372,7 @@ def run_node(filename, scenario):
         'open': method(source, 'async openChat(chatId, opts = {})'),
         'send': method(source, 'async sendMessage(customText = null, pollAnswer = null)'),
         'status': method(source, 'async _restoreRunningUI(chatId, savedState = null)'),
-        'allocate': method(source, "async _allocateSidebarChat(preview = 'Новый чат')"),
+        'allocate': method(source, "async _allocateSidebarChat(preview = 'Новый чат', proposal = null)"),
         'key': method(source, '_inputDraftKey(chatId)'),
         'clear': method(source, '_clearInputDraft(chatId)'),
         'save': 'window.InputDrafts?.save(this, chatId);',

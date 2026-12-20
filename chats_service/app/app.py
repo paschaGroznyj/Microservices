@@ -1372,12 +1372,36 @@ class ChatCreateAction(BaseModel):
     type_agent: str = Field(default="pm", min_length=1, max_length=100)
     # Legacy messenger callers omit this and must retain UUID-only allocation.
     gateway_target: Literal["main", "sigma", "telegram", "max", "mobile"] | None = None
+    # Веб-клиент присылает свой chat_id и личность, чтобы уйти со стартового
+    # экрана без ожидания сети; сервер проверяет формат и владельца.
+    chat_id: str | None = None
+    mini_agent_type: MiniAgentType | None = None
+    mini_agent_name: str | None = None
 
     @field_validator("user_id")
     @classmethod
     def real_owner(cls, value):
         if value == -1:
             raise ValueError("A real owner is required")
+        return value
+
+    @field_validator("chat_id")
+    @classmethod
+    def canonical_uuid(cls, value):
+        if value is None:
+            return value
+        try:
+            parsed = uuid.UUID(value)
+        except (ValueError, AttributeError, TypeError):
+            raise ValueError("chat_id must be a UUID")
+        if str(parsed) != value:
+            raise ValueError("chat_id must be a lowercase hyphenated UUID")
+        return value
+
+    @field_validator("mini_agent_name")
+    @classmethod
+    def valid_name(cls, value):
+        validate_mini_agent(mini_agent_name=value)
         return value
 
 
@@ -1503,11 +1527,17 @@ async def update_chat_mini_agent(action: ChatMiniAgentAction):
 
 @app.post("/chat/new")
 async def create_chat(action: ChatCreateAction):
-    chat_id = str(uuid.uuid4())
     if action.gateway_target not in ("main", "sigma"):
         # Session IDs for TG/MAX are externally scoped; do not manufacture a web owner.
-        return {"chat_id": chat_id}
-    return await db.allocate_chat(chat_id, action.user_id, action.type_agent)
+        return {"chat_id": str(uuid.uuid4())}
+    chat_id = action.chat_id or str(uuid.uuid4())
+    try:
+        return await db.allocate_chat(
+            chat_id, action.user_id, action.type_agent,
+            mini_agent_type=action.mini_agent_type, mini_agent_name=action.mini_agent_name,
+        )
+    except ChatOwnerConflict:
+        raise HTTPException(status_code=409, detail="Chat id is already taken")
 
 
 @app.get("/chats/{chat_id}/poll_answers")

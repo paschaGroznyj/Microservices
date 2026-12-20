@@ -4,6 +4,7 @@ import re
 import asyncio
 import asyncpg
 from app.core.mini_agents import validate_mini_agent
+from app.chat_owner import ChatOwnerConflict
 from app.core.config import DB_PASSWORD, DB_HOST, DB_PORT, DB_USER, DB_NAME, LOOP_SERVICE_USER_ID
 import logging
 from datetime import datetime, timezone
@@ -846,20 +847,46 @@ class DataBaseChats:
             FOR UPDATE
         """, str(chat_id), int(user_id)))
 
-    async def allocate_chat(self, chat_id: str, user_id: int, type_agent: str = "pm") -> dict:
+    async def allocate_chat(self, chat_id: str, user_id: int, type_agent: str = "pm",
+                            mini_agent_type=None, mini_agent_name=None) -> dict:
+        """Регистрирует веб-чат и его мини-агента.
+
+        chat_id может прийти от клиента: повтор того же владельца идемпотентен и
+        возвращает уже сохранённую личность, чужой или удалённый id — ChatOwnerConflict.
+        Не переданные тип/имя заполняет триггер chat_mini_agent_defaults.
+        """
         if user_id == -1:
             raise ValueError("A real owner is required")
+        validate_mini_agent(mini_agent_type, mini_agent_name)
+        chat_id, user_id = str(chat_id), int(user_id)
         async with self.pool.acquire() as conn:
             async with conn.transaction():
+                taken = await conn.fetchval("""
+                    SELECT EXISTS (SELECT 1 FROM chat_types_agent
+                                   WHERE chat_id = $1 AND user_id <> $2)
+                        OR EXISTS (SELECT 1 FROM chat_sidebar_meta
+                                   WHERE chat_id = $1 AND user_id <> -1
+                                     AND (user_id <> $2 OR is_deleted))
+                        OR EXISTS (SELECT 1 FROM chats
+                                   WHERE chat_id = $1 AND user_id NOT IN ($2, -1))
+                """, chat_id, user_id)
+                if taken:
+                    raise ChatOwnerConflict(chat_id)
                 await conn.execute("""
                     INSERT INTO chat_types_agent (chat_id, user_id, type_agent)
                     VALUES ($1, $2, $3)
-                """, str(chat_id), int(user_id), type_agent)
+                    ON CONFLICT (chat_id, user_id) DO NOTHING
+                """, chat_id, user_id, type_agent)
+                await conn.execute("""
+                    INSERT INTO chat_sidebar_meta (chat_id, user_id, mini_agent_type, mini_agent_name)
+                    VALUES ($1, $2, $3, $4)
+                    ON CONFLICT (chat_id, user_id) DO NOTHING
+                """, chat_id, user_id, mini_agent_type, mini_agent_name)
                 row = await conn.fetchrow("""
-                    INSERT INTO chat_sidebar_meta (chat_id, user_id)
-                    VALUES ($1, $2)
-                    RETURNING chat_id, user_id, mini_agent_type, mini_agent_name
-                """, str(chat_id), int(user_id))
+                    SELECT chat_id, user_id, mini_agent_type, mini_agent_name
+                    FROM chat_sidebar_meta
+                    WHERE chat_id = $1 AND user_id = $2
+                """, chat_id, user_id)
                 return dict(row)
 
     async def get_chat_mini_agent(self, chat_id: str, user_id: int) -> dict | None:

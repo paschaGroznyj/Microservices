@@ -10,16 +10,19 @@
 .sidebar .chat-inline-editor { display:flex; gap:4px; align-items:center; width:100%; min-width:0; margin:0; }
 .sidebar .chat-inline-input { box-sizing:border-box; width:0; min-width:0; flex:1; height:28px; border:1px solid var(--input-border,rgba(127,140,155,.25)); border-radius:6px; background:var(--input-bg,#1a1a1a); color:var(--text-primary,#e8e4df); padding:0 8px; font:inherit; font-size:13px; outline:none; }
 .sidebar .chat-inline-input:focus { border-color:var(--text-secondary,#8a8580); box-shadow:0 0 0 1px var(--text-secondary,#8a8580); }
-.sidebar .chat-inline-save,.sidebar .chat-inline-cancel { display:flex; align-items:center; justify-content:center; flex-shrink:0; width:26px; height:26px; border:0; background:var(--sidebar-hover,rgba(127,140,155,.12)); color:var(--text-secondary,#8a8580); border-radius:6px; cursor:pointer; padding:0; transition:background .15s,color .15s; }
+.sidebar .chat-item--editing .chat-line--preview { display:none; }
+.sidebar .chat-inline-save,.sidebar .chat-inline-cancel { display:flex; align-items:center; justify-content:center; flex-shrink:0; width:28px; height:28px; border:0; background:transparent; color:var(--text-secondary,#8a8580); border-radius:6px; cursor:pointer; padding:0; transition:background .15s,color .15s; }
 .sidebar .chat-inline-save:hover,.sidebar .chat-inline-cancel:hover { background:var(--cds-fill-ghost-hover,rgba(127,140,155,.22)); color:var(--text-primary,#e8e4df); }
-.sidebar .chat-inline-save svg,.sidebar .chat-inline-cancel svg { display:block; color:inherit; }
+.sidebar .chat-inline-save svg,.sidebar .chat-inline-cancel svg { display:block; width:18px; height:18px; color:inherit; }
+/* Последняя кнопка садится к правому краю строки так же, как ⋮ у обычных строк (right:4px). */
+.sidebar .chat-inline-cancel { margin-right:-4px; }
 .sidebar .chat-inline-error { font-size:11px; line-height:1.35; white-space:normal; color:var(--text-secondary,#66727f); overflow-wrap:anywhere; margin-top:3px; }
 .sidebar .chat-inline-error:empty { display:none; }
 .sidebar input[aria-invalid="true"] { border-color:#d45e66; }
 .sidebar .mini-agent-picker { grid-column:1/-1; min-width:0; width:100%; box-sizing:border-box; margin-top:5px; padding:9px 0 2px; border-top:1px solid var(--border,rgba(127,140,155,.2)); cursor:default; }
 .sidebar .mini-agent-picker__head { display:flex; align-items:center; gap:3px; font-size:11px; font-weight:600; color:var(--text-secondary,#66727f); }
 .sidebar .mini-agent-picker__head>span { flex:1; }
-.sidebar .mini-agent-picker__head button { display:flex; align-items:center; justify-content:center; width:26px; height:26px; border:0; padding:0; border-radius:6px; background:var(--sidebar-hover,rgba(127,140,155,.12)); color:var(--text-secondary,#8a8580); cursor:pointer; transition:background .15s,color .15s; }
+.sidebar .mini-agent-picker__head button { display:flex; align-items:center; justify-content:center; width:28px; height:28px; border:0; padding:0; border-radius:6px; background:var(--sidebar-hover,rgba(127,140,155,.12)); color:var(--text-secondary,#8a8580); cursor:pointer; transition:background .15s,color .15s; }
 .sidebar .mini-agent-picker__head button:hover { background:var(--cds-fill-ghost-hover,rgba(127,140,155,.22)); color:var(--text-primary,#e8e4df); }
 .sidebar .mini-agent-picker__head button svg { display:block; color:inherit; }
 .sidebar .mini-agent-strip { display:flex; gap:5px; overflow-x:auto; overflow-y:hidden; padding:5px 2px 8px; overscroll-behavior-x:contain; scroll-snap-type:x proximity; }
@@ -32,9 +35,6 @@
 .chat-item-dropdown-section { margin:5px 8px 2px; padding-top:8px; border-top:1px solid var(--border,rgba(127,140,155,.2)); font-size:10px; color:var(--text-secondary,#66727f); text-transform:uppercase; letter-spacing:.06em; }
 .chat-item-dropdown-divider { border-top:1px solid var(--border,rgba(127,140,155,.2)); margin:5px 8px; }
 @media (max-width:720px) {
- .sidebar .chat-inline-input { height:36px; font-size:16px; }
- .sidebar .chat-inline-save,.sidebar .chat-inline-cancel { width:32px; height:36px; }
- .sidebar .mini-agent-picker__head button { width:36px; height:36px; }
  .sidebar .mini-agent-option { height:80px; flex-basis:57px; font-size:11px; }
 }
 /* Menu actions stay keyboard-reachable even when the row is not hovered. */
@@ -53,6 +53,9 @@
 .sidebar .chat-item--c .chat-line--title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; mask-image:none; -webkit-mask-image:none; }
 .sidebar .chat-item--c .chat-line--title:has(.chat-inline-editor) { overflow:visible; }
 .sidebar .chat-item.chat-item--c { grid-template-columns:32px minmax(0,1fr) auto; }
+/* Режим переименования: колонка времени/меню скрыта, поэтому третьей колонки быть не должно —
+   иначе её column-gap оставляет полосу справа и кнопки не прижаты к краю строки. */
+.sidebar .chat-item.chat-item--c.chat-item--editing { grid-template-columns:32px minmax(0,1fr); }
 .sidebar .chat-item--c .chat-line.chat-line--title,
 .sidebar .chat-item--c:hover .chat-line.chat-line--title,
 .sidebar .chat-item--c.active .chat-line.chat-line--title { mask-image:none; -webkit-mask-image:none; text-overflow:ellipsis; }
@@ -63,11 +66,9 @@
 .sidebar .mini-agent-option { flex-basis:calc((100% - 16px) / 3); min-width:0; scroll-snap-align:start; }
 .sidebar .mini-agent-picker__status { font-size:12px; line-height:1.4; }
 @media (max-width:768px) {
- .sidebar .chat-inline-input { height:44px; font-size:16px; }
- .sidebar .chat-inline-save,.sidebar .chat-inline-cancel { width:44px; height:44px; }
- .sidebar .mini-agent-picker__head { display:grid; grid-template-columns:minmax(0,1fr) repeat(3,44px); gap:2px; }
+ .sidebar .chat-inline-input { height:36px; font-size:16px; }
+ .sidebar .mini-agent-picker__head { display:grid; grid-template-columns:minmax(0,1fr) repeat(3,28px); gap:2px; align-items:center; }
  .sidebar .mini-agent-picker__head > span { min-width:0; font-size:12px; line-height:1.25; }
- .sidebar .mini-agent-picker__head button { width:44px; height:44px; }
  .chat-item-dropdown-action { min-height:44px; }
 }
 

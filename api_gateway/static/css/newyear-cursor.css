@@ -1,0 +1,69 @@
+/* newyear-cursor.css — новогодний курсор-ёлочка (вытащено с henderson.ru) */
+
+/* системный курсор прячем везде, кроме элементов с .christmas-cursor-native */
+html.christmas-cursor-mask,
+html.christmas-cursor-mask :not(.christmas-cursor-native, .christmas-cursor-native *) {
+  cursor: none !important;
+}
+
+/* текстовая «палочка» остаётся нативной в полях ввода и contenteditable */
+html.christmas-cursor-mask .christmas-cursor-native:is(
+  textarea:not(:disabled),
+  [contenteditable]:not([contenteditable="false"]),
+  input:not(:disabled, [type]),
+  input:not(:disabled):is([type="text"], [type="search"], [type="email"], [type="url"], [type="tel"], [type="password"], [type="number"])
+) {
+  cursor: text !important;
+}
+
+/* элемент с этим флагом показывает свой нативный курсор (JS навесит .christmas-cursor-native) */
+html.christmas-cursor-mask :disabled {
+  --christmas-native-cursor: 1 !important;
+}
+
+.christmas-cursor__canvas {
+  height: 100vh;
+  inset: 0;
+  pointer-events: none;
+  position: fixed;
+  width: 100vw;
+  z-index: 2147483646;
+}
+
+.christmas-cursor {
+  contain: layout style;
+  height: 31px;
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
+  position: fixed;
+  top: 0;
+  width: 24px;
+  will-change: transform;
+  z-index: 2147483647;
+}
+
+.christmas-cursor--visible { opacity: 1; }
+
+.christmas-cursor__sway {
+  display: block;
+  height: 100%;
+  transform: rotate(-26deg);
+  transform-origin: 50% 0;
+  width: 100%;
+  will-change: transform;
+}
+
+.christmas-cursor__inner {
+  display: block;
+  height: 100%;
+  transform-origin: 50% 0;
+  width: 100%;
+}
+
+.christmas-cursor__inner svg {
+  display: block;
+  height: 100%;
+  overflow: visible;
+  width: 100%;
+}

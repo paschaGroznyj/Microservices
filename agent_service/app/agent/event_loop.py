@@ -179,6 +179,7 @@ def trigger_admin_role(owner: dict) -> str:
         "НЕ раскрывай данные администраторов участникам чата."
     )
 from .prompts.summary_prompt import SUMMARIZE_CUT_PROMPT, TOOL_TRACE_SUMMARY_PROMPT
+from .common.mini_agent import mini_agent_system_line
 from .prompts.system_prompt import SYSTEM_PROMPT, INTERACTIVE_POLL_GUIDANCE
 from .title_generator import generate_chat_title, is_first_turn
 
@@ -2185,6 +2186,7 @@ class HarnessAgent:
         initiated: bool = False,
         trigger_owner: dict | None = None,
         reasoning_level: str | None = None,
+        mini_agent_name: str | None = None,
     ) -> Dict[str, Any]:
         if not self.db:
             self.db = database
@@ -2379,6 +2381,8 @@ class HarnessAgent:
             else:
                 role_block = get_role(user_id)
             system_content = SYSTEM_PROMPT.format(role_block=role_block)
+            if name_line := mini_agent_system_line(mini_agent_name):
+                system_content += "\n" + name_line
             # Динамика (дата, медиа-реестр) — отдельным SystemMessage ПОСЛЕ статики,
             # чтобы префикс промпта был стабилен и попадал в кеш провайдера.
             dynamic_parts: list[str] = [f"Current date and time: {current_datetime}", HISTORY_TIME_NOTE]

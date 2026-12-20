@@ -2100,12 +2100,19 @@ async def create_new_chat(request: Request):
     except Exception:
         data = {}
 
+    if not isinstance(data, dict):
+        data = {}
     type_agent = data.get("type_agent", "pm")
+    payload = {"user_id": user["user_id"], "type_agent": type_agent, "gateway_target": "sigma"}
+    # Клиент сам генерирует chat_id и личность мини-агента (оптимистичный старт);
+    # формат и владельца проверяет chats_service.
+    for key in ("chat_id", "mini_agent_type", "mini_agent_name"):
+        if data.get(key) is not None:
+            payload[key] = data[key]
 
     try:
         response = await app.state.http_client.post(
-            f"{SERVICES['chats']['url']}/chat/new",
-            json={"user_id": user["user_id"], "type_agent": type_agent}
+            f"{SERVICES['chats']['url']}/chat/new", json=payload
         )
 
         await _remember_created_chat(user["username"], response)
@@ -2929,3 +2936,10 @@ async def stream_chat_tasks(chat_id: str, request: Request, after: int | None = 
                 yield ": heartbeat\n\n"
 
     return StreamingResponse(event_gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
+
+
+# Persistent mini-agent identity; shared by the main and Sigma gateways.
+from gw_shared import mini_agents_gw as _mini_agents_gw
+_mini_agents_gw.bind(get_client=lambda: app.state.http_client,
+                     get_user=get_current_user, chats_url=SERVICES['chats']['url'])
+app.include_router(_mini_agents_gw.router)

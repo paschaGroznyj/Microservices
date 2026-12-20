@@ -218,9 +218,12 @@ class ChatApp {
                 if (pending && pending.text && (Date.now() - Number(pending.ts || 0) < 180_000)) {
                     const cid = pending.chatId || restoreChatId;
                     if (cid) {
-                        if (!this.chats.some(c => String(c.id) === String(cid))) {
-                            this.chats.unshift({ id: cid, last_message: pending.text, timestamp: new Date().toISOString() });
-                            this.renderChats(this.chats);
+                        if (!await this._ensureChatInList(cid)) {
+                            this.showToast('Чат недоступен. Черновик сообщения восстановлен.');
+                            await this.renderMessageInput();
+                            const field = this.getInputContainer()?.querySelector('#message-input');
+                            if (field) this.setInputText(field, pending.text);
+                            return true;
                         }
                         await this.openChat(cid);
                     } else {
@@ -439,10 +442,15 @@ class ChatApp {
             if (more) params.set('cursor', this._chatsCursor);
             const include = opts.include ?? (more ? null : this.currentChat);
             if (include != null && include !== '') params.set('include', String(include));
-            const res = await fetch(`/api/chats/page?${params}`, { credentials: 'include' });
-            if (!res.ok || gen !== this._chatsGen) return;
-            const data = await res.json();
-            if (gen !== this._chatsGen) return;
+            let data;
+            for (;;) {
+                const miniVersion = this._miniMutationVersion || 0;
+                const res = await fetch(`/api/chats/page?${params}`, { credentials: 'include' });
+                if (!res.ok || gen !== this._chatsGen) return;
+                data = await res.json();
+                if (gen !== this._chatsGen) return;
+                if (miniVersion === (this._miniMutationVersion || 0)) break;
+            }
             const page = Array.isArray(data?.chats) ? data.chats : [];
             if (more) {
                 const seen = new Set((this.chats || []).map(c => String(c.id)));
@@ -471,9 +479,14 @@ class ChatApp {
         const has = () => (this.chats || []).some(c => !c.is_deleted && String(c.id) === id);
         if (has()) return true;
         try {
-            const res = await fetch(`/api/chats/page?limit=1&include=${encodeURIComponent(id)}`, { credentials: 'include' });
-            if (!res.ok) return false;
-            const data = await res.json();
+            let data;
+            for (;;) {
+                const miniVersion = this._miniMutationVersion || 0;
+                const res = await fetch(`/api/chats/page?limit=1&include=${encodeURIComponent(id)}`, { credentials: 'include' });
+                if (!res.ok) return false;
+                data = await res.json();
+                if (miniVersion === (this._miniMutationVersion || 0)) break;
+            }
             const hit = (data?.chats || []).find(c => String(c.id) === id);
             if (!hit) return false;
             if (!has()) {
@@ -539,10 +552,12 @@ class ChatApp {
     // «Агент работает» в строке чата. Источник: Redis agent:running:{chat_id} / agent:loop:{chat_id}
     // (поле running в /api/chats/page и опрос POST /api/chats/running). Локальные отметки при
     // отправке/финале только ускоряют отклик, опрос их подтверждает.
-    // Иконка и подпись случайные на каждый прогон (static/js/run-anim.js), без него — точки.
+    // Только точки и актуальное сохранённое имя мини-агента.
     _runHtml(chatId) {
-        if (window.RunAnim) return window.RunAnim.html(chatId);
-        return '<span class="ra-box"><span class="ra ra-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>Агент работает';
+        const chat = (this.chats || []).find(c => String(c.id) === String(chatId));
+        const name = window.ChatMiniAgents?.name(chat) || 'AetherXii';
+        if (window.RunAnim) return window.RunAnim.html(chatId, name);
+        return `<span class="ra-box"><span class="ra ra-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>${name} работает`;
     }
 
     _markChatRunning(chatId, on) {
@@ -559,35 +574,7 @@ class ChatApp {
     }
 
     _paintChatRunning(id) {
-        const on = !!this._runningChats?.has(id);
-        const sel = `.chat-item--c[data-chat-id="${CSS.escape(String(id))}"]`;
-        document.querySelectorAll(sel).forEach(el => {
-            el.classList.toggle('chat-item--running', on);
-            const wrap = el.querySelector('.chat-line-wrap');
-            if (!wrap) return;
-            let pv = wrap.querySelector('.chat-line--preview');
-            if (on) {
-                if (!pv) {
-                    pv = document.createElement('div');
-                    pv.className = 'chat-line chat-line--preview';
-                    wrap.appendChild(pv);
-                }
-                if (!pv.classList.contains('chat-line--run')) {
-                    pv.dataset.prev = pv.textContent || '';
-                    pv.classList.add('chat-line--run');
-                    pv.innerHTML = this._runHtml(id);
-                }
-            } else if (pv && pv.classList.contains('chat-line--run')) {
-                const prev = pv.dataset.prev || '';
-                if (prev) {
-                    pv.classList.remove('chat-line--run');
-                    pv.textContent = prev;
-                    delete pv.dataset.prev;
-                } else {
-                    pv.remove();
-                }
-            }
-        });
+        window.ChatMiniAgents?.paint(this, id, !!this._runningChats?.has(String(id)));
     }
 
     _scheduleRunningPoll(delay = null) {
@@ -644,6 +631,7 @@ class ChatApp {
     }
 
     renderChats(chats) {
+        window.ChatMiniAgents?.beforeRender(this);
         const list = document.getElementById('chat-list');
         const favList = document.getElementById('chat-favorites-list');
         if (!list) return;
@@ -663,8 +651,8 @@ class ChatApp {
             return doc.body.textContent || '';
         };
 
-        // Сверху заголовок (ручное имя → автоназвание), снизу последнее сообщение.
-        // Чат без заголовка: последнее сообщение становится заголовком, вторая строка пустая.
+        // Сверху заголовок (ручное имя → автоназвание), снизу постоянное имя мини-агента.
+        // У чата без заголовка сообщение остаётся fallback заголовка, но не имени агента.
         const previewOf = (chat) => {
             const raw = (chat.last_message || '').trim();
             if (!raw || raw === 'Чат создан' || raw === 'Новый чат') return '';
@@ -723,20 +711,16 @@ class ChatApp {
                 const auto = (chat.auto_title || '').trim();
                 const preview = previewOf(chat);
                 const titleRaw = renamed || auto || preview || 'Новый чат';
-                const sub = (renamed || auto) && preview
-                    ? (chat.last_from_bot ? '' : 'Вы: ') + preview
-                    : '';
+                const sub = window.ChatMiniAgents?.name(chat) || 'AetherXii';
                 const titleCls = renamed ? 'chat-line chat-line--title chat-line--renamed' : 'chat-line chat-line--title';
                 const id = escapeHtml(String(chat.id));
                 const time = timeOf(chat.timestamp);
                 const run = !!this._runningChats?.has(String(chat.id));
-                const pvHtml = run
-                    ? `<div class="chat-line chat-line--preview chat-line--run" data-prev="${escapeHtml(sub)}">${this._runHtml(chat.id)}</div>`
-                    : (sub ? `<div class="chat-line chat-line--preview">${escapeHtml(sub)}</div>` : '');
+                const pvHtml = window.ChatMiniAgents?.preview(chat, run) || '';
                 return `
                 <div class="chat-item chat-item--c${String(chat.id) === String(this.currentChat) ? ' active' : ''}${run ? ' chat-item--running' : ''}"
                     data-chat-id="${id}">
-                    <span class="chat-av" data-tone="${toneOf(chat.id)}" aria-hidden="true">${escapeHtml(initialOf(titleRaw))}</span>
+                    <span class="chat-av" data-mini-agent-type="${window.ChatMiniAgents?.variant(chat) || 'mint'}" data-tone="${toneOf(chat.id)}" aria-hidden="true">${escapeHtml(initialOf(titleRaw))}</span>
                     <div class="chat-line-wrap">
                         <div class="${titleCls}">${escapeHtml(titleRaw)}</div>
                         ${pvHtml}
@@ -788,6 +772,7 @@ class ChatApp {
             ? Math.max((this._chatsTotal || 0) - favorites.length, regular.length)
             : regular.length);
         this._syncChatsPager();
+        window.ChatMiniAgents?.hydrate(this);
     }
 
     /* ══════════════════════════════════════════
@@ -798,6 +783,7 @@ class ChatApp {
         this.isUIReady = true;
 
         const handleChatListClick = (e) => {
+            if (e.target.closest('.chat-inline-editor, .mini-agent-picker')) return;
             const menuBtn = e.target.closest('.chat-item-menu-btn');
             if (menuBtn) {
                 e.stopPropagation();
@@ -832,6 +818,9 @@ class ChatApp {
             this.switchTab('agent');
             return;
         }
+        const navigation = this._miniNavigationVersion = (this._miniNavigationVersion || 0) + 1;
+        const isCurrentNavigation = () => this._miniNavigationVersion === navigation
+            && String(this.currentChat) === String(chatId);
 
         // Сохраняем черновик поля ввода уходящего чата (в т.ч. со стартового
         // экрана, где currentChat === null) до сноса DOM инпута.
@@ -929,25 +918,26 @@ class ChatApp {
             this.renderMessages([]);
             this._initHistoryScrollLoader();
             await this.renderMessageInput();
+            if (!isCurrentNavigation()) return;
             return;
         }
         // Скелетон ленты только если история не пришла за 100 мс, иначе он мелькает и сразу пропадает
         const cancelSk = window.Skeleton
-            ? window.Skeleton.defer(msgContainer, window.Skeleton.messages(), 100, () => String(this.currentChat) === String(chatId))
+            ? window.Skeleton.defer(msgContainer, window.Skeleton.messages(), 100, isCurrentNavigation)
             : () => {};
+        const inputReady = this.renderMessageInput();
+        if (!sameChat) this._restoreInputDraft(chatId);
         await Promise.all([
             targetMsgId
                 ? this.loadMessagesAround(chatId, targetMsgId, opts?.radius || 10, { dbId: opts?.targetDbId })
                 : this.loadMessages(chatId),
-            this.renderMessageInput()
+            inputReady
         ]).finally(cancelSk);
+        if (!isCurrentNavigation()) return;
         // История не пришла (ошибка сети/доступа): скелетон не оставляем висеть
-        if (String(this.currentChat) === String(chatId)) {
+        if (isCurrentNavigation()) {
             msgContainer?.querySelector(':scope > .sk-wrap')?.remove();
         }
-
-        // Восстанавливаем сохранённый черновик поля ввода этого чата (если был).
-        if (!sameChat) this._restoreInputDraft(chatId);
 
         // ВАЖНО: раньше здесь был ранний return по наличию любого
         // .agent-message в ленте («ответ уже есть → агент свободен»). Это
@@ -989,6 +979,7 @@ class ChatApp {
      */
     async _restoreRunningUI(chatId, savedState = null) {
         if (chatId != null && String(this._sendingInFlightChat) === String(chatId)) return;
+        const navigation = this._miniNavigationVersion || 0;
         let running = false;
         let requestId = savedState?.activeRequestId || null;
         let serverStatus = null;
@@ -1019,7 +1010,7 @@ class ChatApp {
             }
         } catch (_) { /* сеть недоступна — доверяем savedState */ }
 
-        if (String(this.currentChat) !== String(chatId)) return;
+        if ((this._miniNavigationVersion || 0) !== navigation || String(this.currentChat) !== String(chatId)) return;
 
         // FlowMap: хронология пути запроса из Redis flow:{chat_id} (пройденный путь, длительности,
         // размышления по шагам) — после F5 и переключения диалогов.
@@ -1191,24 +1182,45 @@ class ChatApp {
         container.scrollTop = container.scrollHeight;
     }
 
-    async createNewChat() {
+    async _allocateSidebarChat(preview = 'Новый чат', proposal = null) {
+        // proposal = {chat_id, mini_agent_type, mini_agent_name} от оптимистичного
+        // первого сообщения: строка чата уже в сайдбаре, сервер подтверждает личность.
         const res = await fetch('/api/chats/new', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            credentials: 'include'
+            credentials: 'include',
+            body: JSON.stringify(proposal || {})
         });
         if (!res.ok) throw new Error('Ошибка создания чата');
 
         const data = await res.json();
         const chatId = data.chat_id;
 
-        this.chats.push({ id: chatId, last_message: 'Новый чат', timestamp: new Date().toISOString() });
-        this.renderChats(this.chats);
-        await this.openChat(chatId);
+        if (!chatId || !data.mini_agent_type || !data.mini_agent_name) throw new Error('Не получен мини-агент чата');
+        if (proposal?.chat_id && String(chatId) !== String(proposal.chat_id)) throw new Error('Сервер вернул другой chat_id');
+        const identity = { mini_agent_type: data.mini_agent_type, mini_agent_name: data.mini_agent_name };
+        const existing = this.chats.find(c => String(c.id) === String(chatId));
+        if (existing) Object.assign(existing, identity);
+        else this.chats.push({ id: chatId, last_message: preview, timestamp: new Date().toISOString(), ...identity });
+        this._miniMutationVersion = (this._miniMutationVersion || 0) + 1;
         return chatId;
     }
 
+    async createNewChat() {
+        if (this._creatingSidebarChat) return null;
+        this._creatingSidebarChat = true;
+        const navigation = this._miniNavigationVersion || 0;
+        try {
+            const chatId = await this._allocateSidebarChat();
+            this.renderChats(this.chats);
+            if ((this._miniNavigationVersion || 0) !== navigation) return chatId;
+            await this.openChat(chatId);
+            return chatId;
+        } finally { this._creatingSidebarChat = false; }
+    }
+
     startNewChat() {
+        this._miniNavigationVersion = (this._miniNavigationVersion || 0) + 1;
         // Перед уходом на стартовый экран снимаем черновик инпута текущего
         // чата и сохраняем статус стримящего чата (как в openChat), иначе
         // фоновый стрим/стоп-кнопка «протекут» на start page.
@@ -3601,135 +3613,39 @@ class ChatApp {
         const iconStar = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M12 3.8l2.56 5.2 5.74.84-4.15 4.05.98 5.72L12 16.9 6.87 19.6l.98-5.72L3.7 9.84l5.74-.84L12 3.8z"/></svg>';
         const iconTrash = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M3 6h18"/><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M10 11v6M14 11v6"/></svg>';
 
-        dropdown.appendChild(makeItem('chat-item-dropdown-action', 'Переименовать', iconEdit, () => this._renameChat(chatId, chat)));
+        dropdown.appendChild(makeItem('chat-item-dropdown-action', 'Переименовать чат', iconEdit, () => this._renameChat(chatId, chat)));
+        const agentSection = document.createElement('div');
+        agentSection.className = 'chat-item-dropdown-section';
+        agentSection.textContent = 'Мини-агент';
+        dropdown.appendChild(agentSection);
+        dropdown.appendChild(makeItem('chat-item-dropdown-action', 'Переименовать агента', iconEdit, () => window.ChatMiniAgents?.edit(this, chatId, 'agent')));
+        const iconShape = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 3 21 9 18 20H6L3 9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+        dropdown.appendChild(makeItem('chat-item-dropdown-action', 'Изменить форму', iconShape, () => window.ChatMiniAgents?.choose(this, chatId)));
+        const divider = document.createElement('div');
+        divider.className = 'chat-item-dropdown-divider';
+        dropdown.appendChild(divider);
         dropdown.appendChild(makeItem('chat-item-dropdown-action', chat.is_favorite ? 'Убрать из избранного' : 'В избранное', iconStar, () => this._favoriteChat(chatId, !chat.is_favorite)));
         dropdown.appendChild(makeItem('chat-item-dropdown-delete', 'Удалить', iconTrash, () => this._deleteChat(chatId)));
 
-        window.AnchoredPopup.attach(dropdown, btn);
-    }
-
-    async _renameChat(chatId, chat) {
-        // Use the title currently visible in the sidebar, including generated titles.
-        const row = Array.from(document.querySelectorAll('.chat-item[data-chat-id]'))
-            .find(el => String(el.dataset.chatId) === String(chatId));
-        const visibleTitle = row?.querySelector('.chat-line--title')?.textContent?.trim();
-        const initialTitle = visibleTitle || chat?.renamed_title?.trim()
-            || chat?.auto_title?.trim() || 'Новый чат';
-        const newTitle = await this._askChatRename(initialTitle);
-        if (newTitle === null) return;
-
-        try {
-            await fetch(`/api/chats/${chatId}/rename`, {
-                method: 'POST',
-                credentials: 'include',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ new_title: newTitle })
-            });
-            this.chats = this.chats.map(c => c.id === chatId ? { ...c, renamed_title: newTitle } : c);
-            this.renderChats(this.chats);
-        } catch (err) {
-            console.error('renameChat error:', err);
-        }
-    }
-
-    _askChatRename(initialTitle) {
-        return new Promise((resolve) => {
-            document.querySelector('.sidebar-rename-overlay')?.remove();
-
-            const overlay = document.createElement('div');
-            overlay.className = 'modal-overlay sidebar-rename-overlay';
-            const previousFocus = document.activeElement;
-
-            const modal = document.createElement('div');
-            modal.className = 'modal-card sidebar-rename-modal';
-            modal.setAttribute('role', 'dialog');
-            modal.setAttribute('aria-modal', 'true');
-            modal.setAttribute('aria-labelledby', 'chat-rename-title');
-            const header = document.createElement('div');
-            header.className = 'modal-header';
-            const body = document.createElement('div');
-            body.className = 'modal-body';
-
-            const title = document.createElement('h3');
-            title.className = 'sidebar-rename-title';
-            title.id = 'chat-rename-title';
-            title.textContent = 'Переименовать чат';
-
-            const input = document.createElement('input');
-            input.className = 'sidebar-rename-input';
-            input.type = 'text';
-            input.id = 'chat-rename-input';
-            input.autocomplete = 'off';
-            const label = document.createElement('label');
-            label.htmlFor = input.id;
-            label.textContent = 'Название чата';
-            input.maxLength = 120;
-            input.value = initialTitle || '';
-
-            const actions = document.createElement('div');
-            actions.className = 'modal-footer sidebar-rename-actions';
-
-            const cancelBtn = document.createElement('button');
-            cancelBtn.className = 'btn btn-secondary sidebar-rename-cancel';
-            cancelBtn.type = 'button';
-            cancelBtn.textContent = 'Отмена';
-
-            const saveBtn = document.createElement('button');
-            saveBtn.className = 'btn sidebar-rename-save';
-            saveBtn.type = 'button';
-            saveBtn.textContent = 'Сохранить';
-
-            actions.appendChild(cancelBtn);
-            actions.appendChild(saveBtn);
-
-            header.appendChild(title);
-            body.append(label, input);
-            modal.append(header, body, actions);
-            overlay.appendChild(modal);
-            document.body.appendChild(overlay);
-
-            const cleanup = (value) => {
-                document.removeEventListener('keydown', onKeydown, true);
-                overlay.remove();
-                previousFocus?.focus();
-                resolve(value);
-            };
-
-            const submit = () => {
-                const value = (input.value || '').trim();
-                if (!value) return;
-                cleanup(value);
-            };
-
-            const onKeydown = (e) => {
-                if (e.key === 'Tab') {
-                    const first = input, last = saveBtn;
-                    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-                    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-                }
-                if (e.key === 'Escape') {
-                    e.preventDefault();
-                    cleanup(null);
-                }
-                if (e.key === 'Enter' && !e.isComposing && e.target === input) {
-                    e.preventDefault();
-                    submit();
-                }
-            };
-
-            document.addEventListener('keydown', onKeydown, true);
-
-            overlay.addEventListener('click', (e) => {
-                if (e.target === overlay) cleanup(null);
-            });
-            cancelBtn.addEventListener('click', () => cleanup(null));
-            saveBtn.addEventListener('click', submit);
-
-            setTimeout(() => {
-                input.focus();
-                input.select();
-            }, 0);
+        dropdown.addEventListener('keydown', e => {
+            if (e.key === 'Escape') {
+                e.preventDefault(); e.stopPropagation(); dropdown.remove(); btn.focus({ preventScroll: true });
+                return;
+            }
+            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+            e.preventDefault(); e.stopPropagation();
+            const items = [...dropdown.querySelectorAll('button')];
+            const current = items.indexOf(document.activeElement);
+            const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+                : (current + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+            items[next]?.focus({ preventScroll: true });
         });
+        window.AnchoredPopup.attach(dropdown, btn);
+        dropdown.querySelector('button')?.focus({ preventScroll: true });
+    }
+
+    _renameChat(chatId) {
+        return window.ChatMiniAgents?.edit(this, chatId, 'chat');
     }
 
     async _favoriteChat(chatId, isFavorite) {
@@ -3845,6 +3761,26 @@ class ChatApp {
         const sendBtn = container?.querySelector('#send-btn');
         if (!field && !isCustom) return;
 
+        let _sendChatId = this.currentChat;
+        let navigation = this._miniNavigationVersion || 0;
+        let allocation = null;
+        const isCurrentSend = () => (this._miniNavigationVersion || 0) === navigation
+            && String(this.currentChat) === String(_sendChatId);
+        const draft = !isCustom && field ? (field.tagName === 'TEXTAREA' ? field.value : {
+            html: field.innerHTML,
+            chips: [...(this._pendingChips || [])],
+            asFile: [...(this._fileChips || [])],
+        }) : null;
+        const preserveDraft = () => {
+            if (!draft) return;
+            if (!this._inputDrafts) this._inputDrafts = {};
+            const key = this._inputDraftKey(_sendChatId);
+            const saved = this._inputDrafts[key];
+            if (!saved || (typeof saved === 'object' && !saved.html && !saved.chips?.length && !saved.asFile?.length)) {
+                this._inputDrafts[key] = draft;
+            }
+        };
+
         if (!isCustom && this._runState === 'running') {
             await this.stopCurrentRun();
             return;
@@ -3863,6 +3799,7 @@ class ChatApp {
 
         if (!this.isAgentAvailable()) {
             await window.ModelPicker?.loadModels?.(true);
+            if (!isCurrentSend()) return;
             if (!this.isAgentAvailable()) {
                 this.showToast('Сервис агента недоступен. Отправка запросов временно отключена.');
                 this._syncSendButtonState();
@@ -3886,12 +3823,35 @@ class ChatApp {
                 this._clearInputDraft(null);
             }
             const newChatId = this.generateChatId();
-            // узел «вы здесь» у поля улетит в аватар нового чата в сайдбаре
+            const identity = window.ChatMiniAgents?.randomIdentity?.() || {};
             const dropNode = window.StartThread?.prepareDrop?.();
             this._sendingInFlightChat = String(newChatId);
-            this.chats.push({ id: newChatId, last_message: chatPreviewText, timestamp: new Date().toISOString() });
+            _sendChatId = newChatId;
+            // Экран переключаем сразу, как в main. Запись чата и мини-агента идёт
+            // фоном; send_message ниже ждёт её, чтобы агент уже знал своё имя.
+            allocation = this._allocateSidebarChat(chatPreviewText, { chat_id: newChatId, ...identity })
+                .then(() => {
+                    const chat = this.chats.find(c => String(c.id) === String(newChatId));
+                    if (chat && (chat.mini_agent_type !== identity.mini_agent_type
+                        || chat.mini_agent_name !== identity.mini_agent_name)) this.renderChats(this.chats);
+                })
+                .catch(error => console.error('New chat allocation failed:', error));
+            this.chats.push({
+                id: newChatId,
+                last_message: chatPreviewText,
+                timestamp: new Date().toISOString(),
+                ...identity
+            });
             this.renderChats(this.chats);
-            await this.openChat(newChatId, { isNewChat: true });
+            window.FileAttach?.moveTo?.('a:' + this._inputDraftKey(newChatId));
+            const opening = this.openChat(newChatId, { isNewChat: true });
+            navigation = this._miniNavigationVersion || 0;
+            await opening;
+            if (!isCurrentSend()) {
+                preserveDraft();
+                if (String(this._sendingInFlightChat) === String(_sendChatId)) this._sendingInFlightChat = null;
+                return;
+            }
             dropNode?.(newChatId);
         } else {
             const existing = this.chats.find(c => c.id === this.currentChat);
@@ -3935,22 +3895,24 @@ class ChatApp {
         this._runState = 'running';
         this._markChatRunning(this.currentChat, true);
         this._setSendButtonMode('stop');
-        this._sendingInFlightChat = String(this.currentChat);
+        this._sendingInFlightChat = String(_sendChatId);
+        this._sendingInFlightNavigation = navigation;
+        // The optimistic message is committed; navigation only gates response UI updates.
 
         try {
             await this._waitForWS();
+            if (allocation) await allocation;
 
-            const _sendChatId = this.currentChat;
             const resp = await fetch('/api/chats/send_message', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
                 redirect: 'manual',
                 body: JSON.stringify({
-                    chat_id:        this.currentChat,
+                    chat_id:        _sendChatId,
                     message:        text,
                     message_id:     msgId,
-                    task_ids:       window.TaskHint?.consume(this.currentChat, text),   // ручной триггер задачника
+                    task_ids:       window.TaskHint?.consume(_sendChatId, text),   // ручной триггер задачника
                     type_query:     window.QueryMode?.get() ?? 'agent',   // agent | model (MauDel без тулов)
                     agent_model:    window.ModelPicker?.getModel() ?? 'coder',
                     reasoning_level: window.ModelPicker?.getReasoningLevel?.() ?? null,
@@ -3964,21 +3926,23 @@ class ChatApp {
                     ...(pollAnswer ? { poll_answer: pollAnswer } : {})
                 })
             });
+            if (!isCurrentSend()) return;
             if (window.__isAuthRedirectOrUnauthorized?.(resp)) {
                 try {
                     sessionStorage.setItem('catchpm:pending_send_after_auth', JSON.stringify({
-                        chatId: this.currentChat,
+                        chatId: _sendChatId,
                         text: text,
                         pollAnswer: pollAnswer || null,
                         ts: Date.now()
                     }));
-                    sessionStorage.setItem('catchpm:restore_chat_id', String(this.currentChat || ''));
+                    sessionStorage.setItem('catchpm:restore_chat_id', String(_sendChatId || ''));
                 } catch (_) {}
                 window.__onAuthSessionExpired?.({ forceReload: true });
                 return;
             }
             try {
                 const j = await resp.clone().json();
+                if (!isCurrentSend()) return;
                 this._activeRequestId = j?.request_id || null;
                 if (j?.packed) this._applyPackedUserMessage(_sendChatId, msgId, j.packed);
                 if (j?.request_id) _fm('gateway', { chat: this.currentChat, request_id: j.request_id });
@@ -3986,18 +3950,22 @@ class ChatApp {
                     this._updateActiveRequestsUI(this.currentChat, j.active_requests);
                 }
             } catch (_) {
-                this._activeRequestId = null;
+                if (isCurrentSend()) this._activeRequestId = null;
             }
             // SIGMA: WS отключён, поэтому финал ответа забираем polling-ом статуса.
-            this._startStatusPolling(this.currentChat);
+            if (isCurrentSend()) this._startStatusPolling(_sendChatId);
         } catch (err) {
             console.error('sendMessage error:', err);
+            if (!isCurrentSend()) return;
             this._runState = 'idle';
             this._markChatRunning(this.currentChat, false);
             this._setSendButtonMode('send');
             this._activeRequestId = null;
         } finally {
-            this._sendingInFlightChat = null;
+            if (this._sendingInFlightNavigation === navigation) {
+                this._sendingInFlightChat = null;
+                this._sendingInFlightNavigation = null;
+            }
         }
     }
 
@@ -7777,7 +7745,10 @@ class ChatApp {
                     is_favorite: false,
                     renamed_title: null,
                     auto_title: data.auto_title || 'Ветка',
+                    mini_agent_type: data.mini_agent_type,
+                    mini_agent_name: data.mini_agent_name,
                 }, ...(this.chats || [])];
+                this._miniMutationVersion = (this._miniMutationVersion || 0) + 1;
                 this.renderChats(this.chats);
             }
             this.showToast('Создана ветка');

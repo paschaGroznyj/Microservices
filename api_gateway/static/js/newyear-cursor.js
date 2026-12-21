@@ -22,7 +22,8 @@
   var MAX_SPARKS = 160;             // максимум искр конфетти
   var MAX_RINGS = 8;                // максимум колец от клика
   var MAX_STARS = 24;               // максимум звёздочек
-  var MAX_CANVAS_PIXELS = 4e6;      // ограничение размера канваса по пикселям
+  var MAX_CANVAS_PIXELS = 2.6e6;    // ограничение размера канваса по пикселям
+  var MAX_DPR = 1.5;                // больше не нужно: частицы мелкие, экономит ~7 МБ буфера
   var SLOW_FRAME_MS = 32;           // кадр дольше — считаем как «медленный»
   var SLOW_FRAMES = 8;              // столько медленных подряд → reduced-режим
   var RING_COLOR = '#e2b13c';       // кольцо от клика
@@ -47,6 +48,7 @@
   var root = null, sway = null, inner = null;   // DOM курсора
   var cursorEl = null;
   var canvas = null, ctx = null;
+  var parked = false;                           // канвас создан, но скрыт до клика
   var canvasOk = true;                          // m
   var quality = 'full';                         // d: full | reduced
   var slowFrames = 0, slowCounter = 0;          // p, h
@@ -56,12 +58,14 @@
   var sparks = [], rings = [], stars = [];      // E, C, A
   var lastX = null, lastY = null;               // S (X), ue
   var swayTarget = 0, swayAngle = 0, swayVel = 0; // L, T, x
+  var swayWritten = BASE_ROTATE;                // что уже записано в style.transform
   var cursorShown = false;                      // j
   var visibleOk = false;                        // k
   var customAllowed = false;                    // R
   var hoverTarget = null, nativeTarget = null;  // U, $
   var maskApplied = false;                      // F
   var observer = null, recheckNeeded = false;   // O, N
+  var observedChain = [];                       // какие узлы уже под наблюдением
   var recheckRaf = 0;                           // W
   var pressAnim = null;                         // P
   var loadingPaused = false;                    // h (page:loading)
@@ -77,7 +81,7 @@
     if (!canvas || !ctx) return;
     cw = window.innerWidth;
     ch = window.innerHeight;
-    var dpr = Math.min(window.devicePixelRatio || 1, quality === 'full' ? 2 : 1,
+    var dpr = Math.min(window.devicePixelRatio || 1, quality === 'full' ? MAX_DPR : 1,
       Math.sqrt(MAX_CANVAS_PIXELS / Math.max(cw * ch, 1)));
     var w = Math.max(1, Math.floor(cw * dpr));
     var h = Math.max(1, Math.floor(ch * dpr));
@@ -97,6 +101,7 @@
     }
     canvas = null;
     ctx = null;
+    parked = false;
   }
 
   function clearAll() {
@@ -110,9 +115,20 @@
     try { resizeCanvas(); } catch (e) { canvasOk = false; clearAll(); }
   }
 
+  // канвас больше не пересоздаётся на каждый клик: прячем и переиспользуем
+  // (alloc 2500x1600 стоил ~10 мс синхронно прямо в обработчике pointerdown)
+  function parkCanvas() {
+    if (!canvas || parked) return;
+    canvas.style.display = 'none';
+    parked = true;
+  }
+
   function ensureCanvas() {
     if (!canvasOk) return false;
-    if (ctx) return true;
+    if (ctx) {
+      if (parked) { canvas.style.display = ''; parked = false; }
+      return true;
+    }
     try {
       canvas = document.createElement('canvas');
       ctx = canvas.getContext('2d');
@@ -142,6 +158,7 @@
     if (pressAnim && pressAnim.cancel) pressAnim.cancel();
     pressAnim = null;
     if (sway) sway.style.transform = 'rotate(' + BASE_ROTATE + 'deg)';
+    swayWritten = BASE_ROTATE;
     clearAll();
   }
 
@@ -149,7 +166,7 @@
 
   // адаптивное качество: если кадры стабильно медленные — урезаем эффекты вдвое
   function watchFrameTime(delta) {
-    if (loadingPaused) { slowCounter = 0; return; }
+    if (loadingPaused || (!sparks.length && !rings.length && !stars.length)) { slowCounter = 0; return; }
     slowCounter = delta > SLOW_FRAME_MS ? slowCounter + 1 : Math.max(0, slowCounter - 1);
     if (slowCounter < SLOW_FRAMES) return;
     slowCounter = 0;
@@ -178,7 +195,11 @@
     swayVel *= Math.pow(0.76, k);
     swayAngle += swayVel * k;
     swayTarget *= Math.pow(0.86, k);
-    if (sway) sway.style.transform = 'rotate(' + (BASE_ROTATE + swayAngle) + 'deg)';
+    var deg = BASE_ROTATE + swayAngle;
+    if (sway && Math.abs(deg - swayWritten) > 0.02) {
+      sway.style.transform = 'rotate(' + deg + 'deg)';
+      swayWritten = deg;
+    }
 
     try { draw(k); } catch (e) { canvasOk = false; clearAll(); }
 
@@ -188,12 +209,18 @@
     } else {
       lastTs = 0;
       slowCounter = 0;
+      if (sway && swayWritten !== BASE_ROTATE) {
+        sway.style.transform = 'rotate(' + BASE_ROTATE + 'deg)';
+        swayWritten = BASE_ROTATE;
+      }
     }
   }
 
   function draw(k) {
     if (!ctx || (!sparks.length && !rings.length && !stars.length)) return;
     ctx.clearRect(0, 0, cw, ch);
+    // save/restore на каждую частицу не нужны: состояние выставляем свойствами напрямую
+    ctx.lineCap = 'round';
 
     // кольца
     for (var i = rings.length - 1; i >= 0; i--) {
@@ -202,14 +229,12 @@
       if (r.life >= r.maxLife) { rings.splice(i, 1); continue; }
       r.radius += (r.maxRadius - r.radius) * 0.2 * k;
       var ra = 1 - r.life / r.maxLife;
-      ctx.save();
       ctx.globalAlpha = ra * 0.85;
       ctx.strokeStyle = r.color;
       ctx.lineWidth = r.width * (0.4 + 0.6 * ra);
       ctx.beginPath();
       ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.restore();
     }
 
     // конфетти-искры (короткие штрихи с хвостом и гравитацией)
@@ -222,16 +247,14 @@
       s.vy = s.vy * damp + 0.07 * k;
       s.x += s.vx * k;
       s.y += s.vy * k;
-      ctx.save();
-      ctx.globalAlpha = 1 - Math.pow(s.life / s.maxLife, 2);
+      var sa = 1 - Math.pow(s.life / s.maxLife, 2);
+      ctx.globalAlpha = sa;
       ctx.strokeStyle = s.color;
-      ctx.lineWidth = s.width * (0.4 + 0.6 * ctx.globalAlpha);
-      ctx.lineCap = 'round';
+      ctx.lineWidth = s.width * (0.4 + 0.6 * sa);
       ctx.beginPath();
       ctx.moveTo(s.x - s.vx * 2.6, s.y - s.vy * 2.6);
       ctx.lineTo(s.x, s.y);
       ctx.stroke();
-      ctx.restore();
     }
 
     // звёздочки-снежинки (4-луч, пульсируют размером)
@@ -243,7 +266,6 @@
       t.y += t.vy * k;
       var p = t.life / t.maxLife;
       var size = t.size * (0.6 + 0.4 * Math.sin(p * Math.PI));
-      ctx.save();
       ctx.globalAlpha = 1 - p;
       ctx.fillStyle = t.color;
       ctx.beginPath();
@@ -253,10 +275,10 @@
       ctx.quadraticCurveTo(t.x, t.y, t.x - size, t.y);
       ctx.quadraticCurveTo(t.x, t.y, t.x, t.y - size);
       ctx.fill();
-      ctx.restore();
     }
 
-    if (!sparks.length && !rings.length && !stars.length) teardownCanvas();
+    ctx.globalAlpha = 1;
+    if (!sparks.length && !rings.length && !stars.length) parkCanvas();
   }
 
   function kickAnim() {
@@ -373,15 +395,25 @@
   }
 
   function observeTarget(el) {
-    if (typeof MutationObserver !== 'function') return;
+    if (typeof MutationObserver !== 'function' || !el) return;
+    // собираем цепочку и сравниваем с уже отслеживаемой: обычно она не меняется,
+    // и повторный disconnect + 10x observe на каждый пиксель движения не нужен
+    var chain = [], cur = el;
+    while (cur) { chain.push(cur); cur = cur.parentElement; }
+    if (observedChain.length === chain.length) {
+      var same = true;
+      for (var i = 0; i < chain.length; i++) if (chain[i] !== observedChain[i]) { same = false; break; }
+      if (same) return;
+    }
     if (!observer) observer = new MutationObserver(scheduleRecheck);
-    for (var cur = el; cur;) {
-      observer.observe(cur, {
+    else observer.disconnect();
+    for (var j = 0; j < chain.length; j++) {
+      observer.observe(chain[j], {
         attributes: true,
         attributeFilter: ['class', 'style', 'disabled', 'readonly', 'type', 'contenteditable']
       });
-      cur = cur.parentElement;
     }
+    observedChain = chain;
   }
 
   function setCustom(on) {
@@ -392,7 +424,6 @@
 
   // решает, рисовать ли кастомный курсор над элементом под мышью
   function resolveTarget(el) {
-    if (observer) observer.disconnect();
     hoverTarget = el;
     recheckNeeded = false;
     customAllowed = false;
@@ -499,7 +530,9 @@
     applyMask();
     cancelRecheck();
     pointerX = e.clientX; pointerY = e.clientY;
-    refreshAtPointer();
+    // цель та же, что и на последнем pointermove — лишний resolve (disconnect + observe + closest + getComputedStyle) не нужен
+    if (e.target !== hoverTarget || recheckNeeded) resolveTarget(e.target);
+    if (customAllowed) placeCursor(pointerX, pointerY); else hideCursor();
     if (e.button !== 0 || !customAllowed || !motionAllowed()) return;
     // «нажатие»: сжатие курсора + салют
     if (pressAnim && pressAnim.cancel) pressAnim.cancel();
@@ -516,6 +549,7 @@
   function onEmergencyStop() {
     cancelRecheck();
     if (observer) observer.disconnect();
+    observedChain = [];
     recheckNeeded = false;
     removeMask();
     stopAnim();
@@ -638,6 +672,7 @@
       applyMask();
       bind();
       sway.style.transform = 'rotate(' + BASE_ROTATE + 'deg)';
+      swayWritten = BASE_ROTATE;
       cursorEl.style.transform = 'translate3d(-100px, -100px, 0)';
     } catch (e) {
       if (my === token) unmount();
@@ -648,6 +683,7 @@
     token++;
     unbind();
     if (observer) observer.disconnect();
+    observedChain = [];
     removeMask();
     recheckNeeded = false; visibleOk = false;
     cancelRecheck();

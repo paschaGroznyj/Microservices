@@ -4,7 +4,9 @@
  *  - гирлянда из лампочек по контуру кнопки «Новый чат» (свет идёт волной,
  *    на ховер лампочки разгораются);
  *  - обвивающая контур сайдбара гирлянда и ёлка в углу области сообщений;
- *  - редкие медленные снежинки.
+ *  - редкие медленные снежинки;
+ *  - снежные шапки на верхних кромках .profile-section, #new-chat-btn и
+ *    .chat-input-box (слои в body, едут по фактическим прямоугольникам).
  *
  * Всё декоративное: слои pointer-events:none, в разметку и обработчики чата
  * не вмешиваются. Размеры считаются по фактическим прямоугольникам, поэтому
@@ -19,7 +21,19 @@
   var SOCKET = '#484743';
   var messagesObserver = null;
   var sidebarObserver = null;
+  var inputObserver = null;
+  var capSeen = typeof WeakSet === 'function' ? new WeakSet() : null;
+  // ── снежные шапки на верхних кромках ───────────────────────────
+  // sel — селектор цели, key — имя слоя, ch — высота шапки (px),
+  // inset — на сколько отступить от краёв (скруглённые углы).
+  var CAP_TARGETS = [
+    {sel: '.profile-section', key: 'profile', ch: 12, inset: 0, seed: 11},
+    {sel: '#new-chat-btn', key: 'newchat', ch: 10, inset: 4, seed: 23},
+    {sel: '#view-agent .chat-input-box', key: 'input', ch: 22, inset: 6, seed: 37}
+  ];
+  var CAP_BELOW = 8;               // на сколько язык сугроба заходит под кромку
   var rafId = 0;
+  var capRafId = 0;
   var ro = null;
   var greetingTimer = 0;
   // Local browser time. Requested boundary is Dec 31, NOT Jan 1.
@@ -49,22 +63,62 @@
     };
   }
 
-  function verticalGarland(svg, x, h) {
-    var amp = 3.4, per = 96, step = 2;
-    function px(y) { return x + amp * Math.sin(y / per * Math.PI * 2); }
+  // Гирлянда крепится булавкой к нижнему правому углу кнопки «Новый чат»:
+  // от левого края сайдбара идёт под кнопкой, у кромки панели плавно загибается
+  // вниз и спускается вдоль границы сайдбара и чата.
+  function verticalGarland(svg, geo) {
+    var h = geo.h, SLANT = 9;
+    // булавка — на нижнем правом углу кнопки «Новый чат»; от неё провод идёт
+    // влево под кнопкой (и уходит за левый край панели), а у кромки плавно
+    // закругляется и спускается вниз вдоль границы сайдбара и чата
+    var pinX = geo.btn.x + geo.btn.w, pinY = geo.btn.y + geo.btn.h - 1;
+    var rc = 11, yTop = pinY + rc;
+    var vx = pinX + rc;                     // ось вертикального участка у верха
+    var span = Math.max(1, h - yTop);
+    function baseY(y) { return vx + SLANT * ((y - (yTop + h) / 2) / span); }
+    var amp = 1.6, per = 76, step = 2, pts = [], cum = [], i, x, y;
+    var xL = 0, xR = pinX - rc;
+    for (x = xL; x <= xR; x += step) {
+      // волна гаснет к булавке, чтобы на повороте не было излома
+      var fade = Math.min(1, (xR - x) / per);
+      pts.push([x, pinY + amp * fade * Math.sin((x - xL) / per * Math.PI * 2)]);
+    }
+    for (i = 1; i <= 10; i++) {
+      var ang = -Math.PI / 2 + (i / 10) * Math.PI / 2;
+      pts.push([pinX + rc * Math.cos(ang), pinY + rc + rc * Math.sin(ang)]);
+    }
+    for (y = yTop + step; y <= h + 6; y += step) pts.push([baseY(y), y]);
+    cum.push(0);
+    for (i = 1; i < pts.length; i++) {
+      cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    }
+    var total = cum[cum.length - 1];
     var wire = '';
-    for (var y = -6; y <= h + 6; y += step) {
-      wire += (y === -6 ? 'M' : ' L') + px(y).toFixed(2) + ',' + y;
+    for (i = 0; i < pts.length; i++) {
+      wire += (i ? ' L' : 'M') + pts[i][0].toFixed(2) + ',' + pts[i][1].toFixed(2);
     }
     svg.appendChild(svgEl('path', {'class': 'ny-wire', d: wire}));
-    var spacing = 34, rnd = prng(20261231), idx = 0;
-    for (var by = 22; by < h - 16; by += spacing, idx++) {
+    // булавка-крепление в нижнем правом углу кнопки «Новый чат»
+    svg.appendChild(svgEl('circle', {cx: pinX.toFixed(2), cy: pinY, r: 2.4, fill: 'none',
+      stroke: '#8a8578', 'stroke-width': 1.2, 'class': 'ny-wire-hook'}));
+    svg.appendChild(svgEl('circle', {cx: pinX.toFixed(2), cy: pinY, r: .9,
+      fill: '#8a8578', 'class': 'ny-wire-hook'}));
+    var spacing = 34, rnd = prng(20261231), idx = 0, k = 0;
+    var horLen = (pinX - rc - xL) + rc * Math.PI / 2 * .5;
+    for (var dist = 24; dist < total - 8; dist += spacing, idx++) {
+      while (k < cum.length - 2 && cum[k + 1] < dist) k++;
+      var t = (dist - cum[k]) / Math.max(1e-6, cum[k + 1] - cum[k]);
+      var bx = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * t;
+      var by = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * t;
       var side = idx % 2 ? 1 : -1;
-      // перпендикуляр к проводу с небольшим наклоном вниз: лампы свисают, а не торчат
-      var droop = 64 + rnd() * 18;
+      // колба всегда свисает вниз, с наклоном в свою сторону (как в исходном
+      // вертикальном варианте); на закруглении добавляем доворот по нормали
+      // под кнопкой лампы лежат почти вдоль провода (не залезают в строку
+      // меню), на вертикальном спуске — свисают поперёк кромки
+      var droop = dist < horLen ? 26 + rnd() * 16 : 64 + rnd() * 18;
       var angle = side * (90 - droop);
       var g = svgEl('g', {'class': 'ny-bulb',
-        transform: 'translate(' + px(by).toFixed(2) + ',' + by + ') rotate(' + angle.toFixed(1) + ')'});
+        transform: 'translate(' + bx.toFixed(2) + ',' + by.toFixed(2) + ') rotate(' + angle.toFixed(1) + ')'});
       g.style.animationDelay = (-.24 * idx).toFixed(2) + 's';
       g.appendChild(svgEl('rect', {x: -1.9, y: -2.6, width: 3.8, height: 3.4, rx: .8, fill: SOCKET}));
       g.appendChild(svgEl('path', {d: 'M0 .8 C2.5 .8 3.1 2.8 3.1 4.9 C3.1 7.8 1.5 9.7 0 10.9 C-1.5 9.7 -3.1 7.8 -3.1 4.9 C-3.1 2.8 -2.5 .8 0 .8 Z',
@@ -77,9 +131,6 @@
     }
   }
 
-  // Нить висит на самой границе сайдбара и области сообщений: половина
-  // лампочек заходит в чат. Сайдбар обрезает overflow, поэтому слой живёт
-  // в body как fixed и просто едет за правой кромкой сайдбара.
   function renderEdge() {
     var sidebar = document.querySelector('.sidebar');
     var layer = document.querySelector('.ny-edge-fixed');
@@ -94,8 +145,14 @@
       document.body.appendChild(layer);
     }
     layer.hidden = false;
-    var w = 28, h = Math.max(r.height, window.innerHeight);
-    layer.style.left = (r.right - w / 2) + 'px';
+    var btn = document.querySelector('#new-chat-btn');
+    var br = btn ? btn.getBoundingClientRect() : null;
+    if (!br || br.height <= 0) {
+      br = {x: Math.max(8, r.right - 242), y: 64, width: 233, height: 32};
+    }
+    var h = Math.max(r.height, window.innerHeight);
+    var w = Math.round(Math.max(r.right + 24, br.x + br.width + 24));
+    layer.style.left = '0px';
     layer.style.top = '0px';
     layer.style.width = w + 'px';
     layer.style.height = h + 'px';
@@ -104,47 +161,125 @@
     svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
     if (!svg.parentNode) layer.appendChild(svg);
     svg.replaceChildren();
-    verticalGarland(svg, w / 2, h);
+    verticalGarland(svg, {h: h, sbRight: r.right,
+      btn: {x: br.x, y: br.y, w: br.width, h: br.height}});
   }
 
-  // Отдельный fixed-слой привязан к viewport области сообщений: не попадает
-  // в flex-ленту, не скроллится с баблами и не растворяется из-за fade-top.
-  function renderTree() {
-    var messages=document.querySelector('.chat-messages:not(.gc-messages)');
-    var tree=document.querySelector('.ny-chat-tree');
-    if (blocked() || !messages || !messages.getClientRects().length) {
-      if (tree) tree.hidden=true;
-      return;
+  // Снежный нанос: косинусные бугры разной высоты, у скруглённых углов сходит
+  // на нет. Возвращает путь, точки гребня (по x), линию низа body и taper.
+  function snowPile(w, ch, seed) {
+    var rnd = prng(seed);
+    var n = Math.max(6, Math.min(28, Math.round(w / 24)));
+    var ctrl = [], i, x;
+    for (i = 0; i <= n; i++) ctrl.push(ch * (0.24 + rnd() * 0.76));
+    var edge = Math.min(16, w * 0.07);
+    var x0 = edge, x1 = w - edge;
+    var step = (x1 - x0) / n, pts = [];
+    function taperAt(px) {
+      if (px <= x0 || px >= x1) return 0;
+      return Math.pow(Math.sin(Math.min(1, (px - x0) / edge) * Math.PI / 2), .7) *
+             Math.pow(Math.sin(Math.min(1, (x1 - px) / edge) * Math.PI / 2), .7);
     }
-    if (!tree) {
-      tree=document.createElement('div'); tree.className='ny-chat-tree';
-      tree.setAttribute('aria-hidden','true');
-      tree.innerHTML=`<svg viewBox="0 0 160 220" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <linearGradient id="ny-fir" x1="30" y1="70" x2="132" y2="180" gradientUnits="userSpaceOnUse"><stop stop-color="#398665"/><stop offset=".5" stop-color="#1d6048"/><stop offset="1" stop-color="#103f35"/></linearGradient>
-          <linearGradient id="ny-gold" x1="30" y1="0" x2="120" y2="200" gradientUnits="userSpaceOnUse"><stop stop-color="#fff0ad"/><stop offset=".5" stop-color="#e4b85c"/><stop offset="1" stop-color="#b58030"/></linearGradient>
-        </defs>
-        <ellipse cx="82" cy="207" rx="68" ry="8" fill="currentColor" opacity=".07"/>
-        <path d="M72 172h18v33H72z" fill="#866046"/><path d="M74 177h5v26h-5z" fill="#ad7e50"/>
-        <path d="M80 20C70 43 57 58 47 69l14-2C49 89 36 103 29 111l18-3C36 130 23 146 12 158l24-4-20 27c27 11 99 11 128 0l-20-27 24 4c-12-13-25-30-35-50l18 3c-9-10-23-26-33-44l15 2C102 56 89 38 80 20Z" fill="url(#ny-fir)"/>
-        <path d="M80 28C70 49 61 60 53 66l15-3M64 76c-8 15-17 25-26 31l19-4M50 119c-8 15-17 27-27 35l23-5M37 163l-12 15" stroke="#78b193" stroke-opacity=".36" stroke-width="2" stroke-linecap="round"/>
-        <path d="M61 65q21 13 41 4M44 104q34 23 73 4M29 151q49 26 103 3" stroke="url(#ny-gold)" stroke-width="2.3" stroke-linecap="round"/>
-        <path d="m80 3 4.8 9.7 10.7 1.6-7.7 7.5 1.8 10.7L80 27.4l-9.6 5.1 1.8-10.7-7.7-7.5 10.7-1.6Z" fill="url(#ny-gold)"/>
-        <g fill="#d94f5b"><circle cx="68" cy="79" r="4.3"/><circle cx="103" cy="126" r="4.7"/><circle cx="53" cy="165" r="5"/></g>
-        <g fill="#efd28a"><circle cx="89" cy="52" r="3"/><circle cx="54" cy="121" r="3.8"/><circle cx="115" cy="166" r="4"/><circle cx="81" cy="142" r="3.2"/></g>
-        <g fill="#80bfd0"><circle cx="91" cy="93" r="3.6"/><circle cx="72" cy="114" r="3.2"/><circle cx="87" cy="175" r="4.5"/></g>
-        <g fill="#fff4ce" class="ny-tree-lights"><circle cx="75" cy="46" r="1.7"/><circle cx="58" cy="93" r="1.7"/><circle cx="97" cy="113" r="1.7"/><circle cx="39" cy="143" r="1.7"/><circle cx="94" cy="158" r="1.7"/><circle cx="124" cy="177" r="1.7"/></g>
-        <rect x="20" y="186" width="33" height="23" rx="3" fill="#bd5664"/><path d="M34 186h5v23h-5z" fill="#f2d394"/>
-        <path d="M36 187c-19-3-13-14-5-8l5 8c0-15 17-11 0 0Z" stroke="#f2d394" stroke-width="2"/>
-        <rect x="105" y="190" width="31" height="20" rx="3" fill="#d6b66e"/><path d="M117 190h5v20h-5z" fill="#f7e5b6"/>
-      </svg>`;
-      document.body.appendChild(tree);
+    for (x = 0; x <= w; x++) {
+      var taper = taperAt(x);
+      if (!taper) { pts.push([x, ch]); continue; }
+      var t = (x - x0) / step, i0 = Math.min(n - 1, Math.floor(t)), f = t - i0;
+      var sm = Math.pow(0.5 - 0.5 * Math.cos(f * Math.PI), 0.82);
+      var y = ctrl[i0] * (1 - sm) + ctrl[i0 + 1] * sm;
+      pts.push([x, ch - (ch - y) * taper]);
     }
-    var r=messages.getBoundingClientRect(), mobile=window.innerWidth<=720;
-    var w=mobile?64:128, h=w*220/160, gap=mobile?5:14;
-    tree.hidden=r.height<h+gap || r.width<w+gap;
-    tree.style.width=w+'px'; tree.style.height=h+'px';
-    tree.style.left=(r.right-w-gap)+'px'; tree.style.top=(r.bottom-h-gap)+'px';
+    var d = 'M' + x0.toFixed(1) + ' ' + ch;
+    for (i = 0; i < pts.length; i++) {
+      if (pts[i][0] <= x0 || pts[i][0] >= x1) continue;
+      d += ' L' + pts[i][0] + ' ' + pts[i][1].toFixed(1);
+    }
+    d += ' L' + x1.toFixed(1) + ' ' + ch + ' Z';
+    return {d: d, pts: pts, x0: x0, rnd: rnd, body: ch, fade: taperAt};
+  }
+
+  function renderCaps() {
+    var layer = document.querySelector('.ny-caps-fixed');
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.className = 'ny-caps-fixed';
+      layer.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(layer);
+    }
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    for (var t = 0; t < CAP_TARGETS.length; t++) {
+      var cfg = CAP_TARGETS[t];
+      var cap = layer.querySelector('.ny-cap[data-cap="' + cfg.key + '"]');
+      var el = document.querySelector(cfg.sel);
+      if (!el) { if (cap) cap.hidden = true; continue; }
+      if (ro && capSeen && !capSeen.has(el)) { ro.observe(el); capSeen.add(el); }
+      var r = el.getBoundingClientRect();
+      if (r.width < 60 || r.height < 12 || r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) {
+        if (cap) cap.hidden = true;
+        continue;
+      }
+      if (!cap) {
+        cap = document.createElement('div');
+        cap.className = 'ny-cap';
+        cap.setAttribute('data-cap', cfg.key);
+        layer.appendChild(cap);
+      }
+      cap.hidden = false;
+      var w = Math.round(r.width - 2 * cfg.inset);
+      var ch = cfg.ch, h = ch + CAP_BELOW;
+      cap.style.left = Math.round(r.left + cfg.inset) + 'px';
+      cap.style.top = Math.round(r.top - ch) + 'px';
+      cap.style.width = w + 'px';
+      cap.style.height = h + 'px';
+      var sizeKey = w + 'x' + h + (isDark ? 'd' : 'l');
+      if (cap.dataset.size === sizeKey) continue;
+      cap.dataset.size = sizeKey;
+
+      var pile = snowPile(w, ch, cfg.seed);
+      var svg = svgEl('svg', {width: w, height: h, viewBox: '0 0 ' + w + ' ' + h,
+        'aria-hidden': 'true', focusable: 'false'});
+      var defs = svgEl('defs');
+      var pg = svgEl('linearGradient', {id: 'ny-pile-' + cfg.seed, gradientUnits: 'userSpaceOnUse',
+        x1: '0', y1: '0', x2: '0', y2: String(pile.body + 3)});
+      (isDark
+        ? [['0', '#ffffff'], ['0.45', '#e6eef8'], ['1', '#a7b9cd']]
+        : [['0', '#ffffff'], ['0.45', '#eef4fb'], ['1', '#b4c8dc']]
+      ).forEach(function (st) {
+        pg.appendChild(svgEl('stop', {offset: st[0], 'stop-color': st[1]}));
+      });
+      defs.appendChild(pg);
+      var sg = svgEl('linearGradient', {id: 'ny-shade-' + cfg.seed, x1: '0', y1: '0', x2: '0', y2: '1'});
+      var shadeCol = isDark ? '#000000' : '#5f7d99';
+      [['0', isDark ? '0.42' : '0.2'], ['0.5', isDark ? '0.16' : '0.08'], ['1', '0']].forEach(function (st) {
+        sg.appendChild(svgEl('stop', {offset: st[0], 'stop-color': shadeCol, 'stop-opacity': st[1]}));
+      });
+      defs.appendChild(sg);
+      svg.appendChild(defs);
+      // тень на панели под сугробом; по краям гаснет вместе со снегом
+      var shade = 'M0 ' + pile.body;
+      var shH = CAP_BELOW - 1, x;
+      for (x = 0; x <= w; x += 4) shade += ' L' + x + ' ' + (pile.body + 1 + shH * pile.fade(x)).toFixed(2);
+      shade += ' L' + w + ' ' + pile.body + ' Z';
+      svg.appendChild(svgEl('path', {d: shade, 'class': 'ny-cap-shade',
+        fill: 'url(#ny-shade-' + cfg.seed + ')'}));
+      var pileEl = svgEl('path', {d: pile.d, 'class': 'ny-cap-pile'});
+      pileEl.style.fill = 'url(#ny-pile-' + cfg.seed + ')';
+      svg.appendChild(pileEl);
+      // искорки внутри наноса — только там, где снег толстый
+      var sparks = Math.max(2, Math.round(w / 130)), tries = 0;
+      while (sparks > 0 && tries++ < 80) {
+        var sx = Math.round(w * (0.08 + pile.rnd() * 0.84));
+        var ty = pile.pts[sx][1];
+        if (pile.body - ty < 9) continue;
+        var cy = ty + (pile.body - ty) * (0.25 + pile.rnd() * 0.35);
+        var dot = svgEl('circle', {cx: sx, cy: cy.toFixed(1),
+          r: (0.9 + pile.rnd() * 0.7).toFixed(2), 'class': 'ny-cap-spark'});
+        dot.style.animationDelay = (-pile.rnd() * 3.4).toFixed(2) + 's';
+        svg.appendChild(dot);
+        sparks--;
+      }
+      cap.replaceChildren(svg);
+    }
   }
 
   // ── снежинки ─────────────────────────────────────────────────────
@@ -184,6 +319,14 @@
 
   // Бумажные флажки на провисающем шнуре, как на референсе.
   // Две строки сохраняют читаемость внутри 54px шапки и на телефоне.
+  // Подвеска-флажки: шнур закреплён в НИЖНИХ углах main-header (левом и правом)
+  // и провисает вниз. Отдельный абсолютный слой на всю ширину шапки, в её
+  // flex-раскладке не участвует и клики не перехватывает.
+  function greetingText(isNewYear, w) {
+    if (isNewYear) return w >= 620 ? 'С НОВЫМ 2027 ГОДОМ!' : 'С НОВЫМ 2027!';
+    return w >= 620 ? 'С НАСТУПАЮЩИМ НОВЫМ ГОДОМ!' : 'С НАСТУПАЮЩИМ!';
+  }
+
   function renderGreeting() {
     var header = document.querySelector('.chat-main > .main-header');
     if (!header) return;
@@ -192,39 +335,77 @@
       banner = document.createElement('div');
       banner.className = 'ny-header-banner';
       banner.setAttribute('role', 'img');
-      var actions = header.querySelector('.header-actions');
-      header.insertBefore(banner, actions);
+      header.appendChild(banner);
     }
+    var rect = header.getBoundingClientRect();
+    var w = Math.round(rect.width), h = Math.round(rect.height);
+    if (blocked() || w < 120 || h < 20) { banner.hidden = true; return; }
+    banner.hidden = false;
+
     var isNewYear = Date.now() >= GREETING_AT;
     var state = isNewYear ? 'new-year' : 'upcoming';
-    if (banner.dataset.greeting === state) return;
+    var key = state + ':' + w + 'x' + h;
+    if (banner.dataset.key === key) return;
+    banner.dataset.key = key;
     banner.dataset.greeting = state;
     banner.setAttribute('aria-label', isNewYear ? 'С Новым 2027 годом!' : 'С наступающим Новым годом!');
     banner.replaceChildren();
-    var svg = svgEl('svg', {viewBox: '0 0 340 50', 'aria-hidden': 'true', focusable: 'false'});
-    var top = svgEl('text', {x: 170, y: 12, 'text-anchor': 'middle', 'class': 'ny-greeting-caption'});
-    top.textContent = isNewYear ? 'С НОВЫМ' : 'С НАСТУПАЮЩИМ';
-    svg.appendChild(top);
-    svg.appendChild(svgEl('path', {d: 'M8 16 Q170 38 332 16', 'class': 'ny-banner-cord'}));
-    [8, 332].forEach(function (x) {
-      svg.appendChild(svgEl('circle', {cx: x, cy: 16, r: 2, fill: '#b29458'}));
+
+    // Провис зависит от ширины: на телефоне мельче, на десктопе заметнее.
+    var sag = Math.max(12, Math.min(34, w * 0.03));
+    var flagH = Math.max(11, Math.min(19, w * 0.018));
+    var y0 = 1;                      // линия крепления = нижняя кромка шапки
+    var svgH = Math.ceil(y0 + sag + flagH + 4);
+    var svg = svgEl('svg', {width: w, height: svgH, viewBox: '0 0 ' + w + ' ' + svgH,
+      'aria-hidden': 'true', focusable: 'false'});
+    svg.style.top = (h - y0) + 'px';
+
+    var e = 5;
+    svg.appendChild(svgEl('path', {d: 'M' + e + ' ' + y0 + ' Q' + (w / 2) + ' ' + (y0 + 2 * sag) + ' ' + (w - e) + ' ' + y0,
+      'class': 'ny-banner-cord'}));
+    [e, w - e].forEach(function (x) {
+      svg.appendChild(svgEl('circle', {cx: x, cy: y0, r: 2.2, 'class': 'ny-banner-pin'}));
     });
-    var text = isNewYear ? '2027 ГОДОМ!' : 'НОВЫМ ГОДОМ!';
-    var colors = ['#b74646', '#b08b35', '#386e58', '#40818b'];
-    var step = 25, start = 170 - (text.length - 1) * step / 2;
+
+    var text = greetingText(isNewYear, w);
+    var colors = ['#a9584f', '#9c8049', '#566e5c', '#5a7f86'];
+    var glyphs = [];
     for (var i = 0; i < text.length; i++) {
       if (text[i] === ' ') continue;
-      var x = start + i * step;
-      var t = (x - 8) / 324;
-      var y = 16 + 44 * t * (1 - t);
-      var angle = Math.atan((44 - 88 * t) / 324) * 180 / Math.PI;
-      var flag = svgEl('g', {transform: 'translate(' + x + ' ' + y + ') rotate(' + angle + ')'});
-      flag.appendChild(svgEl('path', {d: 'M-10 0H10V22L0 18L-10 22Z', fill: colors[i % colors.length], 'class': 'ny-banner-flag'}));
-      flag.appendChild(svgEl('path', {d: 'M-10 2H10', stroke: '#fff', 'stroke-opacity': '.22'}));
-      var letter = svgEl('text', {x: 0, y: 14, 'text-anchor': 'middle', 'class': 'ny-banner-letter'});
-      letter.textContent = text[i];
-      flag.appendChild(letter);
-      svg.appendChild(flag);
+      glyphs.push({ch: text[i], gap: i > 0 && text[i - 1] === ' '});
+    }
+    var n = glyphs.length;
+    var pad = 20;
+    // пробел между словами — увеличенный шаг, иначе флажки сливаются в одну ленту
+    var gaps = 0;
+    for (var g0 = 0; g0 < n; g0++) if (glyphs[g0].gap) gaps++;
+    var units = (n - 1) + gaps * 0.9;
+    var step = n > 1 ? (w - 2 * pad) / units : 0;
+    var flagW = Math.min(24, step * 0.72);
+    var rnd = prng(4711);
+    var cursor = pad;
+    for (var k = 0; k < n; k++) {
+      if (glyphs[k].gap) cursor += step * 0.9;
+      var x = cursor;
+      cursor += step;
+      var t = x / w;
+      var y = y0 + 4 * sag * t * (1 - t);
+      var angle = Math.atan(4 * sag * (1 - 2 * t) / w) * 180 / Math.PI;
+      // лёгкий случайный наклон флажка + покачивание вокруг точки крепления
+      var tilt = angle + (rnd() - 0.5) * 10;
+      var g = svgEl('g', {transform: 'translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ') rotate(' + tilt.toFixed(2) + ')'});
+      var sw = svgEl('g', {'class': 'ny-banner-swing'});
+      sw.style.animationDelay = (-rnd() * 4).toFixed(2) + 's';
+      sw.style.setProperty('--ny-sway', (0.7 + rnd() * 0.6).toFixed(2));
+      sw.appendChild(svgEl('path', {d: 'M' + (-flagW / 2) + ' 0H' + (flagW / 2) + 'V' + flagH +
+        'L0 ' + (flagH * 0.82) + 'L' + (-flagW / 2) + ' ' + flagH + 'Z',
+        fill: colors[k % colors.length], 'class': 'ny-banner-flag'}));
+      var letter = svgEl('text', {x: 0, y: flagH * 0.7, 'text-anchor': 'middle', 'class': 'ny-banner-letter'});
+      letter.style.fontSize = Math.max(8, Math.min(11.5, flagW * 0.56)).toFixed(1) + 'px';
+      letter.textContent = glyphs[k].ch;
+      sw.appendChild(letter);
+      g.appendChild(sw);
+      svg.appendChild(g);
     }
     banner.appendChild(svg);
   }
@@ -245,8 +426,8 @@
   function renderAll() {
     if (blocked()) return;
     renderEdge();
+    renderCaps();
     renderSnow();
-    renderTree();
     renderGreeting();
   }
 
@@ -255,6 +436,14 @@
     rafId = window.requestAnimationFrame(function () {
       rafId = 0;
       renderAll();
+    });
+  }
+
+  function scheduleCaps() {
+    if (capRafId) return;
+    capRafId = window.requestAnimationFrame(function () {
+      capRafId = 0;
+      if (!blocked()) renderCaps();
     });
   }
 
@@ -275,8 +464,8 @@
       if (sidebar) ro.observe(sidebar);
       var btn = document.getElementById('new-chat-btn');
       if (btn) ro.observe(btn);
-      var messages=document.querySelector('.chat-messages:not(.gc-messages)');
-      if (messages) ro.observe(messages);
+      var headerEl = document.querySelector('.chat-main > .main-header');
+      if (headerEl) ro.observe(headerEl);
     }
     if (sidebar) {
       // мобильная шторка открывается классом .open (transform), размер не меняется
@@ -285,12 +474,17 @@
       // шторка едет transition'ом 250 мс: класс уже сменился, а прямоугольник ещё нет
       sidebar.addEventListener('transitionend', schedule);
     }
-    var messages=document.querySelector('.chat-messages:not(.gc-messages)');
-    if (messages) {
-      messagesObserver=new MutationObserver(renderTree);
-      messagesObserver.observe(messages, {attributes:true, attributeFilter:['class']});
+    // поле ввода пересобирается при открытии чата: следим за его контейнером,
+    // чтобы шапка снега переехала на новый .chat-input-box
+    var inputHost=document.querySelector('#view-agent .message-input-container');
+    if (inputHost) {
+      inputObserver=new MutationObserver(scheduleCaps);
+      inputObserver.observe(inputHost, {childList:true});
     }
+    // скролл ловим в capture: прокручивается внутренний контейнер, а не окно
+    window.addEventListener('scroll', scheduleCaps, true);
     window.addEventListener('resize', schedule);
+    scheduleCaps();
   }
 
   function unmount() {
@@ -300,11 +494,15 @@
     if (ro) { ro.disconnect(); ro=null; }
     if (messagesObserver) { messagesObserver.disconnect(); messagesObserver=null; }
     if (sidebarObserver) { sidebarObserver.disconnect(); sidebarObserver=null; }
+    if (inputObserver) { inputObserver.disconnect(); inputObserver=null; }
+    window.removeEventListener('scroll', scheduleCaps, true);
     var sb = document.querySelector('.sidebar');
     if (sb) sb.removeEventListener('transitionend', schedule);
     window.removeEventListener('resize', schedule);
     if (rafId) { cancelAnimationFrame(rafId); rafId=0; }
-    var nodes = document.querySelectorAll('.sidebar .ny-layer, .ny-edge-fixed, .ny-chat-tree, .ny-header-banner');
+    if (capRafId) { cancelAnimationFrame(capRafId); capRafId=0; }
+    if (capSeen) capSeen = new WeakSet();
+    var nodes = document.querySelectorAll('.sidebar .ny-layer, .ny-edge-fixed, .ny-header-banner, .ny-caps-fixed');
     for (var i = 0; i < nodes.length; i++) {
       if (nodes[i].parentNode) nodes[i].parentNode.removeChild(nodes[i]);
     }

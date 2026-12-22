@@ -23,6 +23,12 @@
 /* лампочки: плоские капли, волна зажигания идёт сверху вниз, задержки задаёт JS.
    Нижняя граница opacity высокая, иначе в «погашенной» фазе колбы просвечивают
    проводом и выглядят обрезанными. */
+.ny-lamp-glow { opacity: .28; filter: blur(2.2px); animation: ny-lamp-pulse 3.2s ease-in-out infinite; }
+.ny-lamp-core { stroke: #000; stroke-opacity: .18; stroke-width: .4; }
+@keyframes ny-lamp-pulse {
+  0%, 100% { opacity: .16; }
+  50%      { opacity: .46; }
+}
 .ny-bulb { animation: ny-bulb-pulse 3.6s ease-in-out infinite; }
 
 @keyframes ny-bulb-pulse {
@@ -52,19 +58,6 @@
 }
 .ny-edge-fixed[hidden] { display: none; }
 .ny-edge-fixed svg { display: block; overflow: hidden; }
-
-.ny-chat-tree {
-  position: fixed;
-  pointer-events: none;
-  user-select: none;
-  z-index: 2;
-  color: var(--text-primary);
-  opacity: .9;
-}
-.ny-chat-tree[hidden] { display: none; }
-.ny-chat-tree svg { display: block; width: 100%; height: 100%; }
-.ny-tree-lights { animation: ny-bulb-pulse 4s ease-in-out infinite; }
-@media (max-width: 720px) { .ny-chat-tree { opacity: .62; } }
 
 /* ── снежинки ───────────────────────────────────────────────────── */
 .sidebar .ny-layer--snow {
@@ -99,47 +92,69 @@
 
 /* уважаем настройку «уменьшить движение»: гирлянды остаются, анимация гаснет */
 @media (prefers-reduced-motion: reduce) {
-  .ny-tree-lights { animation: none; }
-  .ny-bulb { animation: none; opacity: .85; }
+  .ny-lamp-glow { animation: none; opacity: .3; }
+  .ny-banner-swing { animation: none; }
   .ny-layer--snow { display: none; }
 }
 
-/* Подвеска в свободном месте main-header. Не закрывает заголовок и кнопки,
-   не меняет высоту шапки и не участвует в hit testing. Без вечной анимации. */
+/* Подвеска-флажки: шнур закреплён в нижних углах шапки и провисает вниз.
+   Абсолютный слой на всю ширину, в flex-раскладке шапки не участвует,
+   hit testing не перехватывает. Без вечной анимации. */
 .main-header > .ny-header-banner {
-  flex: 0 1 340px;
-  width: clamp(140px, 34vw, 340px);
-  min-width: 120px;
-  height: 50px;
-  margin-right: clamp(0px, 4vw, 56px);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
 }
-.ny-header-banner svg { display: block; width: 100%; height: 100%; overflow: hidden; }
-.ny-greeting-caption {
-  fill: #80632a;
-  font: 600 10px var(--font-ui, sans-serif);
-  letter-spacing: 1.8px;
-}
-.ny-banner-cord { fill: none; stroke: #706248; stroke-width: 1; }
+.ny-header-banner[hidden] { display: none; }
+.ny-header-banner svg { position: absolute; left: 0; display: block; overflow: visible; }
+.ny-banner-cord { fill: none; stroke: #6d5f45; stroke-width: .85; stroke-opacity: .85; }
+.ny-banner-pin { fill: #a98a4e; }
 .ny-banner-flag { stroke: #000; stroke-opacity: .12; stroke-width: .7; }
-.ny-banner-letter { fill: #fff9eb; font: 700 14px var(--font-ui, sans-serif); }
-[data-theme="dark"] .ny-greeting-caption { fill: #ecd39a; }
+.ny-banner-letter { fill: #fff6e4; fill-opacity: .78; font: 600 11px var(--font-ui, sans-serif); }
+.ny-banner-swing {
+  animation: ny-flag-sway 4.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+}
+@keyframes ny-flag-sway {
+  0%, 100% { transform: rotate(calc(var(--ny-sway, 1) * -2deg)); }
+  50%      { transform: rotate(calc(var(--ny-sway, 1) * 2deg)); }
+}
 [data-theme="dark"] .ny-banner-cord { stroke: #cfb981; }
-.main-header:has(> .ny-header-banner) > .main-title { min-width: 40px; }
-.main-header:has(> .ny-header-banner) > .header-actions { flex-shrink: 0; }
-@media (max-width: 768px) {
-  /* Подвешиваем под строкой управления: не ужимаем название и не делаем
-     поздравление нечитаемым ради сохранения его в одной строке с кнопками. */
-  .main-header > .ny-header-banner {
-    position: absolute;
-    left: 50%;
-    top: calc(100% - 4px);
-    transform: translateX(-50%);
-    width: min(260px, calc(100% - 32px));
-    min-width: 0;
-    height: 40px;
-    margin: 0;
-  }
+[data-theme="dark"] .ny-banner-pin { fill: #e0c98d; }
+
+/* ── снежные шапки на верхних кромках ────────────────────────────
+   Слой в body (fixed): элементы внутри сайдбара обрезаются overflow,
+   поэтому шапки лежат поверх и просто едут по их прямоугольникам. */
+.ny-caps-fixed {
+  position: fixed;
+  inset: 0;
+  z-index: 940;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ny-cap { position: absolute; }
+.ny-cap[hidden] { display: none; }
+.ny-cap svg { display: block; overflow: visible; }
+.ny-cap-pile { fill: #f4f8fc; }
+.ny-cap-shade { opacity: 1; }
+.ny-cap-spark { fill: #9cc3e2; animation: ny-cap-twinkle 3.4s ease-in-out infinite; }
+.ny-cap-flake { fill: #9cc3e2; fill-opacity: .8; }
+[data-theme="dark"] .ny-cap-pile { fill: #dfe8f2; }
+[data-theme="dark"] .ny-cap-shade { opacity: 1; }
+[data-theme="dark"] .ny-cap-spark { fill: #f4fbff; }
+[data-theme="dark"] .ny-cap-flake { fill: #eaf4ff; }
+@keyframes ny-cap-twinkle {
+  0%, 100% { opacity: .25; }
+  50%      { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ny-cap-spark { animation: none; opacity: .8; }
 }

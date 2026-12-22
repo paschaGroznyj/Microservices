@@ -1,7 +1,8 @@
-/* newyear-ui.css — новогоднее убранство сайдбара (ветка happy-new-year):
-   гирлянда вокруг кнопки «Новый чат», гирлянда по периметру, ёлка в углу области сообщений,
-   редкие снежинки. Всё декоративное: pointer-events:none, разметку строит
-   newyear-ui.js — сам CSS без JS ничего не рисует и ничего не ломает. */
+/* newyear-ui.css — новогоднее убранство (ветка happy-new-year):
+   гирлянда вдоль правой кромки сайдбара, подвеска-флажки в main-header,
+   ёлка в углу области сообщений, редкие снежинки.
+   Всё декоративное: pointer-events:none, разметку строит newyear-ui.js —
+   сам CSS без JS ничего не рисует и ничего не ломает. */
 
 .sidebar .ny-layer {
   position: absolute;
@@ -10,38 +11,47 @@
   -webkit-user-select: none;
 }
 
-/* ── гирлянда вокруг кнопки «Новый чат» ─────────────────────────── */
-.sidebar .ny-actions { position: relative; }
-.sidebar .ny-layer--btn { left: 0; top: 0; z-index: 3; }
-.sidebar .ny-layer--btn svg { display: block; overflow: visible; }
-
+/* ── гирлянда вдоль правой кромки сайдбара ──────────────────────── */
 .ny-wire {
   fill: none;
-  stroke: #426d53;
-  stroke-opacity: .65;
-  stroke-width: 1;
+  stroke: #4d4b45;
+  stroke-opacity: .8;
+  stroke-width: 1.1;
+  stroke-linecap: round;
 }
 
-/* лампочки: волна зажигания идёт по кругу, задержки задаёт JS */
+/* лампочки: плоские капли, волна зажигания идёт сверху вниз, задержки задаёт JS.
+   Нижняя граница opacity высокая, иначе в «погашенной» фазе колбы просвечивают
+   проводом и выглядят обрезанными. */
 .ny-bulb { animation: ny-bulb-pulse 3.6s ease-in-out infinite; }
-.ny-glow {
-  fill-opacity: .16;
-  transition: fill-opacity .18s ease;
-}
-.sidebar .ny-actions:hover .ny-glow,
-.sidebar .ny-actions:focus-within .ny-glow { fill-opacity: .34; }
-
-/* в светлой теме жёлтые/оранжевые лампы сливаются с фоном — чуть глушим яркость */
-:root:not([data-theme="dark"]) .ny-bulb { filter: saturate(1.3) brightness(.94); }
 
 @keyframes ny-bulb-pulse {
-  0%, 100% { opacity: .44; }
+  0%, 100% { opacity: .86; }
   50%      { opacity: 1; }
 }
 
-/* Обвиваем весь периметр; рисунок остаётся в 8px краевой полосе. */
-.sidebar .ny-layer--edge { inset: 0; z-index: 2; overflow: hidden; }
-.sidebar .ny-layer--edge svg { display: block; }
+/* блик на колбе пульсирует отдельно: сама колба почти непрозрачна,
+   поэтому провод за ней не просвечивает */
+.ny-bulb-shine { animation: ny-shine 3.6s ease-in-out infinite; }
+@keyframes ny-shine {
+  0%, 100% { opacity: .1; }
+  50%      { opacity: .55; }
+}
+
+/* Гирлянда на границе сайдбара и области сообщений: слой в body, левую
+   половину лампочек обрезает сам сайдбар (overflow:hidden), правая половина
+   висит уже над чатом. */
+.ny-edge-fixed {
+  position: fixed;
+  /* выше мобильной шторки (900) и её затемнения (850), чтобы лампы не резались
+     краем панели; модалки (1200+) всё равно сверху */
+  z-index: 950;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ny-edge-fixed[hidden] { display: none; }
+.ny-edge-fixed svg { display: block; overflow: hidden; }
 
 .ny-chat-tree {
   position: fixed;

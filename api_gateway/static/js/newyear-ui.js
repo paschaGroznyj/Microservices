@@ -15,8 +15,10 @@
   'use strict';
 
   var SVG_NS = 'http://www.w3.org/2000/svg';
-  var BULBS = ['#ffd166', '#e63946', '#4cc9f0', '#43c463', '#ff7ac6', '#f4a261'];
+  var BULBS = ['#199ead', '#934b3c', '#d1b338', '#a5aa3d'];
+  var SOCKET = '#484743';
   var messagesObserver = null;
+  var sidebarObserver = null;
   var rafId = 0;
   var ro = null;
   var greetingTimer = 0;
@@ -47,80 +49,62 @@
     };
   }
 
-  // Скруглённый контур: обвиваем именно границу, а не вешаем прямую нить рядом.
-  function outline(x, y, w, h, r) {
-    return 'M' + (x+r) + ',' + y + ' H' + (x+w-r) +
-      ' Q' + (x+w) + ',' + y + ' ' + (x+w) + ',' + (y+r) +
-      ' V' + (y+h-r) + ' Q' + (x+w) + ',' + (y+h) + ' ' + (x+w-r) + ',' + (y+h) +
-      ' H' + (x+r) + ' Q' + x + ',' + (y+h) + ' ' + x + ',' + (y+h-r) +
-      ' V' + (y+r) + ' Q' + x + ',' + y + ' ' + (x+r) + ',' + y + ' Z';
-  }
-
-  function garland(svg, d, amplitude, spacing) {
-    var guide = svgEl('path', {d: d, fill: 'none', stroke: 'none'});
-    svg.appendChild(guide);
-    var length = guide.getTotalLength();
-    var waves = Math.max(1, Math.round(length / 32));
-    function point(t) {
-      var p = guide.getPointAtLength((t + length) % length);
-      var a = guide.getPointAtLength((t - .5 + length) % length);
-      var b = guide.getPointAtLength((t + .5) % length);
-      var dx = b.x-a.x, dy = b.y-a.y, norm = Math.hypot(dx, dy) || 1;
-      var offset = amplitude * Math.sin(t / length * waves * Math.PI * 2);
-      return {x: p.x-dy/norm*offset, y: p.y+dx/norm*offset,
-              nx: -dy/norm, ny: dx/norm};
+  function verticalGarland(svg, x, h) {
+    var amp = 3.4, per = 96, step = 2;
+    function px(y) { return x + amp * Math.sin(y / per * Math.PI * 2); }
+    var wire = '';
+    for (var y = -6; y <= h + 6; y += step) {
+      wire += (y === -6 ? 'M' : ' L') + px(y).toFixed(2) + ',' + y;
     }
-    var count = Math.ceil(length / 2), wire = '';
-    for (var i=0; i<count; i++) {
-      var p = point(i/count*length);
-      wire += (i ? ' L' : 'M') + p.x.toFixed(2) + ',' + p.y.toFixed(2);
-    }
-    svg.appendChild(svgEl('path', {'class':'ny-wire', d:wire+' Z'}));
-    var bulbs = Math.max(4, Math.round(length/spacing));
-    for (var j=0; j<bulbs; j++) {
-      var q = point((j+.25)/bulbs*length), color = BULBS[j%BULBS.length];
-      // Патрон и вытянутая колба поперёк нити: видна намотка вокруг кромки.
-      var angle = Math.atan2(q.ny,q.nx)*180/Math.PI + (j%2 ? 180 : 0);
-      var g=svgEl('g', {'class':'ny-bulb', transform:'translate('+q.x+','+q.y+') rotate('+angle+')'});
-      g.style.animationDelay=(-.28*j).toFixed(2)+'s';
-      g.appendChild(svgEl('ellipse', {'class':'ny-glow', cx:0, cy:0, rx:3.3, ry:3, fill:color}));
-      g.appendChild(svgEl('rect', {x:-2.2, y:-.8, width:1.5, height:1.6, rx:.4, fill:'#45604e'}));
-      g.appendChild(svgEl('ellipse', {cx:.6, cy:0, rx:1.8, ry:1.25, fill:color}));
+    svg.appendChild(svgEl('path', {'class': 'ny-wire', d: wire}));
+    var spacing = 34, rnd = prng(20261231), idx = 0;
+    for (var by = 22; by < h - 16; by += spacing, idx++) {
+      var side = idx % 2 ? 1 : -1;
+      // перпендикуляр к проводу с небольшим наклоном вниз: лампы свисают, а не торчат
+      var droop = 64 + rnd() * 18;
+      var angle = side * (90 - droop);
+      var g = svgEl('g', {'class': 'ny-bulb',
+        transform: 'translate(' + px(by).toFixed(2) + ',' + by + ') rotate(' + angle.toFixed(1) + ')'});
+      g.style.animationDelay = (-.24 * idx).toFixed(2) + 's';
+      g.appendChild(svgEl('rect', {x: -1.9, y: -2.6, width: 3.8, height: 3.4, rx: .8, fill: SOCKET}));
+      g.appendChild(svgEl('path', {d: 'M0 .8 C2.5 .8 3.1 2.8 3.1 4.9 C3.1 7.8 1.5 9.7 0 10.9 C-1.5 9.7 -3.1 7.8 -3.1 4.9 C-3.1 2.8 -2.5 .8 0 .8 Z',
+        fill: BULBS[(idx + Math.floor(rnd() * 3)) % BULBS.length],
+        stroke: '#2c2b27', 'stroke-opacity': .35, 'stroke-width': .5}));
+      var shine = svgEl('ellipse', {cx: -1.1, cy: 3.2, rx: .9, ry: 2.1, fill: '#fff', 'class': 'ny-bulb-shine'});
+      shine.style.animationDelay = (-.24 * idx).toFixed(2) + 's';
+      g.appendChild(shine);
       svg.appendChild(g);
     }
-    guide.remove();
   }
 
-  function renderButton() {
-    var btn=document.getElementById('new-chat-btn');
-    if (!btn || !btn.parentNode) return;
-    var host=btn.parentNode;
-    host.classList.add('ny-actions');
-    var layer=host.querySelector('.ny-layer--btn');
-    if (!layer) {
-      layer=document.createElement('div'); layer.className='ny-layer ny-layer--btn';
-      layer.setAttribute('aria-hidden','true'); host.appendChild(layer);
-    }
-    var hb=host.getBoundingClientRect(), bb=btn.getBoundingClientRect();
-    if (!hb.width || !bb.width) return;
-    var svg=svgEl('svg', {width:hb.width, height:hb.height, viewBox:'0 0 '+hb.width+' '+hb.height});
-    layer.replaceChildren(svg);
-    garland(svg, outline(bb.left-hb.left, bb.top-hb.top, bb.width, bb.height, 7), 2, 22);
-  }
-
+  // Нить висит на самой границе сайдбара и области сообщений: половина
+  // лампочек заходит в чат. Сайдбар обрезает overflow, поэтому слой живёт
+  // в body как fixed и просто едет за правой кромкой сайдбара.
   function renderEdge() {
-    var sidebar=document.querySelector('.sidebar');
-    if (!sidebar) return;
-    var layer=sidebar.querySelector('.ny-layer--edge');
+    var sidebar = document.querySelector('.sidebar');
+    var layer = document.querySelector('.ny-edge-fixed');
+    if (!sidebar) { if (layer) layer.remove(); return; }
+    var r = sidebar.getBoundingClientRect();
+    var shown = r.right > 4 && r.width > 20;
+    if (!shown) { if (layer) layer.hidden = true; return; }
     if (!layer) {
-      layer=document.createElement('div'); layer.className='ny-layer ny-layer--edge';
-      layer.setAttribute('aria-hidden','true'); sidebar.appendChild(layer);
+      layer = document.createElement('div');
+      layer.className = 'ny-edge-fixed';
+      layer.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(layer);
     }
-    var w=sidebar.clientWidth, h=sidebar.clientHeight;
-    if (w<10 || h<30) return;
-    var svg=svgEl('svg', {width:w, height:h, viewBox:'0 0 '+w+' '+h});
-    layer.replaceChildren(svg);
-    garland(svg, outline(4,4,w-8,h-8,5), 1.5, 32);
+    layer.hidden = false;
+    var w = 28, h = Math.max(r.height, window.innerHeight);
+    layer.style.left = (r.right - w / 2) + 'px';
+    layer.style.top = '0px';
+    layer.style.width = w + 'px';
+    layer.style.height = h + 'px';
+    var svg = layer.querySelector('svg') || svgEl('svg');
+    svg.setAttribute('width', w); svg.setAttribute('height', h);
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    if (!svg.parentNode) layer.appendChild(svg);
+    svg.replaceChildren();
+    verticalGarland(svg, w / 2, h);
   }
 
   // Отдельный fixed-слой привязан к viewport области сообщений: не попадает
@@ -260,7 +244,6 @@
 
   function renderAll() {
     if (blocked()) return;
-    renderButton();
     renderEdge();
     renderSnow();
     renderTree();
@@ -278,6 +261,7 @@
   function mount() {
     if (ro) ro.disconnect();
     if (messagesObserver) messagesObserver.disconnect();
+    if (sidebarObserver) sidebarObserver.disconnect();
     window.removeEventListener('resize', schedule);
     renderAll();
     updateGreeting();
@@ -294,6 +278,13 @@
       var messages=document.querySelector('.chat-messages:not(.gc-messages)');
       if (messages) ro.observe(messages);
     }
+    if (sidebar) {
+      // мобильная шторка открывается классом .open (transform), размер не меняется
+      sidebarObserver=new MutationObserver(schedule);
+      sidebarObserver.observe(sidebar, {attributes:true, attributeFilter:['class', 'style']});
+      // шторка едет transition'ом 250 мс: класс уже сменился, а прямоугольник ещё нет
+      sidebar.addEventListener('transitionend', schedule);
+    }
     var messages=document.querySelector('.chat-messages:not(.gc-messages)');
     if (messages) {
       messagesObserver=new MutationObserver(renderTree);
@@ -308,14 +299,15 @@
     window.removeEventListener('focus', updateGreeting);
     if (ro) { ro.disconnect(); ro=null; }
     if (messagesObserver) { messagesObserver.disconnect(); messagesObserver=null; }
+    if (sidebarObserver) { sidebarObserver.disconnect(); sidebarObserver=null; }
+    var sb = document.querySelector('.sidebar');
+    if (sb) sb.removeEventListener('transitionend', schedule);
     window.removeEventListener('resize', schedule);
     if (rafId) { cancelAnimationFrame(rafId); rafId=0; }
-    var nodes = document.querySelectorAll('.sidebar .ny-layer, .ny-chat-tree, .ny-header-banner');
+    var nodes = document.querySelectorAll('.sidebar .ny-layer, .ny-edge-fixed, .ny-chat-tree, .ny-header-banner');
     for (var i = 0; i < nodes.length; i++) {
       if (nodes[i].parentNode) nodes[i].parentNode.removeChild(nodes[i]);
     }
-    var host = document.querySelector('.ny-actions');
-    if (host) host.classList.remove('ny-actions');
   }
 
   window.NewYearUI = {

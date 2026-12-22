@@ -6,7 +6,7 @@
  * Что делает:
  *  - прячет системный курсор и рисует вместо него ёлочку (SVG), которая едет за мышью;
  *  - ёлочка наклоняется от боковой скорости мыши (пружинка);
- *  - при клике: анимация «нажатия» (scale 0.88) + салют из конфетти, звёздочек и золотого кольца;
+ *  - при клике: анимация «нажатия» (scale 0.88);
  *  - над полями ввода и над элементами с [data-ny-native] возвращает нативный курсор;
  *  - выключается на тач-устройствах, при prefers-reduced-motion, на скрытой вкладке
  *    и автоматически снижает качество, если кадры медленные.
@@ -19,20 +19,6 @@
   var MASK_CLASS = 'christmas-cursor-mask';
   var NATIVE_CLASS = 'christmas-cursor-native';
   var NATIVE_VAR = '--christmas-native-cursor';
-  var MAX_SPARKS = 160;             // максимум искр конфетти
-  var MAX_RINGS = 8;                // максимум колец от клика
-  var MAX_STARS = 24;               // максимум звёздочек
-  var MAX_CANVAS_PIXELS = 1.4e6;    // ограничение размера канваса по пикселям
-  var MAX_DPR = 1.5;                // 2x давал 1.08 МБ буфера на кадр; на 260px разницы не видно
-  var BURST_W = 260;                // канвас — не весь экран, а область вокруг клика (CSS px)
-  var BURST_H = 260;                // 2.3 Мп на кадр давали ~33 мс на кадр в салюте
-  var BURST_OFF_Y = -60;            // клик не в центре: гравитация тянет частицы вниз
-  var MAX_REGION = 640;             // максимум стороны при склейке нескольких кликов
-  var SLOW_FRAME_MS = 32;           // кадр дольше — считаем как «медленный»
-  var SLOW_FRAMES = 8;              // столько медленных подряд → reduced-режим
-  var RING_COLOR = '#e2b13c';       // кольцо от клика
-  var STAR_COLORS = ['#e2b13c', '#f6ecd4'];
-  var SPARK_COLORS = ['#e63946', '#ffb703', '#2a9d50', '#3a86ff', '#ff6fb5', '#ffd166'];
   var TEXT_SELECTOR = [
     'textarea:not(:disabled)',
     '[contenteditable]:not([contenteditable="false"])',
@@ -51,15 +37,8 @@
   // ── состояние ────────────────────────────────────────────────────────────
   var root = null, sway = null, inner = null;   // DOM курсора
   var cursorEl = null;
-  var canvas = null, ctx = null;
-  var parked = false;                           // канвас создан, но скрыт до клика
-  var canvasOk = true;                          // m
-  var quality = 'full';                         // d: full | reduced
-  var slowFrames = 0, slowCounter = 0;          // p, h
-  var cw = 0, ch = 0;                           // b, v
   var rafId = 0, lastTs = 0;                    // y, g
   var hoverMq = null, motionMq = null;          // _, w
-  var sparks = [], rings = [], stars = [];      // E, C, A
   var lastX = null, lastY = null;               // S (X), ue
   var swayTarget = 0, swayAngle = 0, swayVel = 0; // L, T, x
   var swayWritten = BASE_ROTATE;                // что уже записано в style.transform
@@ -71,143 +50,26 @@
   var observer = null, recheckNeeded = false;   // O, N
   var observedChain = [];                       // какие узлы уже под наблюдением
   var recheckRaf = 0;                           // W
-  var region = null;                            // {x,y,w,h} окно канваса в координатах вьюпорта
   var pressAnim = null;                         // P
-  var loadingPaused = false;                    // h (page:loading)
   var mounted = false;                          // s
   var pointerX = 0, pointerY = 0;               // X, ue
   var lastTx = null, lastTy = null;             // Z, V
   var token = 0;                                // I
-
-  function rand(min, max) { return min + Math.random() * (max - min); }
-
-  // ── канвас ───────────────────────────────────────────────────────────────
-  function layoutCanvas() {
-    if (!canvas || !ctx) return;
-    if (!region) region = { x: 0, y: 0, w: BURST_W, h: BURST_H };
-    cw = region.w;
-    ch = region.h;
-    var dpr = Math.min(window.devicePixelRatio || 1, quality === 'full' ? MAX_DPR : 1,
-      Math.sqrt(MAX_CANVAS_PIXELS / Math.max(cw * ch, 1)));
-    var w = Math.max(1, Math.round(cw * dpr));
-    var h = Math.max(1, Math.round(ch * dpr));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    // размер буфера мог сброситься вместе с контекстом — трансформ ставим всегда
-    ctx.setTransform(w / cw, 0, 0, h / ch, 0, 0);
-    canvas.style.left = region.x + 'px';
-    canvas.style.top = region.y + 'px';
-    canvas.style.width = cw + 'px';
-    canvas.style.height = ch + 'px';
-  }
-
-  // окно канваса вокруг клика; при быстрых кликах в разных местах — объединяем,
-  // если слишком далеко, старые частицы бросаем (они всё равно почти догорели)
-  function setBurstRegion(x, y) {
-    var vw = window.innerWidth, vh = window.innerHeight;
-    var w = Math.min(BURST_W, vw), h = Math.min(BURST_H, vh);
-    var rx = Math.max(0, Math.min(x - w / 2, vw - w));
-    var ry = Math.max(0, Math.min(y + BURST_OFF_Y, vh - h));
-    if (region && (sparks.length || rings.length || stars.length)) {
-      var ux0 = Math.min(region.x, rx), uy0 = Math.min(region.y, ry);
-      var ux1 = Math.max(region.x + region.w, rx + w), uy1 = Math.max(region.y + region.h, ry + h);
-      if (ux1 - ux0 <= MAX_REGION && uy1 - uy0 <= MAX_REGION) {
-        region = { x: ux0, y: uy0, w: ux1 - ux0, h: uy1 - uy0 };
-        return;
-      }
-      sparks = []; rings = []; stars = [];
-    }
-    region = { x: rx, y: ry, w: w, h: h };
-  }
-
-  function teardownCanvas() {
-    if (canvas) {
-      canvas.removeEventListener('contextlost', onContextLost);
-      canvas.remove();
-      canvas.width = 0;
-      canvas.height = 0;
-    }
-    canvas = null;
-    ctx = null;
-    parked = false;
-    region = null;
-  }
-
-  function clearAll() {
-    sparks = [];
-    rings = [];
-    stars = [];
-    teardownCanvas();
-  }
-
-  function safeResize() {
-    try { layoutCanvas(); } catch (e) { canvasOk = false; clearAll(); }
-  }
-
-  // канвас больше не пересоздаётся на каждый клик: прячем и переиспользуем
-  // (alloc 2500x1600 стоил ~10 мс синхронно прямо в обработчике pointerdown)
-  function parkCanvas() {
-    if (!canvas || parked) return;
-    canvas.style.display = 'none';
-    parked = true;
-  }
-
-  function ensureCanvas() {
-    if (!canvasOk) return false;
-    if (ctx) {
-      if (parked) { canvas.style.display = ''; parked = false; }
-      return true;
-    }
-    try {
-      canvas = document.createElement('canvas');
-      ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas unavailable');
-      canvas.className = 'christmas-cursor__canvas';
-      canvas.setAttribute('aria-hidden', 'true');
-      canvas.addEventListener('contextlost', onContextLost);
-      document.body.appendChild(canvas);
-      layoutCanvas();
-      return true;
-    } catch (e) {
-      canvasOk = false;
-      clearAll();
-      return false;
-    }
-  }
-
-  function onContextLost() { canvasOk = false; clearAll(); }
 
   function motionAllowed() { return !(motionMq && motionMq.matches); }
 
   // ── кадр ─────────────────────────────────────────────────────────────────
   function stopAnim() {
     if (rafId) window.cancelAnimationFrame(rafId);
-    rafId = 0; lastTs = 0; slowCounter = 0;
+    rafId = 0; lastTs = 0;
     lastX = null; swayAngle = 0; swayTarget = 0; swayVel = 0;
     if (pressAnim && pressAnim.cancel) pressAnim.cancel();
     pressAnim = null;
     if (sway) sway.style.transform = 'rotate(' + BASE_ROTATE + 'deg)';
     swayWritten = BASE_ROTATE;
-    clearAll();
   }
 
   function onMotionChange() { if (motionMq && motionMq.matches) stopAnim(); }
-
-  // адаптивное качество: если кадры стабильно медленные — урезаем эффекты вдвое
-  function watchFrameTime(delta) {
-    if (loadingPaused || (!sparks.length && !rings.length && !stars.length)) { slowCounter = 0; return; }
-    slowCounter = delta > SLOW_FRAME_MS ? slowCounter + 1 : Math.max(0, slowCounter - 1);
-    if (slowCounter < SLOW_FRAMES) return;
-    slowCounter = 0;
-    if (quality === 'reduced') return;
-    quality = 'reduced';
-    sparks = sparks.slice(-MAX_SPARKS / 2);
-    rings = rings.slice(-MAX_RINGS / 2);
-    stars = stars.slice(-MAX_STARS / 2);
-    safeResize();
-  }
 
   function frame(ts) {
     try { step(ts); } catch (e) { onError(); }
@@ -215,7 +77,6 @@
 
   function step(ts) {
     rafId = 0;
-    if (lastTs) watchFrameTime(ts - lastTs);
     if (!motionAllowed()) { stopAnim(); return; }
 
     var k = lastTs ? Math.min(Math.max((ts - lastTs) / 16.667, 0.1), 3) : 1; // масштаб времени под 60 fps
@@ -232,14 +93,11 @@
       swayWritten = deg;
     }
 
-    try { draw(k); } catch (e) { canvasOk = false; clearAll(); }
-
     var moving = Math.abs(swayAngle) >= 0.05 || Math.abs(swayVel) >= 0.05 || Math.abs(swayTarget) >= 0.05;
-    if (sparks.length || rings.length || stars.length || moving) {
+    if (moving) {
       rafId = window.requestAnimationFrame(frame);
     } else {
       lastTs = 0;
-      slowCounter = 0;
       if (sway && swayWritten !== BASE_ROTATE) {
         sway.style.transform = 'rotate(' + BASE_ROTATE + 'deg)';
         swayWritten = BASE_ROTATE;
@@ -247,119 +105,8 @@
     }
   }
 
-  function draw(k) {
-    if (!ctx || (!sparks.length && !rings.length && !stars.length)) return;
-    var ox = region ? region.x : 0, oy = region ? region.y : 0;
-    ctx.clearRect(0, 0, cw, ch);
-    // save/restore на каждую частицу не нужны: состояние выставляем свойствами напрямую
-    ctx.lineCap = 'round';
-
-    // кольца
-    for (var i = rings.length - 1; i >= 0; i--) {
-      var r = rings[i];
-      r.life += k;
-      if (r.life >= r.maxLife) { rings.splice(i, 1); continue; }
-      r.radius += (r.maxRadius - r.radius) * 0.2 * k;
-      var ra = 1 - r.life / r.maxLife;
-      ctx.globalAlpha = ra * 0.85;
-      ctx.strokeStyle = r.color;
-      ctx.lineWidth = r.width * (0.4 + 0.6 * ra);
-      ctx.beginPath();
-      ctx.arc(r.x - ox, r.y - oy, r.radius, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // конфетти-искры (короткие штрихи с хвостом и гравитацией)
-    var damp = Math.pow(0.955, k);
-    for (var j = sparks.length - 1; j >= 0; j--) {
-      var s = sparks[j];
-      s.life += k;
-      if (s.life >= s.maxLife) { sparks.splice(j, 1); continue; }
-      s.vx *= damp;
-      s.vy = s.vy * damp + 0.07 * k;
-      s.x += s.vx * k;
-      s.y += s.vy * k;
-      var sa = 1 - Math.pow(s.life / s.maxLife, 2);
-      ctx.globalAlpha = sa;
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = s.width * (0.4 + 0.6 * sa);
-      ctx.beginPath();
-      ctx.moveTo(s.x - s.vx * 2.6 - ox, s.y - s.vy * 2.6 - oy);
-      ctx.lineTo(s.x - ox, s.y - oy);
-      ctx.stroke();
-    }
-
-    // звёздочки-снежинки (4-луч, пульсируют размером)
-    for (var n = stars.length - 1; n >= 0; n--) {
-      var t = stars[n];
-      t.life += k;
-      if (t.life >= t.maxLife) { stars.splice(n, 1); continue; }
-      t.x += t.vx * k;
-      t.y += t.vy * k;
-      var p = t.life / t.maxLife;
-      var size = t.size * (0.6 + 0.4 * Math.sin(p * Math.PI));
-      ctx.globalAlpha = 1 - p;
-      ctx.fillStyle = t.color;
-      ctx.beginPath();
-      var tx = t.x - ox, ty = t.y - oy;
-      ctx.moveTo(tx, ty - size);
-      ctx.quadraticCurveTo(tx, ty, tx + size, ty);
-      ctx.quadraticCurveTo(tx, ty, tx, ty + size);
-      ctx.quadraticCurveTo(tx, ty, tx - size, ty);
-      ctx.quadraticCurveTo(tx, ty, tx, ty - size);
-      ctx.fill();
-    }
-
-    ctx.globalAlpha = 1;
-    if (!sparks.length && !rings.length && !stars.length) parkCanvas();
-  }
-
   function kickAnim() {
     if (motionAllowed() && !rafId) rafId = window.requestAnimationFrame(frame);
-  }
-
-  // ── салют по клику ───────────────────────────────────────────────────────
-  function burst(x, y) {
-    if (!motionAllowed() || !canvasOk) return;
-    setBurstRegion(x, y);
-    if (!ensureCanvas()) return;
-    layoutCanvas();
-    var scale = quality === 'full' ? 1 : 0.5;
-    var count = 28 * scale, i;
-    for (i = 0; i < count; i++) {
-      var a = (i / count) * Math.PI * 2 + rand(-0.08, 0.08);
-      var v = rand(2.4, 4.9);
-      if (sparks.length >= MAX_SPARKS * scale) sparks.shift();
-      sparks.push({
-        x: x, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
-        color: SPARK_COLORS[i % SPARK_COLORS.length],
-        width: rand(1.8, 2.8), life: 0, maxLife: rand(42, 70)
-      });
-    }
-    for (i = 0; i < 12 * scale; i++) {
-      if (sparks.length >= MAX_SPARKS * scale) sparks.shift();
-      var a2 = rand(0, Math.PI * 2), v2 = rand(0.8, 2.2);
-      sparks.push({
-        x: x, y: y, vx: Math.cos(a2) * v2, vy: Math.sin(a2) * v2,
-        color: SPARK_COLORS[i % SPARK_COLORS.length],
-        width: rand(1.4, 2.2), life: 0, maxLife: rand(30, 50)
-      });
-    }
-    for (i = 0; i < 6 * scale; i++) {
-      if (stars.length >= MAX_STARS * scale) stars.shift();
-      stars.push({
-        x: x + rand(-18, 18), y: y + rand(-18, 18),
-        vx: rand(-0.4, 0.4), vy: rand(-0.6, 0.1),
-        size: rand(2, 3.5), color: STAR_COLORS[i % STAR_COLORS.length],
-        life: 0, maxLife: rand(28, 48)
-      });
-    }
-    if (rings.length >= MAX_RINGS * scale) rings.shift();
-    rings.push({
-      x: x, y: y, radius: 2, maxRadius: rand(26, 34),
-      color: RING_COLOR, width: 2, life: 0, maxLife: 26
-    });
-    kickAnim();
   }
 
   // ── нативный курсор в полях ввода ────────────────────────────────────────
@@ -608,12 +355,11 @@
     cancelMove();
     if (customAllowed) placeCursor(pointerX, pointerY); else hideCursor();
     if (e.button !== 0 || !customAllowed || !motionAllowed()) return;
-    // «нажатие»: сжатие курсора + салют
+    // «нажатие»: сжатие курсора
     if (pressAnim && pressAnim.cancel) pressAnim.cancel();
     pressAnim = (inner && inner.animate)
       ? inner.animate(PRESS_KEYFRAMES, PRESS_TIMING)
       : null;
-    burst(e.clientX, e.clientY);
   }
 
   function onEmergencyStop() {
@@ -632,9 +378,6 @@
   }
 
   function onVisibility() { if (document.hidden) onEmergencyStop(); }
-
-  function onPageLoadingStart() { loadingPaused = true; lastTs = 0; slowCounter = 0; }
-  function onPageLoadingEnd() { loadingPaused = false; lastTs = 0; slowCounter = 0; }
 
   function wrap(fn) {
     return function (e) { try { fn(e); } catch (err) { onError(); } };
@@ -659,7 +402,6 @@
     window.addEventListener('pointermove', handlers.move, { capture: true, passive: true });
     window.addEventListener('pointerdown', handlers.down, { capture: true, passive: true });
     window.addEventListener('blur', handlers.stop);
-    window.addEventListener('resize', safeResize);
     document.addEventListener('mouseleave', handlers.stop);
     document.addEventListener('visibilitychange', handlers.vis);
   }
@@ -670,7 +412,6 @@
     window.removeEventListener('pointermove', handlers.move, { capture: true });
     window.removeEventListener('pointerdown', handlers.down, { capture: true });
     window.removeEventListener('blur', handlers.stop);
-    window.removeEventListener('resize', safeResize);
     document.removeEventListener('mouseleave', handlers.stop);
     document.removeEventListener('visibilitychange', handlers.vis);
     handlers = { over: null, move: null, down: null, stop: null, vis: null };
@@ -746,8 +487,6 @@
       return;
     }
     try {
-      canvasOk = true;
-      quality = 'full';
       applyMask();
       bind();
       sway.style.transform = 'rotate(' + BASE_ROTATE + 'deg)';
@@ -781,8 +520,6 @@
     motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (hoverMq.addEventListener) hoverMq.addEventListener('change', sync);
     if (motionMq.addEventListener) motionMq.addEventListener('change', onMotionChange);
-    document.addEventListener('ny:loading:start', onPageLoadingStart);
-    document.addEventListener('ny:loading:end', onPageLoadingEnd);
     sync();
   }
 
@@ -790,8 +527,6 @@
   window.NewYearCursor = {
     enable: function () { document.documentElement.removeAttribute('data-ny-off'); sync(); },
     disable: function () { document.documentElement.setAttribute('data-ny-off', '1'); unmount(); },
-    startLoading: onPageLoadingStart,
-    endLoading: onPageLoadingEnd,
     get active() { return mounted; }
   };
 

@@ -3,7 +3,7 @@
  *
  *  - гирлянда из лампочек по контуру кнопки «Новый чат» (свет идёт волной,
  *    на ховер лампочки разгораются);
- *  - вертикальная гирлянда с лампочками и ёлочкой по правому краю сайдбара;
+ *  - обвивающая контур сайдбара гирлянда и ёлка в углу области сообщений;
  *  - редкие медленные снежинки.
  *
  * Всё декоративное: слои pointer-events:none, в разметку и обработчики чата
@@ -16,11 +16,7 @@
 
   var SVG_NS = 'http://www.w3.org/2000/svg';
   var BULBS = ['#ffd166', '#e63946', '#4cc9f0', '#43c463', '#ff7ac6', '#f4a261'];
-  var EDGE_BULBS = ['#ffd166', '#e63946', '#4cc9f0', '#43c463'];
-  var TREE_W = 16;
-  var TREE_H = 34;
-
-  var layers = null;
+  var messagesObserver = null;
   var rafId = 0;
   var ro = null;
 
@@ -48,166 +44,120 @@
     };
   }
 
-  // ── гирлянда вокруг кнопки «Новый чат» ────────────────────────────
-  function renderButton() {
-    var btn = document.getElementById('new-chat-btn');
-    if (!btn || !btn.parentNode) return;
-    var host = btn.parentNode;
-    host.classList.add('ny-actions');
-
-    var layer = host.querySelector('.ny-layer--btn');
-    if (!layer) {
-      layer = document.createElement('div');
-      layer.className = 'ny-layer ny-layer--btn';
-      layer.setAttribute('aria-hidden', 'true');
-      host.appendChild(layer);
-    }
-
-    var hb = host.getBoundingClientRect();
-    var bb = btn.getBoundingClientRect();
-    if (!hb.width || !hb.height || !bb.width || !bb.height) return;
-
-    var x = bb.left - hb.left;
-    var y = bb.top - hb.top;
-    var w = bb.width;
-    var h = bb.height;
-    var r = 7;
-
-    // контур по рамке кнопки — по нему раскладываем лампочки
-    var d = 'M' + (x + r) + ',' + y +
-      ' H' + (x + w - r) +
-      ' A' + r + ',' + r + ' 0 0 1 ' + (x + w) + ',' + (y + r) +
-      ' V' + (y + h - r) +
-      ' A' + r + ',' + r + ' 0 0 1 ' + (x + w - r) + ',' + (y + h) +
-      ' H' + (x + r) +
-      ' A' + r + ',' + r + ' 0 0 1 ' + x + ',' + (y + h - r) +
-      ' V' + (y + r) +
-      ' A' + r + ',' + r + ' 0 0 1 ' + (x + r) + ',' + y + ' Z';
-
-    var svg = svgEl('svg', {
-      viewBox: '0 0 ' + hb.width + ' ' + hb.height,
-      width: hb.width,
-      height: hb.height
-    });
-    var wire = svgEl('path', { 'class': 'ny-wire', d: d });
-    svg.appendChild(wire);
-    while (layer.firstChild) layer.removeChild(layer.firstChild);
-    layer.appendChild(svg);
-
-    var total = wire.getTotalLength();
-    if (!total) return;
-    var n = Math.max(8, Math.round(total / 24));
-    for (var i = 0; i < n; i++) {
-      var p = wire.getPointAtLength(total * (i + 0.5) / n);
-      var g = svgEl('g', { 'class': 'ny-bulb', fill: BULBS[i % BULBS.length] });
-      g.style.animationDelay = (-0.28 * i).toFixed(2) + 's';
-      g.appendChild(svgEl('circle', { 'class': 'ny-glow', cx: p.x, cy: p.y, r: 4.6 }));
-      g.appendChild(svgEl('circle', { cx: p.x, cy: p.y, r: 1.85 }));
-      svg.appendChild(g);
-    }
+  // Скруглённый контур: обвиваем именно границу, а не вешаем прямую нить рядом.
+  function outline(x, y, w, h, r) {
+    return 'M' + (x+r) + ',' + y + ' H' + (x+w-r) +
+      ' Q' + (x+w) + ',' + y + ' ' + (x+w) + ',' + (y+r) +
+      ' V' + (y+h-r) + ' Q' + (x+w) + ',' + (y+h) + ' ' + (x+w-r) + ',' + (y+h) +
+      ' H' + (x+r) + ' Q' + x + ',' + (y+h) + ' ' + x + ',' + (y+h-r) +
+      ' V' + (y+r) + ' Q' + x + ',' + y + ' ' + (x+r) + ',' + y + ' Z';
   }
 
-  // ── вертикальная гирлянда + ёлочка по правому краю ────────────────
-  function treeGroup(x, y) {
-    // ёлочка в локальных координатах TREE_W×TREE_H, прижата низом к y + TREE_H
-    var g = svgEl('g', { 'class': 'ny-tree', transform: 'translate(' + x + ',' + y + ')' });
-    g.appendChild(svgEl('path', {
-      'class': 'ny-tree__tier',
-      d: 'M' + (TREE_W / 2) + ',0 L' + (TREE_W / 2 + 4.1) + ',9.5 H' + (TREE_W / 2 - 4.1) + ' Z'
-    }));
-    g.appendChild(svgEl('path', {
-      'class': 'ny-tree__tier',
-      d: 'M' + (TREE_W / 2) + ',5.5 L' + (TREE_W / 2 + 6.4) + ',18.5 H' + (TREE_W / 2 - 6.4) + ' Z'
-    }));
-    g.appendChild(svgEl('path', {
-      'class': 'ny-tree__tier',
-      d: 'M' + (TREE_W / 2) + ',12.5 L' + TREE_W + ',28.5 H0 Z'
-    }));
-    g.appendChild(svgEl('rect', {
-      'class': 'ny-tree__trunk', x: TREE_W / 2 - 1.2, y: 28.5, width: 2.4, height: 4.5, rx: .6
-    }));
-    var star = svgEl('path', {
-      'class': 'ny-tree__star',
-      d: 'M8,-1.5 L9,1.2 L11.6,1.4 L9.4,2.9 L10.1,5.6 L8,3.9 L5.9,5.6 L6.6,2.9 L4.4,1.4 L7,1.2 Z'
-    });
-    g.appendChild(star);
-
-    // огоньки на ветках
-    var pts = [[8, 7.6], [6.4, 14], [9.8, 13.4], [5, 22.5], [8.4, 21.4], [11.6, 23]];
-    for (var i = 0; i < pts.length; i++) {
-      var b = svgEl('circle', {
-        'class': 'ny-bulb',
-        cx: pts[i][0], cy: pts[i][1], r: 1.05,
-        fill: BULBS[(i + 2) % BULBS.length]
-      });
-      b.style.animationDelay = (-0.45 * i).toFixed(2) + 's';
-      g.appendChild(b);
+  function garland(svg, d, amplitude, spacing) {
+    var guide = svgEl('path', {d: d, fill: 'none', stroke: 'none'});
+    svg.appendChild(guide);
+    var length = guide.getTotalLength();
+    var waves = Math.max(1, Math.round(length / 32));
+    function point(t) {
+      var p = guide.getPointAtLength((t + length) % length);
+      var a = guide.getPointAtLength((t - .5 + length) % length);
+      var b = guide.getPointAtLength((t + .5) % length);
+      var dx = b.x-a.x, dy = b.y-a.y, norm = Math.hypot(dx, dy) || 1;
+      var offset = amplitude * Math.sin(t / length * waves * Math.PI * 2);
+      return {x: p.x-dy/norm*offset, y: p.y+dx/norm*offset,
+              nx: -dy/norm, ny: dx/norm};
     }
-    return g;
+    var count = Math.ceil(length / 2), wire = '';
+    for (var i=0; i<count; i++) {
+      var p = point(i/count*length);
+      wire += (i ? ' L' : 'M') + p.x.toFixed(2) + ',' + p.y.toFixed(2);
+    }
+    svg.appendChild(svgEl('path', {'class':'ny-wire', d:wire+' Z'}));
+    var bulbs = Math.max(4, Math.round(length/spacing));
+    for (var j=0; j<bulbs; j++) {
+      var q = point((j+.25)/bulbs*length), color = BULBS[j%BULBS.length];
+      // Патрон и вытянутая колба поперёк нити: видна намотка вокруг кромки.
+      var angle = Math.atan2(q.ny,q.nx)*180/Math.PI + (j%2 ? 180 : 0);
+      var g=svgEl('g', {'class':'ny-bulb', transform:'translate('+q.x+','+q.y+') rotate('+angle+')'});
+      g.style.animationDelay=(-.28*j).toFixed(2)+'s';
+      g.appendChild(svgEl('ellipse', {'class':'ny-glow', cx:0, cy:0, rx:3.3, ry:3, fill:color}));
+      g.appendChild(svgEl('rect', {x:-2.2, y:-.8, width:1.5, height:1.6, rx:.4, fill:'#45604e'}));
+      g.appendChild(svgEl('ellipse', {cx:.6, cy:0, rx:1.8, ry:1.25, fill:color}));
+      svg.appendChild(g);
+    }
+    guide.remove();
+  }
+
+  function renderButton() {
+    var btn=document.getElementById('new-chat-btn');
+    if (!btn || !btn.parentNode) return;
+    var host=btn.parentNode;
+    host.classList.add('ny-actions');
+    var layer=host.querySelector('.ny-layer--btn');
+    if (!layer) {
+      layer=document.createElement('div'); layer.className='ny-layer ny-layer--btn';
+      layer.setAttribute('aria-hidden','true'); host.appendChild(layer);
+    }
+    var hb=host.getBoundingClientRect(), bb=btn.getBoundingClientRect();
+    if (!hb.width || !bb.width) return;
+    var svg=svgEl('svg', {width:hb.width, height:hb.height, viewBox:'0 0 '+hb.width+' '+hb.height});
+    layer.replaceChildren(svg);
+    garland(svg, outline(bb.left-hb.left, bb.top-hb.top, bb.width, bb.height, 7), 2, 22);
   }
 
   function renderEdge() {
-    var sidebar = document.querySelector('.sidebar');
+    var sidebar=document.querySelector('.sidebar');
     if (!sidebar) return;
-    var layer = sidebar.querySelector('.ny-layer--edge');
+    var layer=sidebar.querySelector('.ny-layer--edge');
     if (!layer) {
-      layer = document.createElement('div');
-      layer.className = 'ny-layer ny-layer--edge';
-      layer.setAttribute('aria-hidden', 'true');
-      sidebar.appendChild(layer);
+      layer=document.createElement('div'); layer.className='ny-layer ny-layer--edge';
+      layer.setAttribute('aria-hidden','true'); sidebar.appendChild(layer);
     }
+    var w=sidebar.clientWidth, h=sidebar.clientHeight;
+    if (w<10 || h<30) return;
+    var svg=svgEl('svg', {width:w, height:h, viewBox:'0 0 '+w+' '+h});
+    layer.replaceChildren(svg);
+    garland(svg, outline(4,4,w-8,h-8,5), 1.5, 32);
+  }
 
-    var w = layer.clientWidth || 8;
-    var h = layer.clientHeight;
-    if (h < 90) { layer.style.display = 'none'; return; }
-    layer.style.display = '';
-
-    var cx = w / 2;
-    var wireH = h - TREE_H + 3;   // нить доводим до верхушки ёлки
-    if (wireH < 40) wireH = h - 6;
-
-    var amp = 2;
-    var phase = 0.8;
-    var d = '';
-    var lastX = 0;
-    for (var y = 0; y <= wireH; y += 4) {
-      var px = cx + amp * Math.sin(y * 0.048 + phase);
-      d += (y ? ' L' : 'M') + px.toFixed(2) + ',' + y;
-      lastX = px;
+  // Отдельный fixed-слой привязан к viewport области сообщений: не попадает
+  // в flex-ленту, не скроллится с баблами и не растворяется из-за fade-top.
+  function renderTree() {
+    var messages=document.querySelector('.chat-messages:not(.gc-messages)');
+    var tree=document.querySelector('.ny-chat-tree');
+    if (blocked() || !messages || !messages.getClientRects().length) {
+      if (tree) tree.hidden=true;
+      return;
     }
-
-    var svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + h, width: w, height: h });
-    svg.appendChild(svgEl('path', { 'class': 'ny-edge-wire', d: d }));
-
-    // лампочки с шариками через каждые три
-    var step = 30;
-    var idx = 0;
-    for (var yy = 14; yy < wireH - 6; yy += step) {
-      var bx = cx + amp * Math.sin(yy * 0.048 + phase);
-      var color = EDGE_BULBS[idx % EDGE_BULBS.length];
-      if (idx % 3 === 2) {
-        // ёлочный шарик
-        var orn = svgEl('g', { 'class': 'ny-edge-ornament ny-bulb' });
-        orn.style.animationDelay = (-0.5 * idx).toFixed(2) + 's';
-        orn.appendChild(svgEl('circle', { 'class': 'ny-glow', cx: bx, cy: yy, r: 3.6, fill: color }));
-        orn.appendChild(svgEl('circle', { cx: bx, cy: yy, r: 2.6, fill: color }));
-        orn.appendChild(svgEl('circle', { 'class': 'ny-edge-ornament__shine', cx: bx - 1, cy: yy - 1, r: .9 }));
-        svg.appendChild(orn);
-      } else {
-        var g = svgEl('g', { 'class': 'ny-bulb', fill: color });
-        g.style.animationDelay = (-0.5 * idx).toFixed(2) + 's';
-        g.appendChild(svgEl('circle', { 'class': 'ny-glow', cx: bx, cy: yy, r: 3.2 }));
-        g.appendChild(svgEl('circle', { cx: bx, cy: yy, r: 1.9 }));
-        svg.appendChild(g);
-      }
-      idx++;
+    if (!tree) {
+      tree=document.createElement('div'); tree.className='ny-chat-tree';
+      tree.setAttribute('aria-hidden','true');
+      tree.innerHTML=`<svg viewBox="0 0 160 220" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="ny-fir" x1="30" y1="70" x2="132" y2="180" gradientUnits="userSpaceOnUse"><stop stop-color="#398665"/><stop offset=".5" stop-color="#1d6048"/><stop offset="1" stop-color="#103f35"/></linearGradient>
+          <linearGradient id="ny-gold" x1="30" y1="0" x2="120" y2="200" gradientUnits="userSpaceOnUse"><stop stop-color="#fff0ad"/><stop offset=".5" stop-color="#e4b85c"/><stop offset="1" stop-color="#b58030"/></linearGradient>
+        </defs>
+        <ellipse cx="82" cy="207" rx="68" ry="8" fill="currentColor" opacity=".07"/>
+        <path d="M72 172h18v33H72z" fill="#866046"/><path d="M74 177h5v26h-5z" fill="#ad7e50"/>
+        <path d="M80 20C70 43 57 58 47 69l14-2C49 89 36 103 29 111l18-3C36 130 23 146 12 158l24-4-20 27c27 11 99 11 128 0l-20-27 24 4c-12-13-25-30-35-50l18 3c-9-10-23-26-33-44l15 2C102 56 89 38 80 20Z" fill="url(#ny-fir)"/>
+        <path d="M80 28C70 49 61 60 53 66l15-3M64 76c-8 15-17 25-26 31l19-4M50 119c-8 15-17 27-27 35l23-5M37 163l-12 15" stroke="#78b193" stroke-opacity=".36" stroke-width="2" stroke-linecap="round"/>
+        <path d="M61 65q21 13 41 4M44 104q34 23 73 4M29 151q49 26 103 3" stroke="url(#ny-gold)" stroke-width="2.3" stroke-linecap="round"/>
+        <path d="m80 3 4.8 9.7 10.7 1.6-7.7 7.5 1.8 10.7L80 27.4l-9.6 5.1 1.8-10.7-7.7-7.5 10.7-1.6Z" fill="url(#ny-gold)"/>
+        <g fill="#d94f5b"><circle cx="68" cy="79" r="4.3"/><circle cx="103" cy="126" r="4.7"/><circle cx="53" cy="165" r="5"/></g>
+        <g fill="#efd28a"><circle cx="89" cy="52" r="3"/><circle cx="54" cy="121" r="3.8"/><circle cx="115" cy="166" r="4"/><circle cx="81" cy="142" r="3.2"/></g>
+        <g fill="#80bfd0"><circle cx="91" cy="93" r="3.6"/><circle cx="72" cy="114" r="3.2"/><circle cx="87" cy="175" r="4.5"/></g>
+        <g fill="#fff4ce" class="ny-tree-lights"><circle cx="75" cy="46" r="1.7"/><circle cx="58" cy="93" r="1.7"/><circle cx="97" cy="113" r="1.7"/><circle cx="39" cy="143" r="1.7"/><circle cx="94" cy="158" r="1.7"/><circle cx="124" cy="177" r="1.7"/></g>
+        <rect x="20" y="186" width="33" height="23" rx="3" fill="#bd5664"/><path d="M34 186h5v23h-5z" fill="#f2d394"/>
+        <path d="M36 187c-19-3-13-14-5-8l5 8c0-15 17-11 0 0Z" stroke="#f2d394" stroke-width="2"/>
+        <rect x="105" y="190" width="31" height="20" rx="3" fill="#d6b66e"/><path d="M117 190h5v20h-5z" fill="#f7e5b6"/>
+      </svg>`;
+      document.body.appendChild(tree);
     }
-
-    // в узкой колонке центровать нечем: ставим правым краем к внутреннему краю
-    svg.appendChild(treeGroup(w - 6 - TREE_W, h - TREE_H));
-
-    while (layer.firstChild) layer.removeChild(layer.firstChild);
-    layer.appendChild(svg);
+    var r=messages.getBoundingClientRect(), mobile=window.innerWidth<=720;
+    var w=mobile?64:128, h=w*220/160, gap=mobile?5:14;
+    tree.hidden=r.height<h+gap || r.width<w+gap;
+    tree.style.width=w+'px'; tree.style.height=h+'px';
+    tree.style.left=(r.right-w-gap)+'px'; tree.style.top=(r.bottom-h-gap)+'px';
   }
 
   // ── снежинки ─────────────────────────────────────────────────────
@@ -250,6 +200,7 @@
     renderButton();
     renderEdge();
     renderSnow();
+    renderTree();
   }
 
   function schedule() {
@@ -261,6 +212,9 @@
   }
 
   function mount() {
+    if (ro) ro.disconnect();
+    if (messagesObserver) messagesObserver.disconnect();
+    window.removeEventListener('resize', schedule);
     renderAll();
     var sidebar = document.querySelector('.sidebar');
     if (window.ResizeObserver) {
@@ -268,12 +222,23 @@
       if (sidebar) ro.observe(sidebar);
       var btn = document.getElementById('new-chat-btn');
       if (btn) ro.observe(btn);
+      var messages=document.querySelector('.chat-messages:not(.gc-messages)');
+      if (messages) ro.observe(messages);
+    }
+    var messages=document.querySelector('.chat-messages:not(.gc-messages)');
+    if (messages) {
+      messagesObserver=new MutationObserver(renderTree);
+      messagesObserver.observe(messages, {attributes:true, attributeFilter:['class']});
     }
     window.addEventListener('resize', schedule);
   }
 
   function unmount() {
-    var nodes = document.querySelectorAll('.sidebar .ny-layer');
+    if (ro) { ro.disconnect(); ro=null; }
+    if (messagesObserver) { messagesObserver.disconnect(); messagesObserver=null; }
+    window.removeEventListener('resize', schedule);
+    if (rafId) { cancelAnimationFrame(rafId); rafId=0; }
+    var nodes = document.querySelectorAll('.sidebar .ny-layer, .ny-chat-tree');
     for (var i = 0; i < nodes.length; i++) {
       if (nodes[i].parentNode) nodes[i].parentNode.removeChild(nodes[i]);
     }

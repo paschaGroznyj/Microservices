@@ -1,5 +1,5 @@
 /* newyear-ui.css — новогоднее убранство сайдбара (ветка happy-new-year):
-   гирлянда вокруг кнопки «Новый чат», гирлянда с ёлочкой по правому краю,
+   гирлянда вокруг кнопки «Новый чат», гирлянда по периметру, ёлка в углу области сообщений,
    редкие снежинки. Всё декоративное: pointer-events:none, разметку строит
    newyear-ui.js — сам CSS без JS ничего не рисует и ничего не ломает. */
 
@@ -17,7 +17,8 @@
 
 .ny-wire {
   fill: none;
-  stroke: color-mix(in srgb, var(--text-primary) 24%, transparent);
+  stroke: #426d53;
+  stroke-opacity: .65;
   stroke-width: 1;
 }
 
@@ -38,32 +39,22 @@
   50%      { opacity: 1; }
 }
 
-/* ── гирлянда по правому краю сайдбара ──────────────────────────── */
-.sidebar .ny-layer--edge {
-  right: 0;
-  top: 72px;
-  bottom: 60px;
-  width: 8px;
+/* Обвиваем весь периметр; рисунок остаётся в 8px краевой полосе. */
+.sidebar .ny-layer--edge { inset: 0; z-index: 2; overflow: hidden; }
+.sidebar .ny-layer--edge svg { display: block; }
+
+.ny-chat-tree {
+  position: fixed;
+  pointer-events: none;
+  user-select: none;
   z-index: 2;
+  color: var(--text-primary);
+  opacity: .9;
 }
-.sidebar .ny-layer--edge svg { display: block; overflow: visible; }
-
-.ny-edge-wire {
-  fill: none;
-  stroke: color-mix(in srgb, var(--sb-icon, var(--text-secondary)) 50%, transparent);
-  stroke-width: 1;
-  stroke-linecap: round;
-}
-.ny-edge-ornament { stroke: none; }
-.ny-edge-ornament__shine { fill: #fff; fill-opacity: .55; }
-
-/* ёлочка на конце гирлянды */
-.ny-tree { opacity: .92; }
-[data-theme="dark"] .ny-tree { opacity: 1; }
-.ny-tree__tier { fill: #2f7d4f; }
-[data-theme="dark"] .ny-tree__tier { fill: #3f9a63; }
-.ny-tree__trunk { fill: #7a5a3c; }
-.ny-tree__star { fill: #e2b13c; }
+.ny-chat-tree[hidden] { display: none; }
+.ny-chat-tree svg { display: block; width: 100%; height: 100%; }
+.ny-tree-lights { animation: ny-bulb-pulse 4s ease-in-out infinite; }
+@media (max-width: 720px) { .ny-chat-tree { opacity: .62; } }
 
 /* ── снежинки ───────────────────────────────────────────────────── */
 .sidebar .ny-layer--snow {
@@ -98,6 +89,7 @@
 
 /* уважаем настройку «уменьшить движение»: гирлянды остаются, анимация гаснет */
 @media (prefers-reduced-motion: reduce) {
+  .ny-tree-lights { animation: none; }
   .ny-bulb { animation: none; opacity: .85; }
   .ny-layer--snow { display: none; }
 }

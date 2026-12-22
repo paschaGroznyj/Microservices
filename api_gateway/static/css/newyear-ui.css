@@ -1,0 +1,103 @@
+/* newyear-ui.css — новогоднее убранство сайдбара (ветка happy-new-year):
+   гирлянда вокруг кнопки «Новый чат», гирлянда с ёлочкой по правому краю,
+   редкие снежинки. Всё декоративное: pointer-events:none, разметку строит
+   newyear-ui.js — сам CSS без JS ничего не рисует и ничего не ломает. */
+
+.sidebar .ny-layer {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ── гирлянда вокруг кнопки «Новый чат» ─────────────────────────── */
+.sidebar .ny-actions { position: relative; }
+.sidebar .ny-layer--btn { left: 0; top: 0; z-index: 3; }
+.sidebar .ny-layer--btn svg { display: block; overflow: visible; }
+
+.ny-wire {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text-primary) 24%, transparent);
+  stroke-width: 1;
+}
+
+/* лампочки: волна зажигания идёт по кругу, задержки задаёт JS */
+.ny-bulb { animation: ny-bulb-pulse 3.6s ease-in-out infinite; }
+.ny-glow {
+  fill-opacity: .16;
+  transition: fill-opacity .18s ease;
+}
+.sidebar .ny-actions:hover .ny-glow,
+.sidebar .ny-actions:focus-within .ny-glow { fill-opacity: .34; }
+
+/* в светлой теме жёлтые/оранжевые лампы сливаются с фоном — чуть глушим яркость */
+:root:not([data-theme="dark"]) .ny-bulb { filter: saturate(1.3) brightness(.94); }
+
+@keyframes ny-bulb-pulse {
+  0%, 100% { opacity: .44; }
+  50%      { opacity: 1; }
+}
+
+/* ── гирлянда по правому краю сайдбара ──────────────────────────── */
+.sidebar .ny-layer--edge {
+  right: 0;
+  top: 72px;
+  bottom: 60px;
+  width: 8px;
+  z-index: 2;
+}
+.sidebar .ny-layer--edge svg { display: block; overflow: visible; }
+
+.ny-edge-wire {
+  fill: none;
+  stroke: color-mix(in srgb, var(--sb-icon, var(--text-secondary)) 50%, transparent);
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+.ny-edge-ornament { stroke: none; }
+.ny-edge-ornament__shine { fill: #fff; fill-opacity: .55; }
+
+/* ёлочка на конце гирлянды */
+.ny-tree { opacity: .92; }
+[data-theme="dark"] .ny-tree { opacity: 1; }
+.ny-tree__tier { fill: #2f7d4f; }
+[data-theme="dark"] .ny-tree__tier { fill: #3f9a63; }
+.ny-tree__trunk { fill: #7a5a3c; }
+.ny-tree__star { fill: #e2b13c; }
+
+/* ── снежинки ───────────────────────────────────────────────────── */
+.sidebar .ny-layer--snow {
+  inset: 0;
+  overflow: hidden;
+  z-index: 1;
+  contain: strict;
+}
+.ny-flake {
+  position: absolute;
+  /* чуть контрастнее в светлой теме, в тёмной цвет переопределён ниже */
+  top: 0;
+  color: var(--ny-flake, #9db8cf);
+  font-size: var(--ny-size, 11px);
+  line-height: 1;
+  opacity: var(--ny-o, .28);
+  animation: ny-fall var(--ny-dur, 12s) linear var(--ny-delay, 0s) infinite;
+  will-change: transform;
+}
+.ny-flake::before { content: '\2744'; display: block; animation: ny-spin var(--ny-spin, 14s) linear infinite; }
+[data-theme="dark"] .ny-layer--snow { --ny-flake: #e8f1fa; }
+
+@keyframes ny-fall {
+  0%   { transform: translate3d(0, -14px, 0); }
+  100% { transform: translate3d(var(--ny-drift, 10px), var(--ny-span, 800px), 0); }
+}
+
+@keyframes ny-spin {
+  0%   { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* уважаем настройку «уменьшить движение»: гирлянды остаются, анимация гаснет */
+@media (prefers-reduced-motion: reduce) {
+  .ny-bulb { animation: none; opacity: .85; }
+  .ny-layer--snow { display: none; }
+}

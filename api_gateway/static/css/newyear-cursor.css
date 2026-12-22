@@ -21,12 +21,11 @@ html.christmas-cursor-mask :disabled {
   --christmas-native-cursor: 1 !important;
 }
 
+/* канвас — небольшое окно вокруг клика; позицию и размер ставит JS */
 .christmas-cursor__canvas {
-  height: 100vh;
-  inset: 0;
+  contain: strict;
   pointer-events: none;
   position: fixed;
-  width: 100vw;
   z-index: 2147483646;
 }
 

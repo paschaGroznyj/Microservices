@@ -22,8 +22,12 @@
   var MAX_SPARKS = 160;             // максимум искр конфетти
   var MAX_RINGS = 8;                // максимум колец от клика
   var MAX_STARS = 24;               // максимум звёздочек
-  var MAX_CANVAS_PIXELS = 2.6e6;    // ограничение размера канваса по пикселям
-  var MAX_DPR = 1.5;                // больше не нужно: частицы мелкие, экономит ~7 МБ буфера
+  var MAX_CANVAS_PIXELS = 1.4e6;    // ограничение размера канваса по пикселям
+  var MAX_DPR = 1.5;                // 2x давал 1.08 МБ буфера на кадр; на 260px разницы не видно
+  var BURST_W = 260;                // канвас — не весь экран, а область вокруг клика (CSS px)
+  var BURST_H = 260;                // 2.3 Мп на кадр давали ~33 мс на кадр в салюте
+  var BURST_OFF_Y = -60;            // клик не в центре: гравитация тянет частицы вниз
+  var MAX_REGION = 640;             // максимум стороны при склейке нескольких кликов
   var SLOW_FRAME_MS = 32;           // кадр дольше — считаем как «медленный»
   var SLOW_FRAMES = 8;              // столько медленных подряд → reduced-режим
   var RING_COLOR = '#e2b13c';       // кольцо от клика
@@ -67,6 +71,7 @@
   var observer = null, recheckNeeded = false;   // O, N
   var observedChain = [];                       // какие узлы уже под наблюдением
   var recheckRaf = 0;                           // W
+  var region = null;                            // {x,y,w,h} окно канваса в координатах вьюпорта
   var pressAnim = null;                         // P
   var loadingPaused = false;                    // h (page:loading)
   var mounted = false;                          // s
@@ -77,19 +82,44 @@
   function rand(min, max) { return min + Math.random() * (max - min); }
 
   // ── канвас ───────────────────────────────────────────────────────────────
-  function resizeCanvas() {
+  function layoutCanvas() {
     if (!canvas || !ctx) return;
-    cw = window.innerWidth;
-    ch = window.innerHeight;
+    if (!region) region = { x: 0, y: 0, w: BURST_W, h: BURST_H };
+    cw = region.w;
+    ch = region.h;
     var dpr = Math.min(window.devicePixelRatio || 1, quality === 'full' ? MAX_DPR : 1,
       Math.sqrt(MAX_CANVAS_PIXELS / Math.max(cw * ch, 1)));
-    var w = Math.max(1, Math.floor(cw * dpr));
-    var h = Math.max(1, Math.floor(ch * dpr));
+    var w = Math.max(1, Math.round(cw * dpr));
+    var h = Math.max(1, Math.round(ch * dpr));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
+    // размер буфера мог сброситься вместе с контекстом — трансформ ставим всегда
+    ctx.setTransform(w / cw, 0, 0, h / ch, 0, 0);
+    canvas.style.left = region.x + 'px';
+    canvas.style.top = region.y + 'px';
+    canvas.style.width = cw + 'px';
+    canvas.style.height = ch + 'px';
+  }
+
+  // окно канваса вокруг клика; при быстрых кликах в разных местах — объединяем,
+  // если слишком далеко, старые частицы бросаем (они всё равно почти догорели)
+  function setBurstRegion(x, y) {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var w = Math.min(BURST_W, vw), h = Math.min(BURST_H, vh);
+    var rx = Math.max(0, Math.min(x - w / 2, vw - w));
+    var ry = Math.max(0, Math.min(y + BURST_OFF_Y, vh - h));
+    if (region && (sparks.length || rings.length || stars.length)) {
+      var ux0 = Math.min(region.x, rx), uy0 = Math.min(region.y, ry);
+      var ux1 = Math.max(region.x + region.w, rx + w), uy1 = Math.max(region.y + region.h, ry + h);
+      if (ux1 - ux0 <= MAX_REGION && uy1 - uy0 <= MAX_REGION) {
+        region = { x: ux0, y: uy0, w: ux1 - ux0, h: uy1 - uy0 };
+        return;
+      }
+      sparks = []; rings = []; stars = [];
+    }
+    region = { x: rx, y: ry, w: w, h: h };
   }
 
   function teardownCanvas() {
@@ -102,6 +132,7 @@
     canvas = null;
     ctx = null;
     parked = false;
+    region = null;
   }
 
   function clearAll() {
@@ -112,7 +143,7 @@
   }
 
   function safeResize() {
-    try { resizeCanvas(); } catch (e) { canvasOk = false; clearAll(); }
+    try { layoutCanvas(); } catch (e) { canvasOk = false; clearAll(); }
   }
 
   // канвас больше не пересоздаётся на каждый клик: прячем и переиспользуем
@@ -136,8 +167,8 @@
       canvas.className = 'christmas-cursor__canvas';
       canvas.setAttribute('aria-hidden', 'true');
       canvas.addEventListener('contextlost', onContextLost);
-      resizeCanvas();
       document.body.appendChild(canvas);
+      layoutCanvas();
       return true;
     } catch (e) {
       canvasOk = false;
@@ -218,6 +249,7 @@
 
   function draw(k) {
     if (!ctx || (!sparks.length && !rings.length && !stars.length)) return;
+    var ox = region ? region.x : 0, oy = region ? region.y : 0;
     ctx.clearRect(0, 0, cw, ch);
     // save/restore на каждую частицу не нужны: состояние выставляем свойствами напрямую
     ctx.lineCap = 'round';
@@ -233,7 +265,7 @@
       ctx.strokeStyle = r.color;
       ctx.lineWidth = r.width * (0.4 + 0.6 * ra);
       ctx.beginPath();
-      ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+      ctx.arc(r.x - ox, r.y - oy, r.radius, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -252,8 +284,8 @@
       ctx.strokeStyle = s.color;
       ctx.lineWidth = s.width * (0.4 + 0.6 * sa);
       ctx.beginPath();
-      ctx.moveTo(s.x - s.vx * 2.6, s.y - s.vy * 2.6);
-      ctx.lineTo(s.x, s.y);
+      ctx.moveTo(s.x - s.vx * 2.6 - ox, s.y - s.vy * 2.6 - oy);
+      ctx.lineTo(s.x - ox, s.y - oy);
       ctx.stroke();
     }
 
@@ -269,11 +301,12 @@
       ctx.globalAlpha = 1 - p;
       ctx.fillStyle = t.color;
       ctx.beginPath();
-      ctx.moveTo(t.x, t.y - size);
-      ctx.quadraticCurveTo(t.x, t.y, t.x + size, t.y);
-      ctx.quadraticCurveTo(t.x, t.y, t.x, t.y + size);
-      ctx.quadraticCurveTo(t.x, t.y, t.x - size, t.y);
-      ctx.quadraticCurveTo(t.x, t.y, t.x, t.y - size);
+      var tx = t.x - ox, ty = t.y - oy;
+      ctx.moveTo(tx, ty - size);
+      ctx.quadraticCurveTo(tx, ty, tx + size, ty);
+      ctx.quadraticCurveTo(tx, ty, tx, ty + size);
+      ctx.quadraticCurveTo(tx, ty, tx - size, ty);
+      ctx.quadraticCurveTo(tx, ty, tx, ty - size);
       ctx.fill();
     }
 
@@ -287,7 +320,10 @@
 
   // ── салют по клику ───────────────────────────────────────────────────────
   function burst(x, y) {
-    if (!motionAllowed() || !ensureCanvas()) return;
+    if (!motionAllowed() || !canvasOk) return;
+    setBurstRegion(x, y);
+    if (!ensureCanvas()) return;
+    layoutCanvas();
     var scale = quality === 'full' ? 1 : 0.5;
     var count = 28 * scale, i;
     for (i = 0; i < count; i++) {
@@ -378,8 +414,21 @@
 
   function isTextInput(el) { return el.closest(TEXT_SELECTOR); }
 
+  // computed-стиль на каждый hover дорогой: кэшируем флаг по элементу,
+  // сбрасываем весь кэш при любой мутации атрибутов в наблюдаемой цепочке
+  var styleGen = 1;
+  var styleCache = (typeof WeakMap === 'function') ? new WeakMap() : null;
+
+  function bumpStyleCache() { styleGen++; }
+
   function wantsNative(el) {
-    return window.getComputedStyle(el).getPropertyValue(NATIVE_VAR).trim() === '1';
+    if (!el) return false;
+    if (!styleCache) return window.getComputedStyle(el).getPropertyValue(NATIVE_VAR).trim() === '1';
+    var hit = styleCache.get(el);
+    if (hit && hit.g === styleGen) return hit.v;
+    var v = window.getComputedStyle(el).getPropertyValue(NATIVE_VAR).trim() === '1';
+    styleCache.set(el, { g: styleGen, v: v });
+    return v;
   }
 
   function topNative(el) {
@@ -390,6 +439,7 @@
   }
 
   function scheduleRecheck() {
+    bumpStyleCache();
     recheckNeeded = true;
     if (!recheckRaf) recheckRaf = window.requestAnimationFrame(onRecheck);
   }
@@ -491,6 +541,7 @@
 
   function refreshAtPointer() {
     resolveTarget(hoverTarget);
+    cancelMove();
     if (customAllowed) placeCursor(pointerX, pointerY); else hideCursor();
   }
 
@@ -501,12 +552,34 @@
 
   function savePointer(e) { pointerX = e.clientX; pointerY = e.clientY; }
 
+  // мышь на 125–1000 Гц присылает несколько pointermove за кадр: пишем transform
+  // один раз за кадр, в rAF (события и так приходят раньше rAF, лага нет)
+  var pendingX = null, pendingY = null, moveRaf = 0;
+
+  function flushMove() {
+    moveRaf = 0;
+    if (pendingX === null) return;
+    var x = pendingX, y = pendingY;
+    pendingX = null; pendingY = null;
+    if (customAllowed) placeCursor(x, y); else hideCursor();
+  }
+
+  function queueMove(x, y) {
+    pendingX = x; pendingY = y;
+    if (!moveRaf) moveRaf = window.requestAnimationFrame(flushMove);
+  }
+
+  function cancelMove() {
+    if (moveRaf && window.cancelAnimationFrame) window.cancelAnimationFrame(moveRaf);
+    moveRaf = 0; pendingX = null; pendingY = null;
+  }
+
   function onPointerOver(e) {
     if (e.pointerType !== 'mouse') return;
     applyMask();
     savePointer(e);
     if (e.target !== hoverTarget || recheckNeeded) resolveTarget(e.target);
-    if (customAllowed) placeCursor(e.clientX, e.clientY); else hideCursor();
+    queueMove(e.clientX, e.clientY);
   }
 
   function onPointerMove(e) {
@@ -514,7 +587,7 @@
     applyMask();
     savePointer(e);
     if (e.target !== hoverTarget || recheckNeeded) resolveTarget(e.target);
-    if (customAllowed) placeCursor(e.clientX, e.clientY); else hideCursor();
+    queueMove(e.clientX, e.clientY);
     if (customAllowed && motionAllowed() && lastX !== null) {
       var dx = e.clientX - lastX;
       if (dx) { // наклон ёлочки от скорости по горизонтали
@@ -532,25 +605,24 @@
     pointerX = e.clientX; pointerY = e.clientY;
     // цель та же, что и на последнем pointermove — лишний resolve (disconnect + observe + closest + getComputedStyle) не нужен
     if (e.target !== hoverTarget || recheckNeeded) resolveTarget(e.target);
+    cancelMove();
     if (customAllowed) placeCursor(pointerX, pointerY); else hideCursor();
     if (e.button !== 0 || !customAllowed || !motionAllowed()) return;
     // «нажатие»: сжатие курсора + салют
     if (pressAnim && pressAnim.cancel) pressAnim.cancel();
     pressAnim = (inner && inner.animate)
-      ? inner.animate([
-          { transform: 'scale(1)', offset: 0 },
-          { transform: 'scale(0.88)', offset: 0.4 },
-          { transform: 'scale(1)', offset: 1 }
-        ], { duration: 280, easing: 'ease-out' })
+      ? inner.animate(PRESS_KEYFRAMES, PRESS_TIMING)
       : null;
     burst(e.clientX, e.clientY);
   }
 
   function onEmergencyStop() {
+    cancelMove();
     cancelRecheck();
     if (observer) observer.disconnect();
     observedChain = [];
     recheckNeeded = false;
+    bumpStyleCache();
     removeMask();
     stopAnim();
     hideCursor();
@@ -567,6 +639,13 @@
   function wrap(fn) {
     return function (e) { try { fn(e); } catch (err) { onError(); } };
   }
+
+  var PRESS_KEYFRAMES = [
+    { transform: 'scale(1)', offset: 0 },
+    { transform: 'scale(0.88)', offset: 0.4 },
+    { transform: 'scale(1)', offset: 1 }
+  ];
+  var PRESS_TIMING = { duration: 280, easing: 'ease-out' };
 
   var handlers = { over: null, move: null, down: null, stop: null, vis: null };
 

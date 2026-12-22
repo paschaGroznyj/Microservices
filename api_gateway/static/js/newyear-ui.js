@@ -19,6 +19,9 @@
   var messagesObserver = null;
   var rafId = 0;
   var ro = null;
+  var greetingTimer = 0;
+  // Local browser time. Requested boundary is Dec 31, NOT Jan 1.
+  var GREETING_AT = new Date(2026, 11, 31, 0, 0, 0).getTime();
 
   function svgEl(name, attrs) {
     var el = document.createElementNS(SVG_NS, name);
@@ -195,12 +198,73 @@
     }
   }
 
+  // Бумажные флажки на провисающем шнуре, как на референсе.
+  // Две строки сохраняют читаемость внутри 54px шапки и на телефоне.
+  function renderGreeting() {
+    var header = document.querySelector('.chat-main > .main-header');
+    if (!header) return;
+    var banner = header.querySelector('.ny-header-banner');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.className = 'ny-header-banner';
+      banner.setAttribute('role', 'img');
+      var actions = header.querySelector('.header-actions');
+      header.insertBefore(banner, actions);
+    }
+    var isNewYear = Date.now() >= GREETING_AT;
+    var state = isNewYear ? 'new-year' : 'upcoming';
+    if (banner.dataset.greeting === state) return;
+    banner.dataset.greeting = state;
+    banner.setAttribute('aria-label', isNewYear ? 'С Новым 2027 годом!' : 'С наступающим Новым годом!');
+    banner.replaceChildren();
+    var svg = svgEl('svg', {viewBox: '0 0 340 50', 'aria-hidden': 'true', focusable: 'false'});
+    var top = svgEl('text', {x: 170, y: 12, 'text-anchor': 'middle', 'class': 'ny-greeting-caption'});
+    top.textContent = isNewYear ? 'С НОВЫМ' : 'С НАСТУПАЮЩИМ';
+    svg.appendChild(top);
+    svg.appendChild(svgEl('path', {d: 'M8 16 Q170 38 332 16', 'class': 'ny-banner-cord'}));
+    [8, 332].forEach(function (x) {
+      svg.appendChild(svgEl('circle', {cx: x, cy: 16, r: 2, fill: '#b29458'}));
+    });
+    var text = isNewYear ? '2027 ГОДОМ!' : 'НОВЫМ ГОДОМ!';
+    var colors = ['#b74646', '#b08b35', '#386e58', '#40818b'];
+    var step = 25, start = 170 - (text.length - 1) * step / 2;
+    for (var i = 0; i < text.length; i++) {
+      if (text[i] === ' ') continue;
+      var x = start + i * step;
+      var t = (x - 8) / 324;
+      var y = 16 + 44 * t * (1 - t);
+      var angle = Math.atan((44 - 88 * t) / 324) * 180 / Math.PI;
+      var flag = svgEl('g', {transform: 'translate(' + x + ' ' + y + ') rotate(' + angle + ')'});
+      flag.appendChild(svgEl('path', {d: 'M-10 0H10V22L0 18L-10 22Z', fill: colors[i % colors.length], 'class': 'ny-banner-flag'}));
+      flag.appendChild(svgEl('path', {d: 'M-10 2H10', stroke: '#fff', 'stroke-opacity': '.22'}));
+      var letter = svgEl('text', {x: 0, y: 14, 'text-anchor': 'middle', 'class': 'ny-banner-letter'});
+      letter.textContent = text[i];
+      flag.appendChild(letter);
+      svg.appendChild(flag);
+    }
+    banner.appendChild(svg);
+  }
+
+  function updateGreeting() {
+    if (greetingTimer) { clearTimeout(greetingTimer); greetingTimer = 0; }
+    if (blocked()) return;
+    renderGreeting();
+    // setTimeout has a signed 32-bit delay limit. No polling/rAF loop.
+    var remaining = GREETING_AT - Date.now();
+    if (remaining > 0) greetingTimer = setTimeout(updateGreeting, Math.min(remaining, 2147483647));
+  }
+
+  function resumeGreeting() {
+    if (!document.hidden) updateGreeting();
+  }
+
   function renderAll() {
     if (blocked()) return;
     renderButton();
     renderEdge();
     renderSnow();
     renderTree();
+    renderGreeting();
   }
 
   function schedule() {
@@ -216,6 +280,11 @@
     if (messagesObserver) messagesObserver.disconnect();
     window.removeEventListener('resize', schedule);
     renderAll();
+    updateGreeting();
+    document.removeEventListener('visibilitychange', resumeGreeting);
+    document.addEventListener('visibilitychange', resumeGreeting);
+    window.removeEventListener('focus', updateGreeting);
+    window.addEventListener('focus', updateGreeting);
     var sidebar = document.querySelector('.sidebar');
     if (window.ResizeObserver) {
       ro = new ResizeObserver(schedule);
@@ -234,11 +303,14 @@
   }
 
   function unmount() {
+    if (greetingTimer) { clearTimeout(greetingTimer); greetingTimer = 0; }
+    document.removeEventListener('visibilitychange', resumeGreeting);
+    window.removeEventListener('focus', updateGreeting);
     if (ro) { ro.disconnect(); ro=null; }
     if (messagesObserver) { messagesObserver.disconnect(); messagesObserver=null; }
     window.removeEventListener('resize', schedule);
     if (rafId) { cancelAnimationFrame(rafId); rafId=0; }
-    var nodes = document.querySelectorAll('.sidebar .ny-layer, .ny-chat-tree');
+    var nodes = document.querySelectorAll('.sidebar .ny-layer, .ny-chat-tree, .ny-header-banner');
     for (var i = 0; i < nodes.length; i++) {
       if (nodes[i].parentNode) nodes[i].parentNode.removeChild(nodes[i]);
     }

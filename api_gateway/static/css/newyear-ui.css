@@ -93,3 +93,43 @@
   .ny-bulb { animation: none; opacity: .85; }
   .ny-layer--snow { display: none; }
 }
+
+/* Подвеска в свободном месте main-header. Не закрывает заголовок и кнопки,
+   не меняет высоту шапки и не участвует в hit testing. Без вечной анимации. */
+.main-header > .ny-header-banner {
+  flex: 0 1 340px;
+  width: clamp(140px, 34vw, 340px);
+  min-width: 120px;
+  height: 50px;
+  margin-right: clamp(0px, 4vw, 56px);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ny-header-banner svg { display: block; width: 100%; height: 100%; overflow: hidden; }
+.ny-greeting-caption {
+  fill: #80632a;
+  font: 600 10px var(--font-ui, sans-serif);
+  letter-spacing: 1.8px;
+}
+.ny-banner-cord { fill: none; stroke: #706248; stroke-width: 1; }
+.ny-banner-flag { stroke: #000; stroke-opacity: .12; stroke-width: .7; }
+.ny-banner-letter { fill: #fff9eb; font: 700 14px var(--font-ui, sans-serif); }
+[data-theme="dark"] .ny-greeting-caption { fill: #ecd39a; }
+[data-theme="dark"] .ny-banner-cord { stroke: #cfb981; }
+.main-header:has(> .ny-header-banner) > .main-title { min-width: 40px; }
+.main-header:has(> .ny-header-banner) > .header-actions { flex-shrink: 0; }
+@media (max-width: 768px) {
+  /* Подвешиваем под строкой управления: не ужимаем название и не делаем
+     поздравление нечитаемым ради сохранения его в одной строке с кнопками. */
+  .main-header > .ny-header-banner {
+    position: absolute;
+    left: 50%;
+    top: calc(100% - 4px);
+    transform: translateX(-50%);
+    width: min(260px, calc(100% - 32px));
+    min-width: 0;
+    height: 40px;
+    margin: 0;
+  }
+}

@@ -9,6 +9,7 @@ from pathlib import Path
 import jinja2
 from playwright.sync_api import sync_playwright
 import os
+from datetime import datetime
 from urllib.parse import urlparse
 MS=Path(__file__).resolve().parents[2]
 OUT=Path(os.environ.get('NY_UI_TEST_OUTPUT', '/tmp/ny-ui-border-tree'))
@@ -131,7 +132,58 @@ with sync_playwright() as pw:
   pg.wait_for_timeout(350);pg.screenshot(path=str(OUT/f'sidebar_{width}_{theme}.png'))
   res['errors']=errors;assert not errors,errors
   results[f'{width}_{theme}']=res;pg.close()
+ # Exact boundary, automatic live timer, initial load after cutoff, lifecycle,
+ # local timezone and actual header-control geometry. Clock is browser-owned.
+ for width,theme in [(1280,'light'),(1280,'dark'),(390,'light'),(390,'dark'),(320,'light'),(768,'dark')]:
+  ctx=browser.new_context(viewport={'width':width,'height':844},timezone_id='Europe/Samara',has_touch=width<=390,is_mobile=width<=390)
+  pg=ctx.new_page();errors=[];pg.on('pageerror',lambda e: errors.append(str(e)))
+  pg.clock.install(time=datetime.fromisoformat('2026-12-30T23:59:58+04:00'))
+  pg.clock.pause_at(datetime.fromisoformat('2026-12-30T23:59:59+04:00'))
+  pg.route('**/api/**',make_api())
+  pg.goto(f'http://127.0.0.1:{PORT}/ny_ui_app.html?theme={theme}')
+  banner=pg.locator('.ny-header-banner');banner.wait_for()
+  assert banner.get_attribute('aria-label')=='С наступающим Новым годом!'
+  geometry=pg.evaluate("""() => {
+   const b=document.querySelector('.ny-header-banner'),h=b.parentElement;
+   const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
+   const r=rect(b), controls=[...h.querySelectorAll('button')].filter(e=>e.getClientRects().length);
+   return {banner:r,header:rect(h),overflow:document.documentElement.scrollWidth-innerWidth,
+     overlap:controls.some(e=>{let c=rect(e);return Math.min(c.right,r.right)>Math.max(c.x,r.x)&&Math.min(c.bottom,r.bottom)>Math.max(c.y,r.y)}),
+     pointer:getComputedStyle(b).pointerEvents,
+     transparent:!document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('.ny-header-banner')};
+  }""")
+  assert not geometry['overlap'] and not geometry['overflow'],geometry
+  assert geometry['pointer']=='none' and geometry['transparent'],geometry
+  assert geometry['header']['height']==54,geometry
+  assert geometry['banner']['x']>=0 and geometry['banner']['right']<=width,geometry
+  pg.mouse.move(width-2,200)
+  pg.screenshot(path=str(OUT/f'header_before_{width}_{theme}.png'))
+  pg.clock.run_for(999)
+  assert banner.get_attribute('data-greeting')=='upcoming'
+  pg.clock.run_for(1)
+  assert banner.get_attribute('aria-label')=='С Новым 2027 годом!'
+  assert banner.get_attribute('data-greeting')=='new-year'
+  pg.screenshot(path=str(OUT/f'header_after_{width}_{theme}.png'))
+  # Focus after clock jump / sleeping tab resynchronizes the text.
+  pg.clock.set_system_time(datetime.fromisoformat('2026-12-30T12:00:00+04:00'))
+  pg.evaluate("window.dispatchEvent(new Event('focus'))")
+  assert banner.get_attribute('data-greeting')=='upcoming'
+  pg.clock.set_system_time(datetime.fromisoformat('2027-01-01T00:00:00+04:00'))
+  pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+  assert banner.get_attribute('data-greeting')=='new-year'
+  pg.evaluate('NewYearUI.disable()');assert banner.count()==0
+  pg.clock.run_for(5000);assert banner.count()==0
+  pg.evaluate('NewYearUI.enable();NewYearUI.refresh();NewYearUI.refresh()')
+  assert banner.count()==1 and banner.get_attribute('data-greeting')=='new-year'
+  pg.reload();banner.wait_for()
+  assert banner.get_attribute('data-greeting')=='new-year'
+  # Real header button remains interactive with the decoration mounted.
+  pg.locator('#theme-toggle').click()
+  assert pg.evaluate('document.documentElement.dataset.theme')!=theme
+  assert not errors,errors
+  results[f'header_{width}_{theme}']={'geometry':geometry,'boundary':'2026-12-31T00:00:00+04:00','auto_switch':True,'errors':errors}
+  ctx.close()
  browser.close()
 (OUT/'results.json').write_text(json.dumps(results,indent=2));srv.shutdown()
 (MS/'ny_ui_app.html').unlink(missing_ok=True)
-print(json.dumps({k:{'tree':v['tree'],'snow':v['snow'],'overflow':v['overflow'],'errors':v['errors']} for k,v in results.items()},indent=2))
+print(json.dumps(results,indent=2))

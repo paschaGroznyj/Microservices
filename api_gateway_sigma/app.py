@@ -32,6 +32,8 @@ from sigma_status_store import status_store
 import presence
 import editor_gw
 import onboarding_gw
+import year_review_gw
+import events_gw
 import run_status
 import json_pack
 import cache_bust
@@ -92,6 +94,17 @@ async def lifespan(app: FastAPI):
         auth_url=SERVICES['auth']['url'],
         get_current_user=get_current_user,
     )
+    # Итоги года: тот же прокси в chats_service /year-review, что и в main.
+    year_review_gw.bind(
+        http_client=app.state.http_client,
+        chats_url=SERVICES['chats']['url'],
+        get_current_user=get_current_user,
+    )
+    events_gw.bind(
+        http_client=app.state.http_client,
+        chats_url=SERVICES['chats']['url'],
+        get_current_user=get_current_user,
+    )
 
     yield
 
@@ -105,6 +118,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="API Gateway SIGMA", lifespan=lifespan)
 app.include_router(editor_gw.router)
 app.include_router(onboarding_gw.router)
+app.include_router(year_review_gw.router)
+app.include_router(events_gw.router)
 # app = FastAPI(title="API Gateway", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 

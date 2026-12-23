@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="88" height="63" viewBox="96 374 88 63" fill="none">
+<title>Подарок: итоги года</title>
+<desc>Левый бордовый подарок у ели, вынесен из newyear-tree.svg для кнопки «Итоги года».</desc>
+<style>
+.scene{--wood:#516c51;--n0:#38654c;--n1:#548066;--n2:#6f9a78;--wash:#1fa645;--wash-o:.22;--gold:#a77b38;--gold-hi:#c49a52;--berry:#995e61;--glass:#678f87;--red:#b0504d;--ice:#5f83a2;--ivory:#c0a76e;--paper-berry:#e3c9c6;--paper-teal:#d4dfd4;--paper-kraft:#e9dfc6;--paper-red:#efc8c1;--paper-ice:#d5e1eb;--paper-side:#b9c9b8;--paper-berry-side:#cfa9a8;--paper-kraft-side:#d6c69f;--shadow:#263d33;--boa-base:#b08a45;--boa-top:#f6e7bf;--boa-shadow:#6e5226;--boa-shadow-o:.5;--ball-plum:#b9799f;--ball-plum-s:#7a3d63;--icicle:#f4ecdc;--icicle-s:#a68b5b;--bulb:#a86400;--bulb-core:#fff1b3;--bulb-berry:#c23f86;--bulb-teal:#1f6f60;--bulb-ice:#b4532a;--bulb-berry-f:#ec7fb4;--bulb-teal-f:#4fb59f;--bulb-ice-f:#ff8a4c;--ball-red:#d9473b;--ball-red-s:#8f2a24;--ball-ice:#76a6d6;--ball-ice-s:#335d86;--ball-gold:#ebbd5e;--ball-gold-s:#93681f;--ball-berry:#e58fb0;--ball-berry-s:#9a3a62;--ball-glass:#62b096;--ball-glass-s:#2c6a58;--bead:#b8862e;--bead-red:#c4423b;--star-o:1;--star-s:#a8741c;--star-fill:#ebbd5e;--star-glow:#f2b33d;--glow-o:0;--tone-halo:1;--bulb-fill:#ffb020;--spark-opacity:.26;--halo-blend:normal;--cord-o:.42}
+#dark:target~.scene{--wood:#7d9a77;--n0:#467d66;--n1:#719a7c;--n2:#87a487;--wash:#2f8a5e;--wash-o:.24;--gold:#bda16b;--gold-hi:#e2c58d;--berry:#c38d87;--glass:#93b5ab;--red:#d77d72;--ice:#9dbbd3;--ivory:#c5b083;--paper-berry:#4a2e38;--paper-teal:#253b34;--paper-kraft:#6a5526;--paper-red:#4a2725;--paper-ice:#22303d;--paper-side:#20312b;--paper-berry-side:#33202a;--paper-kraft-side:#352e1d;--shadow:#020909;--boa-base:#97968f;--boa-top:#f1f0ea;--boa-shadow:#000;--boa-shadow-o:0;--ball-plum:#8a4a74;--ball-plum-s:#e2a8ca;--icicle:#7e7462;--icicle-s:#f3e7cc;--bulb:#ffd27a;--bulb-core:#fffbe6;--bulb-berry:#ef9a96;--bulb-teal:#8fd0bf;--bulb-ice:#a9cdef;--bulb-berry-f:var(--bulb-core);--bulb-teal-f:var(--bulb-core);--bulb-ice-f:var(--bulb-core);--ball-red:#b8463f;--ball-red-s:#f2a094;--ball-ice:#4f82b0;--ball-ice-s:#bcdaf4;--ball-gold:#c79a3c;--ball-gold-s:#f3d79e;--ball-berry:#c2576f;--ball-berry-s:#f4b0b8;--ball-glass:#3f8f7c;--ball-glass-s:#a6dccb;--bead:#d9a94b;--bead-red:#e3584e;--star-o:1;--star-s:#f7d58a;--star-fill:#e9b949;--star-glow:#ffcf5c;--glow-o:1;--tone-halo:.65;--bulb-fill:var(--bulb-core);--spark-opacity:.28;--cord-o:.4;--halo-blend:screen}
+path,circle,ellipse{stroke-linecap:round;stroke-linejoin:round}
+.wash circle{fill:url(#wash-g)}.wash{opacity:var(--wash-o)}
+.branch{stroke:var(--wood);stroke-width:.95;opacity:.45}
+.twig{stroke:var(--wood);stroke-width:.65;opacity:.64}
+.needle{stroke-width:.86}
+.needle-0{stroke:var(--n0);opacity:.94}.needle-1{stroke:var(--n1);opacity:.94}.needle-2{stroke:var(--n2);opacity:.88}
+.boa-shadow{stroke:var(--boa-shadow);stroke-width:.6;opacity:var(--boa-shadow-o)}.boa-base{stroke:var(--boa-base);stroke-width:.55}.boa-top{stroke:var(--boa-top);stroke-width:.45}.boa-glint{stroke:#fff;stroke-width:1.5}
+.cord{stroke:var(--gold);stroke-width:.65;opacity:var(--cord-o)}
+.beads{stroke:var(--bead);stroke-width:2.5;stroke-dasharray:0 3.3}.beads-red{stroke:var(--bead-red);stroke-dasharray:0 13.2}.beads-glint{stroke:#fff;stroke-width:.8;stroke-dasharray:0 3.3;opacity:.6}
+.star{stroke:var(--star-s);stroke-width:1.05}.star-inner{stroke:var(--gold-hi);stroke-width:.55;opacity:.8}.star-fill{fill:var(--star-fill);opacity:var(--star-o)}.star-glow{fill:url(#star-g);opacity:var(--glow-o);mix-blend-mode:var(--halo-blend)}
+.ornament-thread{stroke:var(--wood);stroke-width:.6;opacity:.8}
+.ornament-cap{stroke:var(--gold);stroke-width:.65}
+.ornament-berry{stroke:var(--berry);fill:var(--paper-berry)}
+.ornament-glass{stroke:var(--glass);fill:var(--paper-teal)}
+.ornament-gold{stroke:var(--gold);fill:var(--paper-kraft)}
+.ball-red{stroke:var(--ball-red-s);fill:var(--ball-red)}.ball-plum{stroke:var(--ball-plum-s);fill:var(--ball-plum)}.icicle{stroke:var(--icicle-s);fill:var(--icicle)}
+.ball-gold{stroke:var(--ball-gold-s);fill:var(--ball-gold)}.ball-berry{stroke:var(--ball-berry-s);fill:var(--ball-berry)}.ball-glass{stroke:var(--ball-glass-s);fill:var(--ball-glass)}
+.ornament{stroke-width:.85}.ornament-etch{stroke:var(--gold-hi);stroke-width:.55;opacity:.72}
+.glint{stroke:#fff;stroke-width:1;opacity:.7}
+.box{stroke-width:.95}.box-berry{fill:var(--paper-berry);stroke:var(--berry)}
+.box-teal{fill:var(--paper-teal);stroke:var(--glass)}.box-kraft{fill:var(--paper-kraft);stroke:var(--gold)}
+.box-side{fill:var(--paper-side)}.box-berry.box-side{fill:var(--paper-berry-side)}.box-kraft.box-side{fill:var(--paper-kraft-side)}.ribbon{stroke:var(--gold);stroke-width:1.1}
+.ribbon-thin{stroke:var(--gold-hi);stroke-width:.55;opacity:.9}.paper-etch{stroke:var(--berry);stroke-width:.45;opacity:.33}
+.bow{stroke:var(--gold);stroke-width:1;fill:none}.gift-seam{stroke:var(--gold);stroke-width:.55;opacity:.48}
+.bulb-halo{fill:var(--bulb);opacity:var(--spark-opacity);mix-blend-mode:var(--halo-blend)}.bulb{fill:var(--bulb-fill);stroke:var(--bulb);stroke-width:.85}
+.b-berry .bulb-halo,.b-teal .bulb-halo,.b-ice .bulb-halo{opacity:calc(var(--spark-opacity)*var(--tone-halo))}.b-berry .bulb-halo{fill:var(--bulb-berry)}.b-berry .bulb{stroke:var(--bulb-berry);fill:var(--tone-fill,var(--bulb-fill))}
+.b-teal .bulb-halo{fill:var(--bulb-teal)}.b-teal .bulb{stroke:var(--bulb-teal)}.b-berry{--tone-fill:var(--bulb-berry-f)}.b-teal{--tone-fill:var(--bulb-teal-f)}.b-ice{--tone-fill:var(--bulb-ice-f)}.b-teal .bulb,.b-ice .bulb{fill:var(--tone-fill,var(--bulb-fill))}
+.b-ice .bulb-halo{fill:var(--bulb-ice)}.b-ice .bulb{stroke:var(--bulb-ice)}
+.bulb-glint{fill:#fff;opacity:.9}
+</style>
+<defs><clipPath id="canvas"><path d="M0 0H300V448H0Z"/></clipPath>
+<radialGradient id="wash-g"><stop offset="0" stop-color="var(--wash)" stop-opacity="1"/><stop offset=".55" stop-color="var(--wash)" stop-opacity=".55"/><stop offset="1" stop-color="var(--wash)" stop-opacity="0"/></radialGradient>
+<radialGradient id="star-g"><stop offset="0" stop-color="#fff6d8" stop-opacity=".9"/><stop offset=".22" stop-color="var(--star-glow)" stop-opacity=".55"/><stop offset=".62" stop-color="var(--star-glow)" stop-opacity=".16"/><stop offset="1" stop-color="var(--star-glow)" stop-opacity="0"/></radialGradient></defs>
+<view id="light" viewBox="96 374 88 63"/><view id="dark" viewBox="96 374 88 63"/>
+<g class="scene" clip-path="url(#canvas)">
+<g class="gift gift-berry">
+<path class="box box-berry" d="M99,396L157,401L157,434L99,429Z"/>
+<path class="box box-berry box-side" d="M157,401L181,389L181,422L157,434Z"/>
+<path class="box box-berry" d="M99,396L123,384L181,389L157,401Z"/>
+<path class="gift-seam" d="M99,402L157,407L181,395"/>
+<path class="paper-etch" d="M106,403.6v25"/>
+<path class="paper-etch" d="M115,404.4v25"/>
+<path class="paper-etch" d="M124,405.2v25"/>
+<path class="paper-etch" d="M133,405.9v25"/>
+<path class="paper-etch" d="M142,406.7v25"/>
+<path class="paper-etch" d="M151,407.5v25"/>
+<path class="ribbon" d="M128.1,431.6V398.6L152.1,386.6"/>
+<path class="ribbon" d="M131.3,431.6V398.6L155.3,386.6"/>
+<path class="ribbon" d="M99,417.4L157,422.4L181,410.4"/>
+<path class="ribbon-thin" d="M99,420.1L157,425.1L181,413.1"/>
+<path class="bow" d="M141.7,392.6C133.5,391.8 123.7,379.5 130.3,377.9C136.8,375.4 142.6,387.7 141.7,392.6Z"/>
+<path class="bow" d="M141.7,392.6C142.6,382.8 154.9,374.6 156.5,382C158.1,388.5 147.5,393.5 141.7,392.6Z"/>
+<path class="ribbon-thin" d="M131.9,379.5Q138.5,383.6 140.9,391M154,382Q149.9,387.7 143.4,391.8"/>
+<path class="bow" d="M140.7,394.6Q131.1,400 131.9,411.5l4.1,-2.5M143.7,394.6Q149.1,400 155.7,404.1l-4.1,1.6"/>
+<ellipse class="ornament-cap" cx="141.7" cy="393.6" rx="2.1" ry="1.5"/>
+</g>
+</g></svg>

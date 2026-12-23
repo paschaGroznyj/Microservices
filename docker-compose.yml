@@ -327,6 +327,8 @@ services:
       - ./api_gateway/run_status.py:/app/run_status.py
       - ./api_gateway/editor_gw.py:/app/editor_gw.py
       - ./api_gateway/onboarding_gw.py:/app/onboarding_gw.py
+      - ./api_gateway/year_review_gw.py:/app/year_review_gw.py
+      - ./api_gateway/events_gw.py:/app/events_gw.py
       - ./api_gateway/onboarding:/app/onboarding
       - ./api_gateway/reactions_bus.py:/app/reactions_bus.py
       - ./api_gateway/reads_bus.py:/app/reads_bus.py
@@ -466,6 +468,8 @@ services:
       ACTIVITY_URL: ${ACTIVITY_URL}
       ACTIVITY_DEPARTMENT: ${ACTIVITY_DEPARTMENT:-cds}
       LOOP_HARD_LIMIT_RUB: ${LOOP_HARD_LIMIT_RUB:-200}
+      YEAR_REVIEW_CONTACT_TG: ${YEAR_REVIEW_CONTACT_TG:-}
+      YEAR_REVIEW_CONTACT_EMAIL: ${YEAR_REVIEW_CONTACT_EMAIL:-}
       BUDGET_CACHE_TTL: ${BUDGET_CACHE_TTL:-900}
     volumes:
       - ./chats_service:/app

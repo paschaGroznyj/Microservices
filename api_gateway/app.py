@@ -37,6 +37,8 @@ import reads_bus
 import editor_gw
 import push_gw
 import onboarding_gw
+import year_review_gw
+import events_gw
 import os
 import max_chats_gw
 import messenger_limits
@@ -117,6 +119,19 @@ async def lifespan(app: FastAPI):
         get_current_user=get_current_user,
     )
 
+    # Итоги года: тонкий прокси в chats_service /year-review (user_id из сессии).
+    year_review_gw.bind(
+        http_client=app.state.http_client,
+        chats_url=SERVICES['chats']['url'],
+        get_current_user=get_current_user,
+    )
+    # События ивентов (таблица events в chats_service): открытие, финал, PDF.
+    events_gw.bind(
+        http_client=app.state.http_client,
+        chats_url=SERVICES['chats']['url'],
+        get_current_user=get_current_user,
+    )
+
     yield
 
     # Shutdown
@@ -134,6 +149,8 @@ app.include_router(max_chats_gw.router)
 app.include_router(messenger_limits.router)
 app.include_router(push_gw.router)
 app.include_router(onboarding_gw.router)
+app.include_router(year_review_gw.router)
+app.include_router(events_gw.router)
 # app = FastAPI(title="API Gateway", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 

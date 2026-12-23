@@ -374,11 +374,130 @@
 
   // Tree is a background child of the active inner chat, grounded at its
   // bottom edge. It can sit behind the input but never above its controls.
+  // Левый бордовый подарок у ели — вход в «Итоги года» (static/js/year-review.js).
+  // Подарок вынесен из newyear-tree.svg в newyear-gift.svg (pvport/build_festive_tree.py)
+  // и лежит тем же фоном за чатом. Кликабельна только видимая часть: то, что
+  // не закрыто полем ввода и пунктами строки статуса.
+  var GIFT_BOX = [96, 374, 88, 63];   // в единицах newyear-tree.svg (300×448)
+  var GIFT_SRC = '/static/img/newyear-gift.svg?v=20261223-gift1#';
+
+  function hideGift() {
+    var art = document.querySelector('.ny-chat-gift'), hit = document.querySelector('.ny-gift-hit');
+    if (art) art.hidden = true;
+    if (hit) hit.hidden = true;
+  }
+
+  function giftBurst(host, x, y) {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var hr = host.getBoundingClientRect();
+    var b = document.createElement('div');
+    b.className = 'ny-gift-burst';
+    b.setAttribute('aria-hidden', 'true');
+    b.style.left = (x - hr.left).toFixed(1) + 'px';
+    b.style.top = (y - hr.top).toFixed(1) + 'px';
+    var colors = ['#e9b949', '#ef9a96', '#8fd0bf', '#ffd27a', '#c2576f', '#f6e7bf'];
+    for (var i = 0; i < 16; i++) {
+      var p = document.createElement('i');
+      var a = -Math.PI / 2 + (Math.random() - .5) * Math.PI * 1.25;
+      var d = 34 + Math.random() * 46;
+      p.style.setProperty('--bx', (Math.cos(a) * d).toFixed(1) + 'px');
+      p.style.setProperty('--by', (Math.sin(a) * d).toFixed(1) + 'px');
+      p.style.background = colors[i % colors.length];
+      p.style.animationDelay = (Math.random() * 60).toFixed(0) + 'ms';
+      b.appendChild(p);
+    }
+    host.appendChild(b);
+    setTimeout(function () { if (b.parentNode) b.parentNode.removeChild(b); }, 900);
+  }
+
+  function renderGift(host, r, width, height, theme) {
+    var art = document.querySelector('.ny-chat-gift');
+    var hit = document.querySelector('.ny-gift-hit');
+    if (!art) {
+      art = document.createElement('div');
+      art.className = 'ny-chat-gift';
+      art.setAttribute('aria-hidden', 'true');
+      var img = document.createElement('img');
+      img.alt = '';
+      img.draggable = false;
+      img.decoding = 'async';
+      img.setAttribute('width', '88');
+      img.setAttribute('height', '63');
+      art.appendChild(img);
+    }
+    if (!hit) {
+      hit = document.createElement('button');
+      hit.type = 'button';
+      hit.className = 'ny-gift-hit';
+      hit.setAttribute('aria-label', 'Итоги года');
+      var tip = document.createElement('span');
+      tip.className = 'ny-gift-tip';
+      tip.textContent = 'Итоги года';
+      hit.appendChild(tip);
+      var hot = function (on) { var a = document.querySelector('.ny-chat-gift'); if (a) a.classList.toggle('is-hot', on); };
+      hit.addEventListener('pointerenter', function () { hot(true); });
+      hit.addEventListener('pointerleave', function () { hot(false); });
+      hit.addEventListener('focus', function () { hot(true); });
+      hit.addEventListener('blur', function () { hot(false); });
+      hit.addEventListener('click', function () {
+        if (!window.YearReview || !window.YearReview.open) return;
+        var a = document.querySelector('.ny-chat-gift');
+        var g = (a || hit).getBoundingClientRect();
+        if (a) { a.classList.remove('is-pop'); void a.offsetWidth; a.classList.add('is-pop'); }
+        giftBurst(hit.parentElement || document.body, g.left + g.width / 2, g.top + g.height * .3);
+        window.YearReview.open({ origin: { x: g.left + g.width / 2, y: g.top + g.height / 2 }, returnFocus: hit });
+      });
+    }
+    // after the tree in DOM order: same z-index, painted above the fir
+    if (art.parentElement !== host || art.previousElementSibling !== host.querySelector('.ny-chat-tree')) {
+      var fir = host.querySelector('.ny-chat-tree');
+      host.insertBefore(art, fir ? fir.nextSibling : null);
+    }
+    if (hit.parentElement !== host) host.appendChild(hit);
+    art.hidden = false;
+    if (art.dataset.theme !== theme) {
+      art.querySelector('img').src = GIFT_SRC + theme;
+      art.dataset.theme = theme;
+    }
+    var k = width / 300;
+    var gw = GIFT_BOX[2] * k, gh = GIFT_BOX[3] * k;
+    var right = width - (GIFT_BOX[0] + GIFT_BOX[2]) * k, bottom = height - (GIFT_BOX[1] + GIFT_BOX[3]) * k;
+    art.style.width = gw.toFixed(2) + 'px';
+    art.style.height = gh.toFixed(2) + 'px';
+    art.style.right = right.toFixed(2) + 'px';
+    art.style.bottom = bottom.toFixed(2) + 'px';
+    // free vertical span of the gift: cut out everything that covers it
+    var x0 = r.right - right - gw, x1 = r.right - right, y1 = r.bottom - bottom, y0 = y1 - gh;
+    var spans = [[y0, y1]];
+    host.querySelectorAll('.chat-input-box, .mm-sline > *').forEach(function (el) {
+      var b = el.getBoundingClientRect();
+      if (!b.width || !b.height || b.right <= x0 || b.left >= x1) return;
+      var out = [];
+      spans.forEach(function (sp) {
+        if (b.bottom <= sp[0] || b.top >= sp[1]) { out.push(sp); return; }
+        if (b.top > sp[0]) out.push([sp[0], b.top]);
+        if (b.bottom < sp[1]) out.push([b.bottom, sp[1]]);
+      });
+      spans = out;
+    });
+    var best = null;
+    spans.forEach(function (sp) { if (!best || sp[1] - sp[0] > best[1] - best[0]) best = sp; });
+    var usable = !!(window.YearReview && best && best[1] - best[0] >= Math.max(18, gh * .45));
+    hit.hidden = !usable;
+    art.classList.toggle('is-live', usable);
+    if (!usable) return;
+    hit.style.width = gw.toFixed(2) + 'px';
+    hit.style.height = (best[1] - best[0]).toFixed(2) + 'px';
+    hit.style.right = right.toFixed(2) + 'px';
+    hit.style.bottom = (r.bottom - best[1]).toFixed(2) + 'px';
+    hit.setAttribute('data-tip', x1 + 132 <= r.right ? 'right' : 'left');
+  }
+
   function renderTree() {
     var layer = document.querySelector('.ny-chat-tree');
     var host = document.querySelector('#view-agent .chat-main-inner.chat-active');
     var box = host && host.querySelector('.chat-messages:not(.gc-messages)');
-    var hide = function () { if (layer) layer.hidden = true; };
+    var hide = function () { if (layer) layer.hidden = true; hideGift(); };
     if (!host || !box || document.hidden || !box.getClientRects().length ||
         getComputedStyle(box).visibility === 'hidden') { hide(); return; }
     for (var parent = host; parent; parent = parent.parentElement) {
@@ -419,7 +538,7 @@
     layer.hidden = false;
     var theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
     if (layer.dataset.theme !== theme) {
-      layer.querySelector('.ny-tree-art').src = '/static/img/newyear-tree.svg?v=20261223-festive4#' + theme;
+      layer.querySelector('.ny-tree-art').src = '/static/img/newyear-tree.svg?v=20261223-gift1#' + theme;
       layer.querySelector('.ny-tree-lights').src = '/static/img/newyear-tree-lights.svg?v=20261223-festive4#' + theme;
       layer.dataset.theme = theme;
     }
@@ -428,6 +547,7 @@
     // Agent replies and mm-sline deliberately do not cut holes in the tree.
     // Keep only user-bubble cutouts; no generic message selector, since a
     // generic wrapper can also contain an agent reply.
+    renderGift(host, r, width, height, theme);
     var left = r.right - width, top = r.bottom - height, holes = [];
     function exclude(rect, pad, limit) {
       var x0 = Math.max(left, rect.left - pad), x1 = Math.min(r.right, rect.right + pad);
@@ -1465,7 +1585,7 @@
     if (capSeen) capSeen = new WeakSet();
     document.querySelectorAll('.ny-tree-host').forEach(function (el) { el.classList.remove('ny-tree-host'); });
     document.querySelectorAll('.ny-room-on').forEach(function (el) { el.classList.remove('ny-room-on'); });
-    var nodes = document.querySelectorAll('.sidebar .ny-layer, .ny-edge-fixed, .ny-header-banner, .ny-caps-fixed, .ny-chat-tree, .ny-chat-window, .ny-chat-rug, .ny-chat-room');
+    var nodes = document.querySelectorAll('.sidebar .ny-layer, .ny-edge-fixed, .ny-header-banner, .ny-caps-fixed, .ny-chat-tree, .ny-chat-gift, .ny-gift-hit, .ny-gift-burst, .ny-chat-window, .ny-chat-rug, .ny-chat-room');
     for (var i = 0; i < nodes.length; i++) {
       if (nodes[i].parentNode) nodes[i].parentNode.removeChild(nodes[i]);
     }

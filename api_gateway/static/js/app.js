@@ -6439,6 +6439,8 @@ class ChatApp {
         window.ToolsPanel?.inject(container);
         window.ModelPicker?.inject(container);
         window.QueryMode?.inject(container);
+        // «Итоги года»: кнопка в футере поля ввода (year-review.js)
+        window.YearReview?.inject?.(container);
         // Память чата: строка под полем, полоска контекста, карточка (memory-panel.js)
         window.MemoryPanel?.mount(this.currentChat);
         window.AttachmentsPanel?.mount(this.currentChat);

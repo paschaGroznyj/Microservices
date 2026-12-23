@@ -280,6 +280,7 @@ services:
       EDITOR_NOTIFY_TOKEN: ${EDITOR_NOTIFY_TOKEN:-} 
       DEVICE_BRIDGE_SERVICE_TOKEN: ${DEVICE_BRIDGE_SERVICE_TOKEN:-}
       FORWARDED_ALLOW_IPS: "127.0.0.1,::1,172.16.0.0/12"
+      YEAR_REVIEW_OPEN_AT: ${YEAR_REVIEW_OPEN_AT:-}
     volumes:
       - ./api_gateway:/app
       - ./gw_shared:/app/gw_shared
@@ -315,6 +316,7 @@ services:
       EDITOR_NOTIFY_TOKEN: ${EDITOR_NOTIFY_TOKEN:-}
       DEVICE_BRIDGE_SERVICE_TOKEN: ${DEVICE_BRIDGE_SERVICE_TOKEN:-}
       FORWARDED_ALLOW_IPS: "127.0.0.1,::1,172.28.0.1"
+      YEAR_REVIEW_OPEN_AT: ${YEAR_REVIEW_OPEN_AT:-}
 
     volumes:
       - ./api_gateway_sigma:/app

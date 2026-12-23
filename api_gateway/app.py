@@ -119,11 +119,13 @@ async def lifespan(app: FastAPI):
         get_current_user=get_current_user,
     )
 
-    # Итоги года: тонкий прокси в chats_service /year-review (user_id из сессии).
+    # Итоги года: тонкий прокси в chats_service /year-review (user_id из сессии);
+    # до YEAR_REVIEW_OPEN_AT итоги видят только админы.
     year_review_gw.bind(
         http_client=app.state.http_client,
         chats_url=SERVICES['chats']['url'],
         get_current_user=get_current_user,
+        admin_usernames=ADMIN_USERNAMES,
     )
     # События ивентов (таблица events в chats_service): открытие, финал, PDF.
     events_gw.bind(

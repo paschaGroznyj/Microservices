@@ -482,7 +482,9 @@
     });
     var best = null;
     spans.forEach(function (sp) { if (!best || sp[1] - sp[0] > best[1] - best[0]) best = sp; });
-    var usable = !!(window.YearReview && best && best[1] - best[0] >= Math.max(18, gh * .45));
+    // итоги ещё закрыты этому пользователю — подарок остаётся картинкой
+    var yr = window.YearReview;
+    var usable = !!(yr && yr.canOpen && yr.canOpen() && best && best[1] - best[0] >= Math.max(18, gh * .45));
     hit.hidden = !usable;
     art.classList.toggle('is-live', usable);
     if (!usable) return;
@@ -1560,6 +1562,7 @@
     // скролл ловим в capture: прокручивается внутренний контейнер, а не окно
     window.addEventListener('scroll', scheduleCaps, true);
     window.addEventListener('resize', schedule);
+    document.addEventListener('yearreview:access', scheduleTree);
     scheduleCaps();
   }
 
@@ -1579,6 +1582,7 @@
     var sb = document.querySelector('.sidebar');
     if (sb) { sb.removeEventListener('transitionend', schedule); sb.removeEventListener('transitionrun', onSidebarTransition); }
     window.removeEventListener('resize', schedule);
+    document.removeEventListener('yearreview:access', scheduleTree);
     if (rafId) { cancelAnimationFrame(rafId); rafId=0; }
     if (capRafId) { cancelAnimationFrame(capRafId); capRafId=0; }
     if (treeRafId) { cancelAnimationFrame(treeRafId); treeRafId=0; }

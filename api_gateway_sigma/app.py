@@ -99,6 +99,7 @@ async def lifespan(app: FastAPI):
         http_client=app.state.http_client,
         chats_url=SERVICES['chats']['url'],
         get_current_user=get_current_user,
+        admin_usernames=ADMIN_USERNAMES,
     )
     events_gw.bind(
         http_client=app.state.http_client,

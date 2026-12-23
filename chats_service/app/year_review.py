@@ -70,6 +70,53 @@ _OWNED = "owned AS (SELECT DISTINCT c.chat_id FROM chats c WHERE " + _WEB + ")"
 # $4 — префикс-исключение (самоцикл) либо префикс остановки.
 
 
+# Модель года: model_type пишется только у ответа агента (endpoint_consumer: у запроса
+# пользователя он пустой) — реальное имя провайдера, например anthropic/claude-opus-4.8,
+# у старых записей — тег пикера (coder/designer/...). Сводим к семейству, как в UI.
+_MODEL_TAGS = {"coder": "gpt", "designer": "claude", "universal": "glm", "gemini": "gemini",
+               "gigachat": "gigachat", "deepseek": "deepseek"}
+_MODEL_FAMILIES = (
+    ("claude", "claude"), ("anthropic", "claude"),
+    ("gpt", "gpt"), ("openai", "gpt"), ("o1", "gpt"), ("o3", "gpt"), ("o4", "gpt"),
+    ("gemini", "gemini"), ("google", "gemini"),
+    ("deepseek", "deepseek"), ("qwen", "qwen"), ("glm", "glm"), ("zai", "glm"),
+    ("grok", "grok"), ("xai", "grok"), ("llama", "llama"), ("mistral", "mistral"),
+    ("kimi", "kimi"), ("moonshot", "kimi"), ("gigachat", "gigachat"), ("yandexgpt", "yandexgpt"),
+)
+_FAMILY_LABEL = {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini", "deepseek": "DeepSeek",
+                 "qwen": "Qwen", "glm": "GLM", "grok": "Grok", "llama": "Llama", "mistral": "Mistral",
+                 "kimi": "Kimi", "gigachat": "GigaChat", "yandexgpt": "YandexGPT"}
+
+
+def _model_family(model):
+    m = str(model or "").strip().lower()
+    if not m:
+        return None
+    if m in _MODEL_TAGS:
+        return _MODEL_TAGS[m]
+    tail = m.rsplit("/", 1)[-1]
+    for key, fam in _MODEL_FAMILIES:
+        if tail.startswith(key):
+            return fam
+    for key, fam in _MODEL_FAMILIES:
+        if key in m:
+            return fam
+    return None
+
+
+def _pack_models(rows) -> list:
+    """[(model_type, n)] → [{"model": "Claude", "requests": n}] по убыванию; неизвестные отброшены.
+    requests здесь — число ответов агента этой моделью (имя поля оставлено для фронта)."""
+    agg: dict = {}
+    for r in rows:
+        fam = _model_family(r["model"])
+        if fam:
+            agg[fam] = agg.get(fam, 0) + int(r["n"] or 0)
+    out = [{"model": _FAMILY_LABEL.get(f, f), "requests": n} for f, n in agg.items() if n > 0]
+    out.sort(key=lambda x: (-x["requests"], x["model"]))
+    return out
+
+
 def bind(pool) -> None:
     global _pool
     _pool = pool
@@ -424,12 +471,12 @@ async def collect(conn, user_id: int, year: int) -> dict:
     model_rows = await conn.fetch(
         f"""
         WITH {_OWNED}
-        SELECT COALESCE(NULLIF(btrim(c.model_type), ''), 'unknown') AS model,
-               count(*)::int AS n
+        SELECT btrim(c.model_type) AS model, count(*)::int AS n
         FROM chats c
         WHERE c.chat_id IN (SELECT chat_id FROM owned)
           AND c.created_at >= $2 AND c.created_at < $3
-          AND COALESCE(c.is_from_bot, FALSE) = FALSE
+          AND c.is_from_bot = TRUE
+          AND NULLIF(btrim(c.model_type), '') IS NOT NULL
         GROUP BY 1
         ORDER BY n DESC, model
         """,
@@ -576,7 +623,7 @@ async def collect(conn, user_id: int, year: int) -> dict:
         uid,
     )
 
-    models = [{"model": r["model"], "requests": int(r["n"])} for r in model_rows]
+    models = _pack_models(model_rows)
     skills = [{"id": int(r["id"]), "theme": r["theme"], "uses": int(r["uses"])}
               for r in skill_rows]
 
@@ -586,13 +633,10 @@ async def collect(conn, user_id: int, year: int) -> dict:
         since = since.replace(tzinfo=timezone.utc)   # users.created_at — naive UTC
     since_local = since.astimezone(tz) if since is not None else None
 
-    # сколько дней периода пользователь вообще мог заходить: от 1 января или дня
-    # регистрации до среза (или до сегодня, если период ещё идёт)
-    first_day = start.astimezone(tz).date()
-    if since_local is not None and since_local.date() > first_day:
-        first_day = since_local.date()
+    # последний день периода (исключительно): срез или завтра, если период ещё идёт
     last_excl = min(end.astimezone(tz).date(), (now.astimezone(tz) + timedelta(days=1)).date())
-    days_total = max(1, (last_excl - first_day).days)
+    # знаменатель доли — весь календарный год (365/366), у всех одинаковый
+    days_total = (date(year + 1, 1, 1) - date(year, 1, 1)).days
     joined_this_year = since is not None and since >= start
     # пришёл после среза: в отчётный период он не попал, статистики по нему нет
     joined_after_cutoff = since is not None and since >= end
@@ -639,7 +683,7 @@ async def collect(conn, user_id: int, year: int) -> dict:
             "stops": int(bots["stops"] or 0),
             "chat_days": int(act["chat_days"] or 0),
             "active_days": int(days_row["active_days"] or 0),
-            # знаменатель доли активных дней: дни периода с даты прихода
+            # знаменатель доли активных дней: дни календарного года
             "days_total": days_total,
             "days_share_pct": _round1(min(100.0, int(days_row["active_days"] or 0) * 100.0 / days_total)),
             "tokens": {
@@ -870,7 +914,7 @@ def build_story(review: dict) -> list:
             share = _round1(min(100.0, days * 100.0 / 365))
         since_label = u.get("since_label")
         if since_label and u.get("joined_this_year"):
-            note = f"Вы с нами с {since_label} — это {_dec(share)}% дней с тех пор"
+            note = f"Вы с нами с {since_label} — это {_dec(share)}% дней года"
         elif since_label:
             note = f"Это {_dec(share)}% дней года. Вы с нами с {since_label}"
         else:
@@ -920,15 +964,19 @@ def build_story(review: dict) -> list:
     # 6. модель года
     top_model = review["top_model"] if review.get("top_model") != "unknown" else None
     top_n = next((x["requests"] for x in review["models"] if x["model"] == top_model), 0)
-    if top_model and top_n and req:
-        share_pct = _round1(top_n * 100.0 / req) if req else 0.0
+    answers = sum(int(x["requests"] or 0) for x in review["models"] if x["model"] != "unknown")
+    if top_model and top_n and answers:
+        share_pct = _round1(top_n * 100.0 / answers)
+        note = ("Единственный ответ агента — от этой модели" if answers == 1 else
+                f"Все {_num(answers)} {_plural(answers, 'ответ', 'ответа', 'ответов')} агента — от этой модели"
+                if top_n == answers else
+                f"На эту модель пришлось {_num(top_n)} из {_num(answers)} {_plural(answers, 'ответа', 'ответов', 'ответов')} агента, {_dec(share_pct)}%")
         slides.append(_slide(
             "model", "blue", "МОДЕЛЬ ГОДА",
             "Чаще всего вы выбирали",
             None, None,
             top_model,
-            f"На эту модель пришлось {_num(top_n)} из {_num(req)} {_plural(req, 'запроса', 'запросов', 'запросов')}"
-            + (f", {_dec(share_pct)}%" if share_pct else ""),
+            note,
             art="model",
         ))
 

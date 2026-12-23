@@ -14,6 +14,11 @@
  * без сторонних библиотек. На финале — контакты для обратной связи (data.contact: Telegram и/или почта).
  * На слайде запросов — точки всех пользователей по числу запросов (data.peers).
  *
+ * Доступ решает гейтвей: GET /api/year-review/status → { available, preview,
+ * open_at, opens_in }. Пока ответа нет или available=false, кнопки нет, подарок
+ * у ели — просто картинка, open() ничего не делает. До запуска (YEAR_REVIEW_OPEN_AT)
+ * итоги видят только админы; у открытой вкладки статус перепроверяется к запуску.
+ *
  * События (POST /api/events, тип year_review_<год>): open — нажали «Итоги»,
  * final — дошли до финальной карточки, pdf — выгрузили PDF. Шлём и забываем.
  *
@@ -22,12 +27,16 @@
  *     origin — точка, из которой «вылетает» карточка.
  *   close(), isOpen(), load(year?) → Promise<data>
  *   inject(container?) — кнопка в .chat-input-footer / .start-input-footer
+ *   canOpen() — итоги открыты этому пользователю (по последнему /status)
+ *   access() → Promise<status> — статус доступа (кэш, без лишних запросов)
+ *   Событие document "yearreview:access" — пришёл или сменился статус доступа.
  *   exportPdf(data) → Promise<Blob>
  */
 (function () {
   "use strict";
 
   var ENDPOINT = "/api/year-review";
+  var STATUS = ENDPOINT + "/status";
   var EVENTS = "/api/events";
   var SVG_NS = "http://www.w3.org/2000/svg";
   var cache = {};
@@ -165,11 +174,11 @@
       case "requests":
         return stripSpec(data.peers);
       case "days":
-        // кольцо — доля дней с даты прихода (бэкенд: days_share_pct), рядом дата прихода
+        // кольцо — доля дней календарного года (бэкенд: days_share_pct), рядом дата прихода
         if (!(a.active_days > 0)) return null;
         var share = a.days_share_pct != null ? Number(a.days_share_pct) : a.active_days * 100 / 365;
         var m = { kind: "meter", hideNote: true, share: Math.max(0, Math.min(100, share)),
-                  ringLabel: u.joined_this_year ? "дней с нами" : "года" };
+                  ringLabel: "года" };
         if (u.since_label) {
           m.big = String(u.since_label);
           m.small = "с этого дня вы с нами";
@@ -194,7 +203,7 @@
       case "model":
         list = (data.models || []).filter(function (x) { return x.model && x.model !== "unknown"; })
           .slice(0, 3).map(function (x) { return { name: x.model, n: Number(x.requests) || 0 }; });
-        return list.length > 1 ? { kind: "bars", items: list, unit: ["запрос", "запроса", "запросов"] } : null;
+        return list.length > 1 ? { kind: "bars", items: list, unit: ["ответ", "ответа", "ответов"] } : null;
       case "files":
         list = byExt(files.generated);
         return list.length > 1 ? { kind: "bars", items: list, unit: ["файл", "файла", "файлов"] } : null;
@@ -552,10 +561,58 @@
     return cache[key];
   }
 
+  /* ── доступ: /status, без него ни кнопки, ни модалки ── */
+  var accessState = null, accessReq = null, accessTimer = 0, accessFails = 0;
+  var DAY_S = 86400;
+
+  function canOpen() { return !!(accessState && accessState.available === true); }
+
+  function checkAccess() {
+    if (accessReq) return accessReq;
+    accessReq = fetch(STATUS, { credentials: "same-origin", cache: "no-store", headers: { "Accept": "application/json" } })
+      .then(function (r) {
+        if (r.ok) return r.json();
+        if (r.status >= 500) throw new Error("status " + r.status);
+        return null;
+      })
+      .then(function (d) {
+        accessFails = 0;
+        return d && typeof d === "object" ? d : { available: false };
+      }, function () {
+        // гейтвей перезапускается — пробуем ещё пару раз, кнопку пока не рисуем
+        if (++accessFails <= 3) { clearTimeout(accessTimer); accessTimer = setTimeout(checkAccess, 15000 * accessFails); }
+        return accessState || { available: false };
+      })
+      .then(function (d) {
+        accessReq = null;
+        accessState = d;
+        inject();
+        armAccess();
+        try { document.dispatchEvent(new CustomEvent("yearreview:access", { detail: d })); } catch (e) {}
+        return d;
+      });
+    return accessReq;
+  }
+
+  // вкладка открыта до запуска: к open_at спрашиваем снова, с разбросом до 20 с,
+  // чтобы все вкладки не пришли в одну секунду
+  function armAccess() {
+    var a = accessState;
+    if (!a || a.available || accessFails) return;
+    var left = Number(a.opens_in);
+    if (!(left >= 0) || left > 20 * DAY_S) return;
+    clearTimeout(accessTimer);
+    accessTimer = setTimeout(checkAccess, left * 1000 + 1000 + Math.random() * 20000);
+  }
+
+  function access() { return accessState ? Promise.resolve(accessState) : checkAccess(); }
+
   /* ── модалка ── */
   function open(opts) {
     opts = opts || {};
     if (active) { active._card.focus(); return active; }
+    if (!accessState) { checkAccess().then(function (a) { if (a.available) open(opts); }); return null; }
+    if (!canOpen()) return null;
 
     var modal = el("div", "yr-modal");
     modal.setAttribute("role", "dialog");
@@ -566,9 +623,12 @@
     card.tabIndex = -1;
     card.setAttribute("data-tone", "gold");
 
+    // перелив + зерно
     var bg = el("div", "yr-bg");
-    bg.appendChild(el("i", "yr-orb yr-orb--a"));
-    bg.appendChild(el("i", "yr-orb yr-orb--b"));
+    var liq = el("div", "yr-liq");
+    for (var b = 1; b <= 7; b++) liq.appendChild(el("i", "yr-blob--" + b));
+    bg.appendChild(liq);
+    bg.appendChild(el("i", "yr-grain"));
     card.appendChild(bg);
 
     var top = el("div", "yr-top");
@@ -699,11 +759,12 @@
       // слайд «Цвет года» красим в цвет пользователя, а не в тон по списку
       var sw = cur.getAttribute("data-sw");
       if (sw && /^#[0-9a-f]{6}$/i.test(sw)) {
-        card.style.setProperty("--yr-c1", sw);
-        card.style.setProperty("--yr-c2", "color-mix(in srgb, " + sw + " 62%, #ff8fb1)");
+        var pal = swatchPalette(sw);
+        Object.keys(pal).forEach(function (k) { card.style.setProperty(k, pal[k]); });
+        card.setAttribute("data-sw", "");
       } else {
-        card.style.removeProperty("--yr-c1");
-        card.style.removeProperty("--yr-c2");
+        SW_VARS.forEach(function (k) { card.style.removeProperty(k); });
+        card.removeAttribute("data-sw");
       }
       segs.forEach(function (b, k) {
         b.classList.toggle("is-done", k < idx);
@@ -832,6 +893,37 @@
     return [+m[0], +m[1], +m[2]];
   }
   function rgba(c, a) { var r = rgbOf(c); return "rgba(" + r[0] + "," + r[1] + "," + r[2] + "," + a + ")"; }
+  // палитра фона из одного цвета: HSL с зажатой светлотой, соседние оттенки ±,
+  // для светлой темы свои тёмные стопы текста (--yr-s*l), см. CSS [data-sw]
+  var SW_VARS = ["--yr-s1", "--yr-s2", "--yr-s3", "--yr-s4", "--yr-s1l", "--yr-s2l", "--yr-sp1", "--yr-sp2", "--yr-sp3"];
+  function hslOf(hex) {
+    var r = parseInt(hex.slice(1, 3), 16) / 255, g = parseInt(hex.slice(3, 5), 16) / 255, b = parseInt(hex.slice(5, 7), 16) / 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, h = 0, s = 0, d = mx - mn;
+    if (d) {
+      s = d / (1 - Math.abs(2 * l - 1));
+      h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      h *= 60; if (h < 0) h += 360;
+    }
+    return [h, s * 100, l * 100];
+  }
+  function hsl(h, s, l) {
+    return "hsl(" + Math.round(((h % 360) + 360) % 360) + " " + Math.round(Math.max(0, Math.min(100, s))) + "% " + Math.round(Math.max(0, Math.min(100, l))) + "%)";
+  }
+  function swatchPalette(hex) {
+    var c = hslOf(hex), h = c[0], s = Math.max(c[1], 38), gray = c[1] < 8;
+    if (gray) s = c[1];                       // серый остаётся серым, без выдуманного оттенка
+    var o = {};
+    o["--yr-s1"] = hsl(h, s, Math.max(56, Math.min(70, c[2])));
+    o["--yr-s2"] = hsl(h + (gray ? 0 : 12), s * .92, 62);
+    o["--yr-s3"] = hsl(h + (gray ? 0 : 6), s * .7, 82);
+    o["--yr-s4"] = hsl(h, s * .9, 24);
+    o["--yr-s1l"] = hsl(h, s, Math.min(36, c[2]));
+    o["--yr-s2l"] = hsl(h + (gray ? 0 : 12), s * .9, 32);
+    o["--yr-sp1"] = hsl(h, s, Math.max(58, Math.min(72, c[2])));
+    o["--yr-sp2"] = hsl(h + (gray ? 0 : 12), s * .9, 68);
+    o["--yr-sp3"] = hsl(h + (gray ? 0 : 6), s * .8, 84);
+    return o;
+  }
   function mix(c1, c2, k) {
     var a = rgbOf(c1), b = rgbOf(c2);
     return "rgb(" + [0, 1, 2].map(function (i) { return Math.round(a[i] * k + b[i] * (1 - k)); }).join(",") + ")";
@@ -1154,7 +1246,7 @@
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, CW, CH);
     }
-    // те же пятна, что .yr-bg и .yr-orb в CSS
+    // фон PDF пока прежний: перенос перелива в canvas — следующим шагом
     glow(0, 0, 500, c1, P.light ? .16 : .26, .62);
     glow(CW, CH, 475, c2, P.light ? .14 : .22, .6);
     glow(404, -93, 201, c1, P.light ? .3 : .5, 1);
@@ -1409,7 +1501,7 @@
     var foots = root.querySelectorAll(".chat-input-footer:not(.ed-ai-footer), .start-input-footer");
     [].forEach.call(foots, function (f) {
       var b = f.querySelector(".yr-entry");
-      if (nyOff()) { if (b) b.remove(); return; }
+      if (nyOff() || !canOpen()) { if (b) b.remove(); return; }
       if (b) return;
       // слева, сразу за скрепкой/моделью/инструментами: пилюля режима и отправка держат правый край
       var anchor = f.querySelector(".qm-pill, #send-btn, .chat-send-btn, .start-send-btn, .send-btn");
@@ -1424,6 +1516,7 @@
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { inject(); });
   else inject();
+  checkAccess();
 
   window.YearReview = {
     open: open,
@@ -1431,6 +1524,8 @@
     isOpen: function () { return !!active; },
     load: load,
     inject: inject,
+    canOpen: canOpen,
+    access: access,
     exportPdf: exportPdf,
     endpoint: ENDPOINT
   };

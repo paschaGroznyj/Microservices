@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="460" viewBox="0 0 340 460" fill="none">
+<title>Зимнее окно и рыжий кот на подоконнике</title>
+<desc>Деревянное окно в левой стене комнаты, со стороны холодного сайдбара. Стекло прозрачное: деревенскую улицу и небо за ним рисует newyear-ui.js; по углам стекла иней, на стекле бумажные снежинки. Рыжий полосатый кот греется внутри, лапами на деревянном подоконнике.</desc>
+<style>
+.scene{--frame:#e9dfcc;--side:#c8bca3;--edge:#8d826a;--bead:#b5a68b;--grain:#a69a80;--glass:#dbe8e9;--frost:#fdfefd;--snow:#fcfffd;--brass:#a48851;--cat:#c59969;--cat-hi:#e2bd8c;--cat-shade:#b17e53;--cat-edge:#8d6e4e;--cream:#eee2c5;--stripe:#8f6e4c;--pink:#be8c80;--eye:#625347;--shadow:#313f3b;--line-opacity:.8}
+#dark:target~.scene{--frame:#49483f;--side:#303b36;--edge:#a69e80;--bead:#827e66;--grain:#8c8b71;--glass:#172d36;--frost:#dbeee5;--snow:#e4eee9;--brass:#b49d69;--cat:#b58b60;--cat-hi:#cfaa77;--cat-shade:#96704e;--cat-edge:#d0ac7e;--cream:#d5c6a2;--stripe:#70573f;--pink:#b48a7f;--eye:#514332;--shadow:#020b0e;--line-opacity:.9}
+path,rect,circle,ellipse,polyline{stroke-linejoin:round;stroke-linecap:round}
+.frame{fill:var(--frame);stroke:var(--edge);stroke-width:1.1}
+.side{fill:var(--side);stroke:var(--edge);stroke-width:1}
+.bead{stroke:var(--bead);stroke-width:.9}
+.grain{stroke:var(--grain);stroke-width:.55;opacity:.44}
+.frost{stroke:var(--frost);stroke-width:.8;opacity:.64}
+.fine{stroke:var(--frost);stroke-width:.55;opacity:.46}
+.cat-outline{stroke:var(--cat-edge);stroke-width:1.1}
+.cat-detail{stroke:var(--stripe);stroke-width:1.15;opacity:.76}
+</style>
+
+<g id="dark"/>
+<g class="scene">
+<defs>
+<linearGradient id="fur" x1="0" y1="0" x2="1" y2="1"><stop stop-color="var(--cat-hi)"/><stop offset=".58" stop-color="var(--cat)"/><stop offset="1" stop-color="var(--cat-shade)"/></linearGradient>
+<radialGradient id="nyw-frost-tl" gradientUnits="userSpaceOnUse" cx="16" cy="17" r="74"><stop stop-color="var(--frost)" stop-opacity=".5"/><stop offset=".55" stop-color="var(--frost)" stop-opacity=".16"/><stop offset="1" stop-color="var(--frost)" stop-opacity="0"/></radialGradient><radialGradient id="nyw-frost-br" gradientUnits="userSpaceOnUse" cx="244" cy="262" r="96"><stop stop-color="var(--frost)" stop-opacity=".46"/><stop offset=".5" stop-color="var(--frost)" stop-opacity=".14"/><stop offset="1" stop-color="var(--frost)" stop-opacity="0"/></radialGradient>
+<clipPath id="glass-clip"><rect x="16" y="17" width="228" height="245" rx="1"/></clipPath>
+</defs>
+<g id="nyw-mirror" transform="translate(322 0) scale(-1 1)">
+<!-- A single affine wall plane keeps every rail, glass edge and sill parallel. -->
+<g id="nyw-wall-plane" transform="matrix(1 .245 0 1 28 38)">
+<path fill="var(--shadow)" fill-rule="evenodd" opacity=".11" d="M5 3H259Q262 3 262 6V280Q262 283 259 283H5Q2 283 2 280V6Q2 3 5 3ZM16 17V262H244V17Z"/>
+<!-- Frame thickness uses half the sill's extrusion vector. After the
+     mirror, the visible end is LEFT, never the old right-hand outer strip. -->
+<path id="nyw-frame-top" class="frame" d="M0 0L260 0L267 -6.5L7 -6.5Z"/>
+<path id="nyw-frame-left-end" class="side" data-visible-face="left" d="M260 0L267 -6.5L267 273.5L260 280Z"/>
+<path class="frame" fill-rule="evenodd" d="M2 0H258Q260 0 260 2V278Q260 280 258 280H2Q0 280 0 278V2Q0 0 2 0ZM12 13V266H248V13Z"/>
+<path fill="var(--side)" fill-rule="evenodd" stroke="var(--bead)" stroke-width="1" d="M12 13H248V266H12ZM16 17V262H244V17Z"/>
+<rect x="16" y="17" width="228" height="245" fill="var(--glass)" fill-opacity=".1" stroke="var(--edge)" stroke-width=".7"/>
+<g clip-path="url(#glass-clip)">
+<rect x="16" y="17" width="228" height="245" fill="url(#nyw-frost-tl)"/><rect x="16" y="17" width="228" height="245" fill="url(#nyw-frost-br)"/>
+<g id="nyw-paper-cutouts" aria-hidden="true">
+<g class="nyw-paper-snowflake" data-pane="0" transform="translate(48 54.2) rotate(9) scale(.85)"><path d="M0.00 -20.00L1.78 -13.48L3.78 -14.10L3.44 -8.31L7.30 -12.64L8.28 -10.79L14.14 -14.14L10.79 -8.28L12.64 -7.30L8.31 -3.44L14.10 -3.78L13.48 -1.78L20.00 0.00L13.48 1.78L14.10 3.78L8.31 3.44L12.64 7.30L10.79 8.28L14.14 14.14L8.28 10.79L7.30 12.64L3.44 8.31L3.78 14.10L1.78 13.48L0.00 20.00L-1.78 13.48L-3.78 14.10L-3.44 8.31L-7.30 12.64L-8.28 10.79L-14.14 14.14L-10.79 8.28L-12.64 7.30L-8.31 3.44L-14.10 3.78L-13.48 1.78L-20.00 0.00L-13.48 -1.78L-14.10 -3.78L-8.31 -3.44L-12.64 -7.30L-10.79 -8.28L-14.14 -14.14L-8.28 -10.79L-7.30 -12.64L-3.44 -8.31L-3.78 -14.10L-1.78 -13.48ZM0.00 -7.40L1.40 -11.00L0.00 -14.60L-1.40 -11.00ZM5.23 -5.23L8.77 -6.79L10.32 -10.32L6.79 -8.77ZM7.40 0.00L11.00 1.40L14.60 0.00L11.00 -1.40ZM5.23 5.23L6.79 8.77L10.32 10.32L8.77 6.79ZM0.00 7.40L-1.40 11.00L0.00 14.60L1.40 11.00ZM-5.23 5.23L-8.77 6.79L-10.32 10.32L-6.79 8.77ZM-7.40 0.00L-11.00 -1.40L-14.60 0.00L-11.00 1.40ZM-5.23 -5.23L-6.79 -8.77L-10.32 -10.32L-8.77 -6.79ZM3.00 0.00L2.12 2.12L0.00 3.00L-2.12 2.12L-3.00 0.00L-2.12 -2.12L-0.00 -3.00L2.12 -2.12Z" fill="var(--shadow)" fill-rule="evenodd" opacity=".2" transform="translate(.65 1)"/><path d="M0.00 -20.00L1.78 -13.48L3.78 -14.10L3.44 -8.31L7.30 -12.64L8.28 -10.79L14.14 -14.14L10.79 -8.28L12.64 -7.30L8.31 -3.44L14.10 -3.78L13.48 -1.78L20.00 0.00L13.48 1.78L14.10 3.78L8.31 3.44L12.64 7.30L10.79 8.28L14.14 14.14L8.28 10.79L7.30 12.64L3.44 8.31L3.78 14.10L1.78 13.48L0.00 20.00L-1.78 13.48L-3.78 14.10L-3.44 8.31L-7.30 12.64L-8.28 10.79L-14.14 14.14L-10.79 8.28L-12.64 7.30L-8.31 3.44L-14.10 3.78L-13.48 1.78L-20.00 0.00L-13.48 -1.78L-14.10 -3.78L-8.31 -3.44L-12.64 -7.30L-10.79 -8.28L-14.14 -14.14L-8.28 -10.79L-7.30 -12.64L-3.44 -8.31L-3.78 -14.10L-1.78 -13.48ZM0.00 -7.40L1.40 -11.00L0.00 -14.60L-1.40 -11.00ZM5.23 -5.23L8.77 -6.79L10.32 -10.32L6.79 -8.77ZM7.40 0.00L11.00 1.40L14.60 0.00L11.00 -1.40ZM5.23 5.23L6.79 8.77L10.32 10.32L8.77 6.79ZM0.00 7.40L-1.40 11.00L0.00 14.60L1.40 11.00ZM-5.23 5.23L-8.77 6.79L-10.32 10.32L-6.79 8.77ZM-7.40 0.00L-11.00 -1.40L-14.60 0.00L-11.00 1.40ZM-5.23 -5.23L-6.79 -8.77L-10.32 -10.32L-8.77 -6.79ZM3.00 0.00L2.12 2.12L0.00 3.00L-2.12 2.12L-3.00 0.00L-2.12 -2.12L-0.00 -3.00L2.12 -2.12Z" fill="#f1eddf" stroke="#f1eddf" stroke-width=".35" fill-rule="evenodd"/><path d="M-16.4 0H16.4M0 -16.4V16.4" stroke="#aeada2" stroke-width=".32" opacity=".23"/></g>
+<g class="nyw-paper-snowflake" data-pane="1" transform="translate(194 64.5) rotate(-8) scale(.88)"><path d="M0.00 -17.00L1.51 -11.46L3.21 -11.99L2.93 -7.07L6.20 -10.75L7.04 -9.17L12.02 -12.02L9.17 -7.04L10.75 -6.21L7.07 -2.93L11.99 -3.21L11.46 -1.51L17.00 0.00L11.46 1.51L11.99 3.21L7.07 2.93L10.75 6.20L9.17 7.04L12.02 12.02L7.04 9.17L6.20 10.75L2.93 7.07L3.21 11.99L1.51 11.46L0.00 17.00L-1.51 11.46L-3.21 11.99L-2.93 7.07L-6.20 10.75L-7.04 9.17L-12.02 12.02L-9.17 7.04L-10.75 6.21L-7.07 2.93L-11.99 3.21L-11.46 1.51L-17.00 0.00L-11.46 -1.51L-11.99 -3.21L-7.07 -2.93L-10.75 -6.21L-9.17 -7.04L-12.02 -12.02L-7.04 -9.17L-6.21 -10.75L-2.93 -7.07L-3.21 -11.99L-1.51 -11.46ZM0.00 -6.29L1.19 -9.35L0.00 -12.41L-1.19 -9.35ZM4.45 -4.45L7.45 -5.77L8.78 -8.78L5.77 -7.45ZM6.29 0.00L9.35 1.19L12.41 0.00L9.35 -1.19ZM4.45 4.45L5.77 7.45L8.78 8.78L7.45 5.77ZM0.00 6.29L-1.19 9.35L0.00 12.41L1.19 9.35ZM-4.45 4.45L-7.45 5.77L-8.78 8.78L-5.77 7.45ZM-6.29 0.00L-9.35 -1.19L-12.41 0.00L-9.35 1.19ZM-4.45 -4.45L-5.77 -7.45L-8.78 -8.78L-7.45 -5.77ZM2.55 0.00L1.80 1.80L0.00 2.55L-1.80 1.80L-2.55 0.00L-1.80 -1.80L-0.00 -2.55L1.80 -1.80Z" fill="var(--shadow)" fill-rule="evenodd" opacity=".2" transform="translate(.65 1)"/><path d="M0.00 -17.00L1.51 -11.46L3.21 -11.99L2.93 -7.07L6.20 -10.75L7.04 -9.17L12.02 -12.02L9.17 -7.04L10.75 -6.21L7.07 -2.93L11.99 -3.21L11.46 -1.51L17.00 0.00L11.46 1.51L11.99 3.21L7.07 2.93L10.75 6.20L9.17 7.04L12.02 12.02L7.04 9.17L6.20 10.75L2.93 7.07L3.21 11.99L1.51 11.46L0.00 17.00L-1.51 11.46L-3.21 11.99L-2.93 7.07L-6.20 10.75L-7.04 9.17L-12.02 12.02L-9.17 7.04L-10.75 6.21L-7.07 2.93L-11.99 3.21L-11.46 1.51L-17.00 0.00L-11.46 -1.51L-11.99 -3.21L-7.07 -2.93L-10.75 -6.21L-9.17 -7.04L-12.02 -12.02L-7.04 -9.17L-6.21 -10.75L-2.93 -7.07L-3.21 -11.99L-1.51 -11.46ZM0.00 -6.29L1.19 -9.35L0.00 -12.41L-1.19 -9.35ZM4.45 -4.45L7.45 -5.77L8.78 -8.78L5.77 -7.45ZM6.29 0.00L9.35 1.19L12.41 0.00L9.35 -1.19ZM4.45 4.45L5.77 7.45L8.78 8.78L7.45 5.77ZM0.00 6.29L-1.19 9.35L0.00 12.41L1.19 9.35ZM-4.45 4.45L-7.45 5.77L-8.78 8.78L-5.77 7.45ZM-6.29 0.00L-9.35 -1.19L-12.41 0.00L-9.35 1.19ZM-4.45 -4.45L-5.77 -7.45L-8.78 -8.78L-7.45 -5.77ZM2.55 0.00L1.80 1.80L0.00 2.55L-1.80 1.80L-2.55 0.00L-1.80 -1.80L-0.00 -2.55L1.80 -1.80Z" fill="#f1eddf" stroke="#f1eddf" stroke-width=".35" fill-rule="evenodd"/><path d="M-13.94 0H13.94M0 -13.94V13.94" stroke="#aeada2" stroke-width=".32" opacity=".23"/></g>
+<g class="nyw-paper-snowflake" data-pane="2" transform="translate(38 164.7) rotate(15) scale(.7)"><path d="M0.00 -19.00L1.69 -12.81L3.59 -13.40L3.27 -7.90L6.93 -12.01L7.87 -10.25L13.44 -13.44L10.25 -7.87L12.01 -6.93L7.90 -3.27L13.40 -3.59L12.81 -1.69L19.00 0.00L12.81 1.69L13.40 3.59L7.90 3.27L12.01 6.93L10.25 7.87L13.44 13.44L7.87 10.25L6.93 12.01L3.27 7.90L3.59 13.40L1.69 12.81L0.00 19.00L-1.69 12.81L-3.59 13.40L-3.27 7.90L-6.93 12.01L-7.87 10.25L-13.44 13.44L-10.25 7.87L-12.01 6.94L-7.90 3.27L-13.40 3.59L-12.81 1.69L-19.00 0.00L-12.81 -1.69L-13.40 -3.59L-7.90 -3.27L-12.01 -6.94L-10.25 -7.87L-13.44 -13.44L-7.87 -10.25L-6.94 -12.01L-3.27 -7.90L-3.59 -13.40L-1.69 -12.81ZM0.00 -7.03L1.33 -10.45L0.00 -13.87L-1.33 -10.45ZM4.97 -4.97L8.33 -6.45L9.81 -9.81L6.45 -8.33ZM7.03 0.00L10.45 1.33L13.87 0.00L10.45 -1.33ZM4.97 4.97L6.45 8.33L9.81 9.81L8.33 6.45ZM0.00 7.03L-1.33 10.45L0.00 13.87L1.33 10.45ZM-4.97 4.97L-8.33 6.45L-9.81 9.81L-6.45 8.33ZM-7.03 0.00L-10.45 -1.33L-13.87 0.00L-10.45 1.33ZM-4.97 -4.97L-6.45 -8.33L-9.81 -9.81L-8.33 -6.45ZM2.85 0.00L2.02 2.02L0.00 2.85L-2.02 2.02L-2.85 0.00L-2.02 -2.02L-0.00 -2.85L2.02 -2.02Z" fill="var(--shadow)" fill-rule="evenodd" opacity=".2" transform="translate(.65 1)"/><path d="M0.00 -19.00L1.69 -12.81L3.59 -13.40L3.27 -7.90L6.93 -12.01L7.87 -10.25L13.44 -13.44L10.25 -7.87L12.01 -6.93L7.90 -3.27L13.40 -3.59L12.81 -1.69L19.00 0.00L12.81 1.69L13.40 3.59L7.90 3.27L12.01 6.93L10.25 7.87L13.44 13.44L7.87 10.25L6.93 12.01L3.27 7.90L3.59 13.40L1.69 12.81L0.00 19.00L-1.69 12.81L-3.59 13.40L-3.27 7.90L-6.93 12.01L-7.87 10.25L-13.44 13.44L-10.25 7.87L-12.01 6.94L-7.90 3.27L-13.40 3.59L-12.81 1.69L-19.00 0.00L-12.81 -1.69L-13.40 -3.59L-7.90 -3.27L-12.01 -6.94L-10.25 -7.87L-13.44 -13.44L-7.87 -10.25L-6.94 -12.01L-3.27 -7.90L-3.59 -13.40L-1.69 -12.81ZM0.00 -7.03L1.33 -10.45L0.00 -13.87L-1.33 -10.45ZM4.97 -4.97L8.33 -6.45L9.81 -9.81L6.45 -8.33ZM7.03 0.00L10.45 1.33L13.87 0.00L10.45 -1.33ZM4.97 4.97L6.45 8.33L9.81 9.81L8.33 6.45ZM0.00 7.03L-1.33 10.45L0.00 13.87L1.33 10.45ZM-4.97 4.97L-8.33 6.45L-9.81 9.81L-6.45 8.33ZM-7.03 0.00L-10.45 -1.33L-13.87 0.00L-10.45 1.33ZM-4.97 -4.97L-6.45 -8.33L-9.81 -9.81L-8.33 -6.45ZM2.85 0.00L2.02 2.02L0.00 2.85L-2.02 2.02L-2.85 0.00L-2.02 -2.02L-0.00 -2.85L2.02 -2.02Z" fill="#f1eddf" stroke="#f1eddf" stroke-width=".35" fill-rule="evenodd"/><path d="M-15.579999999999998 0H15.579999999999998M0 -15.579999999999998V15.579999999999998" stroke="#aeada2" stroke-width=".32" opacity=".23"/></g>
+</g>
+</g>
+<!-- Recess, glazing beads, vertical mullion, horizontal transom and brass latch. -->
+<rect x="16" y="17" width="228" height="245" class="bead"/>
+<path class="bead" d="M8 7H252V273H8Z"/>
+<path class="grain" d="M4 20V253M255 35V245M24 6H116M154 6H233M19 275H241"/>
+<path class="frame" d="M123 16H136V263H123Z"/>
+<path class="bead" d="M127 20V259M133 20V259"/>
+<path class="frame" d="M16 126H244V137H16Z"/>
+<path class="bead" d="M20 130H122M137 130H239"/>
+<rect x="134" y="166" width="8.6" height="11" rx="1.6" fill="var(--brass)" stroke="var(--edge)" stroke-width=".6"/><path d="M136.2 171.5H140.4" stroke="var(--edge)" stroke-width=".8"/>
+<circle cx="139" cy="163" r="1.2" fill="var(--brass)"/>
+<path class="bead" d="M3 26H8M3 248H8M252 26H257M252 248H257"/>
+<!-- Sill extrusion (-14,+13) becomes (+14,+9.57) after wall shear and mirror. -->
+<path id="nyw-sill-top" class="frame" d="M-8 278H272L258 291H-22Z"/>
+<path class="side" d="M-22 291H258V300H-22Z"/>
+<path id="nyw-sill-left-end" class="side" data-visible-face="left" d="M258 291L272 278V287L258 300Z"/>
+<path class="bead" d="M-16 294H251M-6 281H262"/>
+<path class="grain" d="M7 285H104M130 285H230M2 297H126M150 297H236"/>
+<path class="side" d="M28 300H43V322L34 319Z"/>
+<path class="side" d="M209 300H224V322L215 319Z"/>
+<path class="grain" d="M35 304V315M216 304V315"/>
+</g>
+<!-- The cat is upright in world space, not skewed with the window plane. -->
+<g transform="translate(175 231) scale(.97)">
+<ellipse cx="60" cy="146" rx="55" ry="5" transform="rotate(13.77 60 146)" fill="var(--shadow)" opacity=".25"/>
+<ellipse cx="38" cy="141" rx="26" ry="3" transform="rotate(13.77 38 141)" fill="var(--shadow)" opacity=".32"/>
+<!-- Curved tail and haunch sit on the sill plane; never shear the animal. -->
+<path d="M65 132C83 148 106 162 117 151C129 140 115 131 108 140C104 145 111 148 115 143" stroke="var(--cat-edge)" stroke-width="14"/>
+<path d="M65 132C83 148 106 162 117 151C129 140 115 131 108 140C104 145 111 148 115 143" stroke="var(--cat)" stroke-width="11.8"/>
+<path class="cat-detail" d="M83 145l-4 8M96 151l-2 9M111 151l4 8M121 140l7 -1M111 135l-3 -4" stroke-width="2"/>
+<path class="cat-outline" fill="url(#fur)" d="M20 57C43 49 64 63 74 86C88 115 78 141 64 146Q53 149 44 143L11 136C3 125 7 99 11 84Z"/>
+<path fill="var(--cream)" d="M19 68C26 74 34 74 37 87C42 102 36 119 32 134L14 134C6 117 10 89 19 68Z" opacity=".9"/>
+<path class="cat-outline" fill="var(--cat)" d="M50 137Q59 132 68 138L71 145Q62 150 51 146Q47 144 50 137Z"/>
+<path class="cat-detail" d="M55 141l-1 5M61 142l-1 5M66 142l-1 5" stroke-width=".7"/>
+<path class="cat-detail" d="M58 74q-10 2 -13 8M65 85q-10 -1 -14 5M71 98q-9 -2 -14 4M68 113q-8 -2 -12 3"/>
+<path class="cat-outline" fill="url(#fur)" d="M8 48C-1 40 2 31 6 24L8 5Q19 9 28 20Q42 16 52 22L64 8Q72 22 66 40C74 57 63 70 47 73Q30 77 18 65L9 61Q-5 62 -7 52L0 46Z"/>
+<path fill="var(--pink)" d="M11 12L13 29L23 22ZM60 16L55 28L64 32Z" opacity=".6"/>
+<path fill="var(--cream)" d="M-4 48Q6 43 15 48Q27 56 34 69Q21 71 13 61Q1 63 -5 55Z" opacity=".86"/>
+<path class="cat-detail" d="M28 22l-3 10M37 21l-3 12M47 23l-3 10M58 47l-10 3M58 54l-8 3"/>
+<path d="M7 39Q13 35 20 39" stroke="var(--eye)" stroke-width="1.6"/>
+<path d="M7 40l-2 -2M-6 49l5 2l-2 3Z" fill="var(--pink)" stroke="var(--pink)" stroke-width=".7"/>
+<path d="M-3 55q4 5 10 2" stroke="var(--eye)" stroke-width=".9"/>
+<path d="M3 54L-22 48M4 58L-24 58M7 61L-15 67" stroke="var(--cream)" stroke-width=".85"/>
+<path class="cat-detail" d="M22 105Q18 120 20 132M36 108Q33 123 36 136"/>
+<path class="cat-outline" fill="var(--cream)" d="M15 129Q21 126 26 132L27 137H12Q9 133 15 129ZM32 134Q38 131 43 137L44 142H29Q27 137 32 134Z"/>
+<path class="cat-detail" d="M17 133v3M22 133v3M34 138v3M39 138v3" stroke-width=".7"/>
+<path stroke="var(--cat-hi)" stroke-width=".7" d="M46 80Q64 85 67 100M11 29L12 22M49 34L53 36" opacity=".6"/>
+</g>
+</g>
+</g>
+</svg>

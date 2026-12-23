@@ -63,6 +63,7 @@
     <link rel="stylesheet" href="/static/css/reasoning-rounds.css">
     <link rel="stylesheet" href="/static/css/skeleton.css">
     <link rel="stylesheet" href="/static/css/attachments-panel.css">
+    <link rel="stylesheet" href="/static/css/newyear-ui.css">
 
     {# Палитра из БД (gateway) и id юзера: palette.js применяет их до рендера. #}
     <script>window.__USER_PALETTE__ = {{ (user_palette if user_palette is defined else none)|tojson }}; window.__USER_ID__ = {{ (user.user_id if user and user.user_id else none)|tojson }};</script>
@@ -820,6 +821,7 @@
 <script src="/static/js/maxChats.js"></script>
 {% endif %}
 <script src="/static/js/whatsnew.js"></script>
+<script src="/static/js/newyear-ui.js" defer></script>
 
 </body>
 </html>

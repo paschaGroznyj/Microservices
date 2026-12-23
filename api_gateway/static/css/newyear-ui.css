@@ -49,9 +49,12 @@
    висит уже над чатом. */
 .ny-edge-fixed {
   position: fixed;
-  /* выше мобильной шторки (900) и её затемнения (850), чтобы лампы не резались
-     краем панели; модалки (1200+) всё равно сверху */
-  z-index: 950;
+  /* Под любой модалкой. На десктопе у сайдбара нет z-index: 35 держит гирлянду
+     над шапкой (10) и панелью превью (30), но под просмотрщиком картинок (60+),
+     корзиной (700), профилем (900), выходом (950) и поиском (960). На телефоне
+     шторка сама 900, ниже слой поднят до 900: он стоит в DOM сразу после
+     .chat-layout, то есть после шторки и до модалок (см. mountDecor). */
+  z-index: 35;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
@@ -60,8 +63,9 @@
 .ny-edge-fixed svg { display: block; overflow: hidden; }
 
 /* ── снежинки ───────────────────────────────────────────────────── */
+/* Справа 14px без снега: там ручка ширины (.sidebar-resizer, 6px) и гирлянда. */
 .sidebar .ny-layer--snow {
-  inset: 0;
+  inset: 0 14px 0 0;
   overflow: hidden;
   z-index: 1;
   contain: strict;
@@ -135,10 +139,14 @@
 .ny-caps-fixed {
   position: fixed;
   inset: 0;
-  z-index: 940;
+  z-index: 34;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
+}
+.ny-caps-fixed[hidden] { display: none; }
+@media (max-width: 768px) {
+  .ny-edge-fixed, .ny-caps-fixed { z-index: 900; }
 }
 .ny-cap { position: absolute; }
 .ny-cap[hidden] { display: none; }
@@ -196,7 +204,24 @@
   contain: layout paint;
 }
 .ny-chat-window[hidden] { display: none; }
-.ny-window-art { display: block; width: 100%; height: 100%; pointer-events: none; }
+/* The frame image (clear glass) lies over the street view, so it is positioned too. */
+.ny-window-art { position: relative; display: block; width: 100%; height: 100%; pointer-events: none; }
+/* Street and sky behind the glass. Colours come as --ws-* from newyear-ui.js
+   every 15 minutes; the change glides instead of jumping. */
+.ny-window-sky {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ny-window-sky * { transition: fill 2.4s ease, stroke 2.4s ease, stop-color 2.4s ease, opacity 2.4s ease; }
+.ny-window-sky .nyws-body { transition: transform 2.4s ease, opacity 2.4s ease; }
+.ny-window-sky.is-instant *, .ny-window-sky.is-instant .nyws-body { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ny-window-sky *, .ny-window-sky .nyws-body { transition: none; }
+}
 
 /* The approved woven floor plane, behind the window and fir. */
 .ny-chat-rug {

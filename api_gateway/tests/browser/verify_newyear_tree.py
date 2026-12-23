@@ -79,7 +79,7 @@ PROBE='''() => {
   windowImage:fi?rect(fi):null,window:fv?rect(fire):null,windowVisible:fv,windowLoaded:!!fi&&fi.complete&&fi.naturalWidth===340,
   windowParent:fire?.parentElement.className,windowSrc:fi?.src,
   windowPointer:fire?getComputedStyle(fire).pointerEvents:null,windowZ:fire?getComputedStyle(fire).zIndex:null,
-  windowImageNodes:fire?.childElementCount||0,windowHidden:fire?.getAttribute('aria-hidden'),windowAlt:fi?.alt,
+  windowImageNodes:fire?.childElementCount||0,windowSky:!!fire?.querySelector(':scope>svg.ny-window-sky')&&!!fire.querySelector('.ny-window-sky .nyws-sun')&&!!fire.querySelector('.ny-window-sky .nyws-moon-lit'),windowSlot:fire?.querySelector('.ny-window-sky')?.dataset.slot||null,windowHidden:fire?.getAttribute('aria-hidden'),windowAlt:fi?.alt,
   inputSnow:document.querySelectorAll('.ny-cap[data-cap="input"]').length,
   visible,tree:visible?rect(t):null,image:img?.src,loaded:img?.complete&&img?.naturalWidth===300,lights:lit?.src,litLoaded:lit?.complete&&lit?.naturalWidth===300,litBox:lit?rect(lit):null,
   imageNodes:t?.childElementCount||0,pointer:t?getComputedStyle(t).pointerEvents:null,
@@ -103,7 +103,8 @@ PROBE='''() => {
   input:rect(document.querySelector('#view-agent .chat-input-box')),
   chat:rect(document.querySelector('#view-agent .chat-messages:not(.gc-messages)')),
   overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,
-  caps:document.querySelectorAll('.ny-cap:not([hidden])').length,
+  // a closed phone drawer keeps its caps layer (visibility:hidden, shifted out with it)
+  caps:[...document.querySelectorAll('.ny-cap:not([hidden])')].filter(e=>getComputedStyle(e).visibility!=='hidden'&&e.getBoundingClientRect().right>0).length,
   banner:document.querySelectorAll('.ny-header-banner').length,
   cursor:document.querySelectorAll('.christmas-cursor').length};
 }'''
@@ -155,7 +156,8 @@ def assert_placement(g,label):
         require(abs(m[0]-1)<1e-6 and .05<=m[1]<=.06 and abs(m[2]+1)<1e-6 and abs(m[3]-.245)<1e-6,(label,'rug not in floor plane',m))
         require(mat['left']<=g['host']['left'] and mat['right']>=g['host']['right'] and mat['bottom']>=g['host']['bottom'],(label,'rug does not cover the floor',mat))
         w=g['window']
-        require(g['windowLoaded'] and g['windowImageNodes']==1,(label,'window image not loaded',g))
+        # street view (inline svg) under the frame image
+        require(g['windowLoaded'] and g['windowImageNodes']==2 and g['windowSky'] and g['windowSlot'],(label,'window image or street view not loaded',g))
         require(g['windowPointer']=='none' and g['windowZ']=='-1' and g['windowHidden']=='true' and g['windowAlt']=='',(label,'window not decorative',g))
         require('ny-tree-host' in g['windowParent'],(label,'window outside room',g))
         require(abs(w['left']-g['host']['left']-14)<.1,(label,'window not beside sidebar',g))
@@ -266,7 +268,7 @@ try:
                     require(11.9<wave<12.1,(label,'garland too broad or straight',wave))
                     results[label]['garland_peak_to_peak']=wave
                 else:
-                    require(page.evaluate('''()=>{let e=document.querySelector('.ny-edge-fixed');return !e||e.hidden||e.getBoundingClientRect().right<=0;}'''),(label,'garland from closed drawer'))
+                    require(page.evaluate('''()=>{let e=document.querySelector('.ny-edge-fixed');return !e||e.hidden||getComputedStyle(e).visibility==='hidden'||e.getBoundingClientRect().right<=0;}'''),(label,'garland from closed drawer'))
                 # Scroll does not drag the overlay and does not recreate its image.
                 page.evaluate("window.__treeImg=document.querySelector('.ny-tree-art');window.__fireImg=document.querySelector('.ny-window-art');window.__roomSvg=document.querySelector('.ny-chat-room svg')")
                 page.evaluate("document.querySelector('.chat-messages:not(.gc-messages)').dispatchEvent(new Event('scroll'))")

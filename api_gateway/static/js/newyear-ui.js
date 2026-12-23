@@ -21,6 +21,9 @@
   var SOCKET = '#484743';
   var messagesObserver = null;
   var sidebarObserver = null;
+  var layoutObserver = null;
+  var trackRafId = 0;
+  var trackUntil = 0;
   var inputObserver = null;
   var treeThemeObserver = null;
   var capSeen = typeof WeakSet === 'function' ? new WeakSet() : null;
@@ -141,38 +144,113 @@
     }
   }
 
+  // Horizontal shift of the sidebar from its CSS transform (phone drawer slide).
+  // During a transition getComputedStyle returns this frame's value.
+  function shiftX(el) {
+    var t = getComputedStyle(el).transform;
+    if (!t || t === 'none') return 0;
+    var m = /matrix(3d)?\(([^)]+)\)/.exec(t);
+    if (!m) return 0;
+    var v = m[2].split(',');
+    return parseFloat(m[1] ? v[12] : v[4]) || 0;
+  }
+
+  // Phone drawer: .sidebar is position:fixed and slides with a transform
+  // transition that runs on the compositor. Following it from rAF lags as soon
+  // as the main thread is busy, so the decor layers get the same transition and
+  // the drawer's end state while the class flips: both start in one frame.
+  var LIST_SPLIT = /,(?![^(]*\))/;
+  function drawerState(sb) {
+    var cs = getComputedStyle(sb);
+    if (cs.position !== 'fixed') return null;
+    var props = cs.transitionProperty.split(LIST_SPLIT).map(function (s) { return s.trim(); });
+    var durs = cs.transitionDuration.split(LIST_SPLIT), eases = cs.transitionTimingFunction.split(LIST_SPLIT);
+    var i = props.indexOf('transform');
+    if (i < 0) i = props.indexOf('all');
+    var open = sb.classList.contains('open');
+    return {open: open, x: open ? 0 : -sb.offsetWidth,
+      dur: i < 0 ? '0s' : durs[i % durs.length].trim(),
+      ease: i < 0 ? 'ease' : eases[i % eases.length].trim()};
+  }
+
+  function placeDecor(layer, sb, drawer, dx) {
+    if (drawer) {
+      layer.style.transition = 'transform ' + drawer.dur + ' ' + drawer.ease +
+        ', visibility 0s linear ' + (drawer.open ? '0s' : drawer.dur);
+      layer.style.visibility = drawer.open ? '' : 'hidden';
+      layer.style.transform = 'translate3d(' + drawer.x + 'px,0,0)';
+      layer.style.opacity = '';
+      return;
+    }
+    layer.style.transition = '';
+    layer.style.visibility = '';
+    layer.style.transform = Math.abs(dx) > .01 ? 'translate3d(' + dx.toFixed(2) + 'px,0,0)' : '';
+    var op = parseFloat(getComputedStyle(sb).opacity);
+    layer.style.opacity = op < .999 ? op.toFixed(3) : '';
+  }
+
+  // Garland and snow caps sit right after .chat-layout. On phones the drawer
+  // (.sidebar, z-index 900) is earlier in the DOM and every dialog (profile 900,
+  // logout 950, search 960 ...) is later, so with the same z-index the decor is
+  // above the drawer and under the dialogs. On desktop CSS drops it to 35.
+  function mountDecor(layer) {
+    var anchor = document.querySelector('.chat-layout');
+    if (anchor && anchor.parentNode) {
+      if (layer.previousElementSibling !== anchor || layer.parentNode !== anchor.parentNode) {
+        anchor.parentNode.insertBefore(layer, anchor.nextSibling);
+      }
+    } else if (!layer.parentNode) {
+      document.body.appendChild(layer);
+    }
+  }
+
   function renderEdge() {
     var sidebar = document.querySelector('.sidebar');
     var layer = document.querySelector('.ny-edge-fixed');
     if (!sidebar) { if (layer) layer.remove(); return; }
     var r = sidebar.getBoundingClientRect();
-    var shown = r.right > 4 && r.width > 20;
+    var drawer = drawerState(sidebar);
+    var dx = shiftX(sidebar);
+    // A closed drawer keeps the layer (visibility:hidden, shifted out with it),
+    // otherwise there is no start state for the next slide-in transition.
+    var shown = drawer ? r.width > 20 : r.right > 4 && r.width > 20;
     if (!shown) { if (layer) layer.hidden = true; return; }
     if (!layer) {
       layer = document.createElement('div');
       layer.className = 'ny-edge-fixed';
       layer.setAttribute('aria-hidden', 'true');
-      document.body.appendChild(layer);
     }
+    if (!layer.parentNode) mountDecor(layer);
     layer.hidden = false;
+    // The garland is drawn at the sidebar's untransformed place; placeDecor
+    // then moves the layer exactly like the sidebar.
+    var right = r.right - dx;
     var btn = document.querySelector('#new-chat-btn');
     var br = btn ? btn.getBoundingClientRect() : null;
-    if (!br || br.height <= 0) {
-      br = {x: Math.max(8, r.right - 242), y: 64, width: 233, height: 32};
-    }
+    var bx = br && br.height > 0 ? br.x - dx : Math.max(8, right - 242);
+    var by = br && br.height > 0 ? br.y : 64;
+    var bw = br && br.height > 0 ? br.width : 233;
+    var bh = br && br.height > 0 ? br.height : 32;
     var h = Math.max(r.height, window.innerHeight);
-    var w = Math.round(Math.max(r.right + 24, br.x + br.width + 24));
+    var w = Math.round(Math.max(right + 24, bx + bw + 24));
     layer.style.left = '0px';
     layer.style.top = '0px';
     layer.style.width = w + 'px';
     layer.style.height = h + 'px';
-    var svg = layer.querySelector('svg') || svgEl('svg');
+    placeDecor(layer, sidebar, drawer, dx);
+    // Rebuild only when the geometry changes: a rebuild restarts the lamp
+    // animations, and the tracker below calls this on every transition frame.
+    var key = [w, h, bx, by, bw, bh].map(function (v) { return Math.round(v * 2) / 2; }).join(':');
+    var svg = layer.querySelector('svg');
+    if (svg && layer.dataset.key === key) return;
+    layer.dataset.key = key;
+    svg = svg || svgEl('svg');
     svg.setAttribute('width', w); svg.setAttribute('height', h);
     svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
     if (!svg.parentNode) layer.appendChild(svg);
     svg.replaceChildren();
-    verticalGarland(svg, {h: h, sbRight: r.right,
-      btn: {x: br.x, y: br.y, w: br.width, h: br.height}});
+    verticalGarland(svg, {h: h, sbRight: right,
+      btn: {x: bx, y: by, w: bw, h: bh}});
   }
 
   // Shallow, unequal drifts. The lower edge follows the target's actual
@@ -242,8 +320,16 @@
       layer = document.createElement('div');
       layer.className = 'ny-caps-fixed';
       layer.setAttribute('aria-hidden', 'true');
-      document.body.appendChild(layer);
     }
+    if (!layer.parentNode) mountDecor(layer);
+    // Both targets live in the sidebar: the layer moves and fades with it.
+    var sb = document.querySelector('.sidebar');
+    var sr = sb ? sb.getBoundingClientRect() : null;
+    var drawer = sb ? drawerState(sb) : null;
+    var dx = sb ? shiftX(sb) : 0;
+    layer.hidden = !!sr && !(sr.width > 20 && (drawer || sr.right > 4));
+    if (layer.hidden) return;
+    if (sb) placeDecor(layer, sb, drawer, dx);
     var vw = window.innerWidth, vh = window.innerHeight;
     var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     for (var t = 0; t < CAP_TARGETS.length; t++) {
@@ -253,7 +339,8 @@
       if (!el) { if (cap) cap.hidden = true; continue; }
       if (ro && capSeen && !capSeen.has(el)) { ro.observe(el); capSeen.add(el); }
       var r = el.getBoundingClientRect();
-      if (r.width < 60 || r.height < 12 || r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) {
+      // compare in the sidebar's untransformed place: the layer itself is shifted
+      if (r.width < 60 || r.height < 12 || r.bottom < 0 || r.top > vh || r.right - dx < 0 || r.left - dx > vw) {
         if (cap) cap.hidden = true;
         continue;
       }
@@ -270,7 +357,7 @@
       edge.right = Math.max(cfg.inset,edge.tr.x*.45);
       var w = r.width-edge.left-edge.right;
       var ch = cfg.ch, h = ch+CAP_BELOW;
-      cap.style.left = (r.left+edge.left).toFixed(2)+'px';
+      cap.style.left = (r.left-dx+edge.left).toFixed(2)+'px';
       cap.style.top = (r.top-ch).toFixed(2)+'px';
       cap.style.width = w.toFixed(2)+'px';
       cap.style.height = h+'px';
@@ -379,6 +466,349 @@
       });
     }
     layer.style.clipPath = 'path(evenodd, "' + d + '")';
+  }
+
+  // ── Вид из окна: деревенская улица и небо по часам браузера ─────────
+  // Рама, стекло с морозом, бумажные снежинки и кот остаются картинкой
+  // newyear-window.svg, стекло в ней прозрачное. Улица под стеклом — inline
+  // SVG, поэтому свет меняется без перезагрузки картинки. Солнце и луна
+  // считаются по упрощённым формулам (как в suncalc, точность около градуса)
+  // для места из часового пояса браузера, шаг 15 минут; между шагами цвета и
+  // светила плывут CSS-переходом (.ny-window-sky в newyear-ui.css).
+  var SKY_STEP = 15 * 60 * 1000;
+  var RAD = Math.PI / 180;
+  var skyTimer = 0;
+  var skyTimerSlot = 0;
+  var skyClock = null;              // фиксированное время для стенда: NewYearUI.sky(date)
+  var SKY_PLACES = {
+    'Europe/Kaliningrad': [54.71, 20.51], 'Europe/Moscow': [55.76, 37.62], 'Europe/Simferopol': [44.95, 34.1],
+    'Europe/Kirov': [58.6, 49.66], 'Europe/Volgograd': [48.71, 44.51], 'Europe/Astrakhan': [46.35, 48.04],
+    'Europe/Saratov': [51.53, 46.03], 'Europe/Ulyanovsk': [54.32, 48.4], 'Europe/Samara': [53.2, 50.15],
+    'Europe/Minsk': [53.9, 27.57], 'Asia/Yekaterinburg': [56.84, 60.6], 'Asia/Omsk': [54.99, 73.37],
+    'Asia/Novosibirsk': [55.03, 82.92], 'Asia/Barnaul': [53.35, 83.77], 'Asia/Tomsk': [56.49, 84.95],
+    'Asia/Novokuznetsk': [53.76, 87.11], 'Asia/Krasnoyarsk': [56.01, 92.87], 'Asia/Irkutsk': [52.29, 104.3],
+    'Asia/Chita': [52.03, 113.5], 'Asia/Yakutsk': [62.03, 129.73], 'Asia/Vladivostok': [43.12, 131.89],
+    'Asia/Sakhalin': [46.96, 142.73], 'Asia/Magadan': [59.56, 150.8], 'Asia/Kamchatka': [53.02, 158.65],
+    'Asia/Almaty': [43.24, 76.89], 'Asia/Tashkent': [41.3, 69.24]
+  };
+
+  function skyPlace() {
+    var tz = '';
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+    var p = SKY_PLACES[tz];
+    if (p) return {lat: p[0], lng: p[1], tz: tz};
+    // Unknown zone: mid-Russia latitude, longitude from the UTC offset.
+    var off = -new Date().getTimezoneOffset() / 60;
+    return {lat: 55, lng: Math.max(-180, Math.min(180, off * 15)), tz: tz || 'utc-offset'};
+  }
+
+  var OBLIQ = RAD * 23.4397;
+  function eqRa(l, b) { return Math.atan2(Math.sin(l) * Math.cos(OBLIQ) - Math.tan(b) * Math.sin(OBLIQ), Math.cos(l)); }
+  function eqDec(l, b) { return Math.asin(Math.sin(b) * Math.cos(OBLIQ) + Math.cos(b) * Math.sin(OBLIQ) * Math.sin(l)); }
+  function sunEq(d) {
+    var M = RAD * (357.5291 + 0.98560028 * d);
+    var L = M + RAD * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M)) + RAD * 102.9372 + Math.PI;
+    return {ra: eqRa(L, 0), dec: eqDec(L, 0)};
+  }
+  function moonEq(d) {
+    var L = RAD * (218.316 + 13.176396 * d), M = RAD * (134.963 + 13.064993 * d), F = RAD * (93.272 + 13.229350 * d);
+    var l = L + RAD * 6.289 * Math.sin(M), b = RAD * 5.128 * Math.sin(F);
+    return {ra: eqRa(l, b), dec: eqDec(l, b), dist: 385001 - 20905 * Math.cos(M)};
+  }
+  // Altitude (deg), compass azimuth (deg, 0 = north, 90 = east), parallactic angle (rad).
+  function skyHorizon(eq, d, place) {
+    var phi = RAD * place.lat, H = RAD * (280.16 + 360.9856235 * d + place.lng) - eq.ra;
+    var alt = Math.asin(Math.sin(phi) * Math.sin(eq.dec) + Math.cos(phi) * Math.cos(eq.dec) * Math.cos(H));
+    var az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(phi) - Math.tan(eq.dec) * Math.cos(phi));
+    var pa = Math.atan2(Math.sin(H), Math.tan(phi) * Math.cos(eq.dec) - Math.sin(eq.dec) * Math.cos(H));
+    return {alt: alt / RAD, az: (az / RAD + 540) % 360, pa: pa};
+  }
+  function skyState(date, place) {
+    var d = date.getTime() / 864e5 - 10957.5;            // days since J2000.0
+    var s = sunEq(d), m = moonEq(d);
+    var sun = skyHorizon(s, d, place), moon = skyHorizon(m, d, place);
+    moon.alt -= 0.95 * Math.cos(moon.alt * RAD);          // lunar parallax
+    var sd = 149598000;
+    var phi = Math.acos(Math.max(-1, Math.min(1, Math.sin(s.dec) * Math.sin(m.dec) +
+      Math.cos(s.dec) * Math.cos(m.dec) * Math.cos(s.ra - m.ra))));
+    var inc = Math.atan2(sd * Math.sin(phi), m.dist - sd * Math.cos(phi));
+    var angle = Math.atan2(Math.cos(s.dec) * Math.sin(s.ra - m.ra),
+      Math.sin(s.dec) * Math.cos(m.dec) - Math.cos(s.dec) * Math.sin(m.dec) * Math.cos(s.ra - m.ra));
+    // limb: zenith angle of the bright limb, anticlockwise (angle - parallactic angle)
+    return {sun: sun, moon: moon, frac: (1 + Math.cos(inc)) / 2,
+      phase: 0.5 + 0.5 * inc * (angle < 0 ? -1 : 1) / Math.PI, limb: angle - moon.pa};
+  }
+
+  function smooth(a, b, x) {
+    var t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  }
+  function hexRgb(h) { var n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+  function mixHex(a, b, t) {
+    var x = hexRgb(a), y = hexRgb(b), out = '#';
+    for (var i = 0; i < 3; i++) out += ('0' + Math.round(x[i] + (y[i] - x[i]) * t).toString(16)).slice(-2);
+    return out;
+  }
+
+  // Colours of the street by sun altitude; keys are interpolated, the moonlit
+  // set lifts a clear night with a bright moon (snow reflects it).
+  var SKY_VARS = ['sky-top', 'sky-mid', 'sky-hor', 'far2', 'far', 'snow', 'snow-shade', 'wall', 'wall2',
+    'wall-line', 'roof', 'roof-shade', 'trim', 'shutter', 'wood', 'brick', 'birch', 'bark', 'smoke', 'church', 'dome'];
+  var SKY_PAL = {
+    night: ['#121f3f', '#1a2c55', '#283f6c', '#22375e', '#17243f', '#6a7fa5', '#50648c', '#3a2d2a', '#343a3e',
+      '#271d1b', '#8a9ec2', '#5f7399', '#9aa8c0', '#26394a', '#3a302d', '#3b2a2c', '#a9b6cc', '#1a2030', '#6f7f9e', '#7186a8', '#3e4d6a'],
+    moonlit: ['#16284f', '#1f3868', '#2f4a7c', '#304c78', '#1e2f50', '#94a9cc', '#7085ae', '#47372f', '#3f474b',
+      '#2d221e', '#b3c3df', '#8195bb', '#b6c3d8', '#2e4558', '#45382f', '#47312f', '#c6d0e2', '#1d2434', '#8a99b7', '#98aaca', '#4c5c7c'],
+    blue: ['#1f3566', '#34508a', '#6f7aae', '#34507d', '#22324f', '#8497bf', '#6578a3', '#46352d', '#3e4547',
+      '#30231e', '#a3b4d6', '#7488b0', '#b4bfd3', '#2e4558', '#463830', '#4a3330', '#c0cadb', '#1f2533', '#8a98b5', '#8e9fc0', '#4b5a78'],
+    dusk: ['#3a5a95', '#8a8fbf', '#eaa287', '#6a6f93', '#3c4362', '#c4c3dc', '#9c9fc2', '#5e4033', '#565b5c',
+      '#3f2b22', '#ddd6ea', '#a9a9cb', '#d9d5e2', '#3c5868', '#5a4335', '#6a3f35', '#ddd7e2', '#2c2a30', '#b9b6cc', '#c7bfd4', '#5d5f80'],
+    golden: ['#6693c9', '#b6c3dc', '#f5c592', '#9aa5b8', '#56627a', '#f2e2d2', '#d4c2bd', '#87573a', '#77806f',
+      '#603d27', '#fbeee2', '#dccbc6', '#f4ebe0', '#3f7480', '#77563f', '#8b4a3a', '#f3ebe2', '#2e2b2a', '#e9dfd8', '#e6d3bb', '#b88d45'],
+    day: ['#6fa6da', '#a6c9e8', '#dce9f2', '#a9bccb', '#63798d', '#f1f5f9', '#cad7e4', '#8e5e3e', '#7d8a78',
+      '#66432b', '#fbfdff', '#d2deea', '#f6f3ec', '#3f7a86', '#7b5b43', '#8b4c3c', '#f1efe9', '#2c2a28', '#e7ecf1', '#e8d9c0', '#c2953f'],
+    high: ['#5b9ad8', '#9cc5ea', '#d6e8f4', '#a9bccb', '#63798d', '#f3f7fa', '#cbd8e5', '#8e5e3e', '#7d8a78',
+      '#66432b', '#fdfeff', '#d4e0ec', '#f6f3ec', '#3f7a86', '#7b5b43', '#8b4c3c', '#f1efe9', '#2c2a28', '#e7ecf1', '#e8d9c0', '#c2953f']
+  };
+  var SKY_KEYS = [[-18, 'night'], [-9, 'blue'], [-3, 'dusk'], [3, 'golden'], [12, 'day'], [25, 'high']];
+
+  function mixPal(a, b, t) { return a.map(function (c, i) { return mixHex(c, b[i], t); }); }
+  function skyPalette(alt) {
+    if (alt <= SKY_KEYS[0][0]) return SKY_PAL[SKY_KEYS[0][1]].slice();
+    for (var i = 1; i < SKY_KEYS.length; i++) {
+      if (alt <= SKY_KEYS[i][0]) {
+        var a = SKY_KEYS[i - 1], b = SKY_KEYS[i];
+        return mixPal(SKY_PAL[a[1]], SKY_PAL[b[1]], smooth(a[0], b[0], alt));
+      }
+    }
+    return SKY_PAL[SKY_KEYS[SKY_KEYS.length - 1][1]].slice();
+  }
+
+  // Window faces south: east on the left, west on the right. The sun and the
+  // moon are drawn only in the two upper panes, where neither the cat nor the
+  // house covers them: azimuth 60..180 fills the left pane, 180..300 the right
+  // one (the body crosses the mullion at due south), altitude 0..65 goes from
+  // the transom up to the top rail. Below 0 it sinks behind the transom.
+  // Pane edges follow the glass, which rises to the right by .245 per px.
+  var SKY_PANES = [{x0: 70, x1: 146, a0: 60, a1: 180, top: 114.8, rail: 223.8, base: 50},
+    {x0: 184, x1: 262, a0: 180, a1: 300, top: 85.1, rail: 194.1, base: 171}];
+  function skyXY(az, alt, r) {
+    var pane = SKY_PANES[az < 180 ? 0 : 1];
+    // The outer ends are not clamped: low in the north-east or north-west the
+    // body slides on under the side frame instead of stopping at its edge
+    var t = (az - pane.a0) / (pane.a1 - pane.a0);
+    t = az < 180 ? Math.min(1, t) : Math.max(0, t);
+    var x = pane.x0 + (pane.x1 - pane.x0) * t;
+    var sx = Math.max(pane.base, Math.min(pane.base + 108, x)) - pane.base;
+    var top = pane.top - .245 * sx + r + 8;
+    var rail = pane.rail - .245 * sx - r - 4;
+    // the winter sun stays low in the pane, a high moon reaches the top rail
+    // Height is counted from one level for both panes, so a lower sun is lower
+    // on screen too, then kept inside the pane: a high moon rides the top rail.
+    var g = alt >= 0 ? Math.min(1, Math.pow(Math.sin(Math.min(90, alt) * RAD) / .906, .7)) : 0;
+    var y = alt >= 0 ? Math.max(top, Math.min(rail, 205 - 135 * g)) : Math.min(rail + r + 5, rail - alt * 3);
+    var fade = smooth(28, 40, az) * (1 - smooth(320, 332, az));
+    return [x, y, fade];
+  }
+
+  function moonPath(f, r) {
+    var rx = Math.abs(1 - 2 * f) * r;
+    return 'M0 ' + (-r) + 'A' + r + ' ' + r + ' 0 0 1 0 ' + r +
+      'A' + rx.toFixed(2) + ' ' + r + ' 0 0 ' + (f < .5 ? 0 : 1) + ' 0 ' + (-r) + 'Z';
+  }
+
+  // Static street, built once. Coordinates are the window image's own
+  // 340x460 viewBox; the glass quad is where the frame image shows through.
+  function buildWindowView() {
+    var rnd = prng(20261223), i, x, y, out = [];
+    var v = function (k) { return 'var(--ws-' + k + ')'; };
+    out.push('<svg class="ny-window-sky is-instant" viewBox="0 0 340 460" fill="none" aria-hidden="true" focusable="false">',
+      '<defs><clipPath id="nyws-glass"><path d="M49 114.5L279 58.4V304.6L49 360.5Z"/></clipPath>',
+      '<linearGradient id="nyws-sky" gradientUnits="userSpaceOnUse" x1="0" y1="56" x2="0" y2="252">',
+      '<stop offset="0" stop-color="' + v('sky-top') + '"/><stop offset=".6" stop-color="' + v('sky-mid') + '"/>',
+      '<stop offset="1" stop-color="' + v('sky-hor') + '"/></linearGradient>',
+      '<radialGradient id="nyws-sunglow"><stop offset="0" stop-color="' + v('sun-glow') + '" stop-opacity=".95"/>',
+      '<stop offset=".32" stop-color="' + v('sun-glow') + '" stop-opacity=".38"/><stop offset="1" stop-color="' + v('sun-glow') + '" stop-opacity="0"/></radialGradient>',
+      '<radialGradient id="nyws-moonglow"><stop offset="0" stop-color="#e8f0ff" stop-opacity=".6"/><stop offset="1" stop-color="#e8f0ff" stop-opacity="0"/></radialGradient>',
+      '<radialGradient id="nyws-warm"><stop offset="0" stop-color="#ffc56b" stop-opacity=".8"/><stop offset="1" stop-color="#ffb04a" stop-opacity="0"/></radialGradient>',
+      '</defs><g clip-path="url(#nyws-glass)">',
+      '<rect x="40" y="50" width="252" height="322" fill="url(#nyws-sky)"/>');
+    var stars = '';
+    for (i = 0; i < 34; i++) {
+      x = 52 + rnd() * 224; y = 64 + rnd() * 150;
+      if (y < 114.78 - .245 * (x - 50) + 4) continue;
+      stars += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (.4 + rnd() * .75).toFixed(2) + '"/>';
+    }
+    out.push('<g class="nyws-stars" fill="#f5f8ff" opacity="' + v('stars') + '">' + stars + '</g>');
+    out.push('<g class="nyws-body nyws-sun" opacity="' + v('sun-o') + '"><circle r="30" fill="url(#nyws-sunglow)" opacity="' + v('sun-glow-o') + '"/>',
+      '<circle r="7.5" fill="' + v('sun') + '"/></g>',
+      '<g class="nyws-body nyws-moon" opacity="' + v('moon-o') + '"><circle r="22" fill="url(#nyws-moonglow)" opacity="' + v('moon-glow-o') + '"/>',
+      '<g class="nyws-moon-disk"><circle r="7.2" fill="' + v('moon-dark') + '" opacity=".5"/><path class="nyws-moon-lit" fill="' + v('moon') + '" d="M0 -7.2Z"/></g></g>');
+    // Far hills and the forest edge on the horizon (y 252). The horizon is
+    // level: the view is far away, only the glass is on the receding wall.
+    out.push('<path d="M38 244Q100 238.5 160 242.5T292 239.5V258H38Z" fill="' + v('far2') + '"/>');
+    var fd = 'M38 253', fx = 38;
+    while (fx < 292) {
+      var fw = 3.6 + rnd() * 4.6, fh = 3 + rnd() * 7;
+      fd += 'L' + (fx + fw * .5).toFixed(1) + ' ' + (252 - fh).toFixed(1) + 'L' + (fx + fw).toFixed(1) + ' ' + (252.6 - rnd() * 1.6).toFixed(1);
+      fx += fw * (.62 + rnd() * .3);
+    }
+    out.push('<path d="' + fd + 'L292 258L38 258Z" fill="' + v('far') + '"/>');
+    // snow field and a soft band at the horizon
+    out.push('<path d="M38 252Q120 248.5 190 251.5T292 249.5V372H38Z" fill="' + v('snow') + '"/>',
+      '<path d="M38 252Q120 248.5 190 251.5T292 249.5V254Q200 258 120 254T38 257.5Z" fill="' + v('snow-shade') + '" opacity=".45"/>');
+    // small church far away, between the mullion and the izba
+    out.push('<g transform="translate(187 252) scale(.86) translate(-187 -252)">',
+      '<rect x="181" y="238" width="12" height="14" fill="' + v('church') + '"/>',
+      '<path d="M179.8 239L187 233.4L194.2 239Z" fill="' + v('roof-shade') + '"/>',
+      '<rect x="184.8" y="227.4" width="4.4" height="7" fill="' + v('church') + '"/>',
+      '<path d="M187 219.6C190 222 191.6 224 190.6 226.4C190 227.7 188.6 228.2 187 228.2C185.4 228.2 184 227.7 183.4 226.4C182.4 224 184 222 187 219.6Z" fill="' + v('dome') + '"/>',
+      '<path d="M187 214.6V219.8M185.5 216.4H188.5" stroke="' + v('dome') + '" stroke-width=".75"/>',
+      '<path d="M187 242.5V249" stroke="' + v('wall-line') + '" stroke-width="1.6" opacity=".55"/>', '</g>');
+    // a far house left of the cat, its window lights up in the evening
+    out.push('<rect x="54" y="251" width="19" height="10" fill="' + v('wall2') + '"/>',
+      '<path d="M54 254.5H73M54 258H73" stroke="' + v('wall-line') + '" stroke-width=".5" opacity=".45"/>',
+      '<path d="M51.5 252L63.5 243.4L75.5 252Z" fill="' + v('roof') + '"/>',
+      '<path d="M63.5 243.4L75.5 252L73.6 252.8L63.5 245.6Z" fill="' + v('roof-shade') + '"/>',
+      '<circle cx="63.5" cy="256" r="8" fill="url(#nyws-warm)" opacity="' + v('far-win-o') + '"/>',
+      '<rect x="61" y="253.6" width="5" height="4.6" fill="' + v('far-win') + '" stroke="' + v('trim') + '" stroke-width=".8"/>',
+      '<path d="M50 261.5Q62 257.5 78 260.5V266H50Z" fill="' + v('snow') + '"/>');
+    // the izba: smoke, chimney, snowy roof, carved gable boards, log walls,
+    // two windows with carved frames (nalichniki) and shutters
+    out.push('<path d="M222.5 236C219.5 229 225 224 221 216.5C217.5 210 222 203 217 195.5" stroke="' + v('smoke') + '" stroke-width="3.2" stroke-linecap="round" opacity=".5"/>',
+      '<path d="M221 222C215 216.5 219.5 208 213.5 200.5" stroke="' + v('smoke') + '" stroke-width="2" stroke-linecap="round" opacity=".3"/>',
+      '<rect x="219.6" y="236.5" width="5.8" height="14" fill="' + v('brick') + '"/>',
+      '<path d="M218.8 237.4Q222.5 233.6 226.2 237.4Z" fill="' + v('roof') + '"/>',
+      '<path d="M211 268L235 240.5L259 268Z" fill="' + v('wall') + '"/>',
+      '<path d="M222 268V255.6M229 268V247.6M241 268V247.6M248 268V255.6" stroke="' + v('wall-line') + '" stroke-width=".55" opacity=".45"/>',
+      '<circle cx="235" cy="257" r="9" fill="url(#nyws-warm)" opacity="' + v('win-o') + '"/>',
+      '<path d="M231.6 260.5V256.4Q235 251.6 238.4 256.4V260.5Z" fill="' + v('win') + '" stroke="' + v('trim') + '" stroke-width="1.1"/>',
+      '<path d="M233.6 241.5H236.4V252.4L235 254.4L233.6 252.4Z" fill="' + v('trim') + '"/>',
+      '<path d="M235 240.4L206.5 271M235 240.4L263.5 271" stroke="' + v('trim') + '" stroke-width="1.5"/>',
+      '<path d="M235 234L200.6 270.4L205.6 272.2L235 240.4Z" fill="' + v('roof') + '"/>',
+      '<path d="M235 234L269.4 270.4L264.4 272.2L235 240.4Z" fill="' + v('roof-shade') + '"/>',
+      '<path d="M210 260.6q1.4 3 2.8 .2M216.6 253.6q1.4 3 2.8 .2M250.6 253.6q1.4 3 2.8 .2M257.2 260.6q1.4 3 2.8 .2" stroke="' + v('trim') + '" stroke-width="1"/>',
+      '<rect x="208" y="268" width="54" height="32" fill="' + v('wall') + '"/>');
+    var logs = '', ends = '';
+    for (y = 272.5; y < 300; y += 4.6) {
+      logs += 'M208 ' + y.toFixed(1) + 'H262';
+      ends += '<circle cx="206.8" cy="' + (y - 2.3).toFixed(1) + '" r="2"/><circle cx="263.2" cy="' + (y - 2.3).toFixed(1) + '" r="2"/>';
+    }
+    out.push('<path d="' + logs + '" stroke="' + v('wall-line') + '" stroke-width=".6" opacity=".5"/>',
+      '<g fill="' + v('wall') + '" stroke="' + v('wall-line') + '" stroke-width=".5">' + ends + '</g>');
+    [222, 248].forEach(function (cx) {
+      // the left window goes dark at eleven, the right one stays lit
+      var w = cx === 222 ? 'late-win' : 'win';
+      out.push('<circle cx="' + cx + '" cy="284" r="13" fill="url(#nyws-warm)" opacity="' + v(w + '-o') + '"/>',
+        '<rect x="' + (cx - 10.6) + '" y="277.4" width="3.6" height="14" fill="' + v('shutter') + '"/>',
+        '<rect x="' + (cx + 7) + '" y="277.4" width="3.6" height="14" fill="' + v('shutter') + '"/>',
+        '<rect x="' + (cx - 5.4) + '" y="277.6" width="10.8" height="13.6" fill="' + v(w) + '"/>',
+        '<path d="M' + cx + ' 277.6V291.2M' + (cx - 5.4) + ' 283.6H' + (cx + 5.4) + '" stroke="' + v('trim') + '" stroke-width=".9"/>',
+        '<rect x="' + (cx - 6.4) + '" y="276.8" width="12.8" height="15.2" stroke="' + v('trim') + '" stroke-width="1.4"/>',
+        '<path d="M' + (cx - 8.4) + ' 276.8L' + cx + ' 270.2L' + (cx + 8.4) + ' 276.8Z" fill="' + v('trim') + '"/>',
+        '<circle cx="' + cx + '" cy="274.4" r="1.1" fill="' + v('shutter') + '"/>',
+        '<path d="M' + (cx - 8.4) + ' 292.2H' + (cx + 8.4) + 'M' + (cx - 6) + ' 294.4q1.5 1.8 3 0q1.5 1.8 3 0q1.5 1.8 3 0q1.5 1.8 3 0" stroke="' + v('trim') + '" stroke-width="1.2"/>');
+    });
+    out.push('<path d="M200 301Q218 295.5 236 299T272 297V310H200Z" fill="' + v('snow') + '"/>',
+      '<ellipse cx="222" cy="303.5" rx="12" ry="2.8" fill="url(#nyws-warm)" opacity="' + v('late-win-o') + '"/>',
+      '<ellipse cx="248" cy="303.5" rx="12" ry="2.8" fill="url(#nyws-warm)" opacity="' + v('pool-o') + '"/>');
+    // picket fence in front of the izba, a gate gap, snow on the posts
+    var pickets = '', caps = '';
+    for (x = 196; x < 280; x += 4.6) {
+      if (x > 230 && x < 240) continue;
+      pickets += 'M' + x.toFixed(1) + ' 314V303.2l1.2 -2l1.2 2V314Z';
+      caps += '<circle cx="' + (x + 1.2).toFixed(1) + '" cy="301.6" r="1.15"/>';
+    }
+    out.push('<path d="M196 305.6H231M240 305.6H280M196 310H231M240 310H280" stroke="' + v('wood') + '" stroke-width="1"/>',
+      '<path d="' + pickets + '" fill="' + v('wood') + '"/>',
+      '<g fill="' + v('snow') + '">' + caps + '</g>',
+      '<path d="M171 315Q205 308.5 236 312.5T292 307V372H171Z" fill="' + v('snow') + '"/>',
+      '<path d="M171 315Q205 308.5 236 312.5T292 307" stroke="' + v('snow-shade') + '" stroke-width="1.2" opacity=".5"/>');
+    var flakes = '';
+    for (i = 0; i < 26; i++) {
+      x = 52 + rnd() * 224; y = 70 + rnd() * 270;
+      flakes += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (.55 + rnd() * .8).toFixed(2) + '"/>';
+    }
+    out.push('<g fill="#ffffff" opacity=".7">' + flakes + '</g>', '</g></svg>');
+    return out.join('');
+  }
+
+  function currentTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  }
+
+  function v1(pal, lit) { return mixHex(mixHex(pal[1], '#5f7488', .5), '#ffc46a', lit); }
+
+  function paintWindowView(view, theme) {
+    if (!view) return;
+    var now = skyClock ? skyClock.getTime() : Date.now();
+    var slot = Math.floor(now / SKY_STEP) * SKY_STEP;
+    scheduleSkyTick(slot);
+    var key = slot + ':' + theme;
+    if (view.dataset.key === key) return;
+    var first = !view.dataset.key;
+    view.dataset.key = key;
+    var place = skyPlace(), st = skyState(new Date(slot), place);
+    var sunAlt = st.sun.alt, moonAlt = st.moon.alt;
+    // the moon lights the street only once the twilight is gone
+    var moonlit = (1 - smooth(-16, -8, sunAlt)) * st.frac * smooth(-1, 12, moonAlt);
+    var pal = mixPal(skyPalette(sunAlt), SKY_PAL.moonlit, moonlit * .75);
+    // dark theme: the whole view a notch dimmer, warm lights stay as they are
+    // low sun: a pinker horizon in the morning, a golden one in the afternoon
+    var low = (1 - smooth(4, 12, sunAlt)) * smooth(-4, 0, sunAlt);
+    if (low > 0) pal[2] = mixHex(pal[2], st.sun.az < 180 ? '#efb2b6' : '#f8bf72', .4 * low);
+    if (theme === 'dark') pal = pal.map(function (c) { return mixHex(c, '#0b1222', .17); });
+    var set = function (k, val) { view.style.setProperty('--ws-' + k, val); };
+    for (var i = 0; i < SKY_VARS.length; i++) set(SKY_VARS[i], pal[i]);
+    var high = smooth(0, 14, sunAlt), night = 1 - smooth(-4, 6, sunAlt), lit = 1 - smooth(-2, 6, sunAlt);
+    set('stars', ((1 - smooth(-14, -6, sunAlt)) * (1 - .4 * moonlit)).toFixed(3));
+    var sp = skyXY(st.sun.az, sunAlt, 7.5), mp = skyXY(st.moon.az, moonAlt, 7.2);
+    set('sun-o', (smooth(-1.2, .8, sunAlt) * sp[2]).toFixed(3));
+    set('sun', mixHex('#ffb46e', '#fff6dc', high));
+    set('sun-glow', mixHex('#ff9150', '#fff1c4', high));
+    set('sun-glow-o', (.5 + .35 * (1 - high)).toFixed(3));
+    set('moon-o', (smooth(-2, .5, moonAlt) * (.42 + .58 * night) * mp[2]).toFixed(3));
+    set('moon', mixHex('#eef2f7', '#fbf5e2', night));
+    set('moon-dark', mixHex(pal[0], '#56688e', .35));
+    set('moon-glow-o', ((1 - smooth(-6, 2, sunAlt)) * st.frac * .9).toFixed(3));
+    set('win', mixHex(mixHex(pal[1], '#5f7488', .5), '#ffc46a', lit));
+    set('win-o', lit.toFixed(3));
+    set('pool-o', (lit * .75).toFixed(3));
+    // the far neighbours go to bed at eleven and get up at six
+    var hour = new Date(slot).getHours(), farOn = hour >= 6 && hour < 23;
+    set('far-win', farOn ? mixHex(mixHex(pal[1], '#5f7488', .5), '#ffc46a', lit) : mixHex(pal[1], '#5f7488', .5));
+    set('far-win-o', (farOn ? lit : 0).toFixed(3));
+    set('late-win', farOn ? v1(pal, lit) : mixHex(pal[1], '#5f7488', .5));
+    set('late-win-o', (farOn ? lit : 0).toFixed(3));
+    view.querySelector('.nyws-sun').style.transform = 'translate(' + sp[0].toFixed(1) + 'px,' + sp[1].toFixed(1) + 'px)';
+    view.querySelector('.nyws-moon').style.transform = 'translate(' + mp[0].toFixed(1) + 'px,' + mp[1].toFixed(1) + 'px)';
+    // lit side drawn toward +x, then turned to the bright limb's real direction
+    var rot = Math.atan2(-Math.cos(st.limb), -Math.sin(st.limb)) / RAD;
+    view.querySelector('.nyws-moon-disk').setAttribute('transform', 'rotate(' + rot.toFixed(1) + ')');
+    view.querySelector('.nyws-moon-lit').setAttribute('d', moonPath(st.frac, 7.2));
+    var ds = view.dataset;
+    ds.slot = new Date(slot).toISOString();
+    ds.place = place.tz + ' ' + place.lat + ',' + place.lng;
+    ds.sunAlt = sunAlt.toFixed(2); ds.sunAz = st.sun.az.toFixed(2);
+    ds.moonAlt = moonAlt.toFixed(2); ds.moonAz = st.moon.az.toFixed(2);
+    ds.moonFrac = st.frac.toFixed(4); ds.moonPhase = st.phase.toFixed(4); ds.moonRot = rot.toFixed(1);
+    if (first) {
+      view.classList.add('is-instant');
+      window.requestAnimationFrame(function () {
+        window.requestAnimationFrame(function () { view.classList.remove('is-instant'); });
+      });
+    }
+  }
+
+  function scheduleSkyTick(slot) {
+    if (skyClock) { if (skyTimer) { clearTimeout(skyTimer); skyTimer = 0; } return; }
+    if (skyTimer && skyTimerSlot === slot) return;
+    if (skyTimer) clearTimeout(skyTimer);
+    skyTimerSlot = slot;
+    skyTimer = setTimeout(function () {
+      skyTimer = 0;
+      if (!blocked()) paintWindowView(document.querySelector('.ny-window-sky'), currentTheme());
+    }, Math.max(1000, slot + SKY_STEP - Date.now() + 400));
   }
 
   // A winter window on the left wall faces the cold sidebar. The rug and
@@ -676,6 +1106,8 @@
       layer = document.createElement('div');
       layer.className = 'ny-chat-window';
       layer.setAttribute('aria-hidden', 'true');
+      // street and sky first, the frame image with its clear glass on top
+      layer.insertAdjacentHTML('beforeend', buildWindowView());
       var img = document.createElement('img');
       img.className = 'ny-window-art';
       img.alt = '';
@@ -688,9 +1120,10 @@
     if (layer.parentElement !== host) host.appendChild(layer);
     var theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
     if (layer.dataset.theme !== theme) {
-      layer.firstElementChild.src = '/static/img/newyear-window.svg?v=20261223-paper1#' + theme;
+      layer.querySelector('.ny-window-art').src = '/static/img/newyear-window.svg?v=20261223-village1#' + theme;
       layer.dataset.theme = theme;
     }
+    paintWindowView(layer.querySelector('.ny-window-sky'), theme);
     layer.style.width = width.toFixed(2) + 'px';
     layer.style.height = height.toFixed(2) + 'px';
     layer.style.top = Math.max(90, r.height * .17).toFixed(2) + 'px';
@@ -728,6 +1161,9 @@
     var h = sidebar.clientHeight;
     if (h < 240) { layer.style.display = 'none'; return; }
     layer.style.display = '';
+    // Same height, same flakes: rebuilding would restart every fall.
+    if (layer.dataset.h === String(h) && layer.firstChild) return;
+    layer.dataset.h = String(h);
 
     while (layer.firstChild) layer.removeChild(layer.firstChild);
     var rnd = prng(20261231);
@@ -737,7 +1173,10 @@
       var flake = document.createElement('i');
       flake.className = 'ny-flake';
       flake.setAttribute('aria-hidden', 'true');
-      flake.style.left = (3 + rnd() * 88).toFixed(1) + '%';
+      // The layer stops 14px short of the edge (CSS), so the resize handle
+      // strip and the garland along it stay free; 2-82% keeps the flake and its
+      // drift inside the layer instead of clipping it at that line.
+      flake.style.left = (2 + rnd() * 80).toFixed(1) + '%';
       flake.style.setProperty('--ny-size', size.toFixed(1) + 'px');
       flake.style.setProperty('--ny-span', (h + 24) + 'px');
       flake.style.setProperty('--ny-dur', (11 + rnd() * 9).toFixed(1) + 's');
@@ -890,8 +1329,54 @@
     });
   }
 
+  // Garland and caps are outside the sidebar, so they must change in the same
+  // painted frame as it. Observer callbacks run before paint, so they render
+  // the light layers directly; the heavy room/tree work stays on rAF.
+  function renderSidebarDecor() {
+    if (blocked()) return;
+    renderEdge();
+    renderCaps();
+  }
+
+  // Transitions (phone drawer slide, animated width) move the sidebar for
+  // several frames. rAF callbacks read this frame's transition value, so the
+  // layers keep up frame by frame; the loop stops once the rect is still.
+  function trackSidebar() {
+    trackUntil = performance.now() + 800;
+    if (trackRafId) return;
+    var still = 0, last = '';
+    trackRafId = window.requestAnimationFrame(function step(now) {
+      trackRafId = 0;
+      if (blocked()) return;
+      renderSidebarDecor();
+      var sb = document.querySelector('.sidebar');
+      var r = sb ? sb.getBoundingClientRect() : null;
+      var sig = r ? [r.left, r.width, getComputedStyle(sb).opacity].join(':') : '';
+      still = sig === last ? still + 1 : 0;
+      last = sig;
+      if (now < trackUntil && still < 4) trackRafId = window.requestAnimationFrame(step);
+      else schedule();
+    });
+  }
+
+  function onSidebarChange() {
+    renderSidebarDecor();
+    trackSidebar();
+    schedule();
+  }
+
+  function onSidebarTransition(e) {
+    if (e.target === e.currentTarget) trackSidebar();
+  }
+
+  function onResize() {
+    renderSidebarDecor();
+    schedule();
+  }
+
   function mount() {
     if (ro) ro.disconnect();
+    if (layoutObserver) layoutObserver.disconnect();
     if (messagesObserver) messagesObserver.disconnect();
     if (sidebarObserver) sidebarObserver.disconnect();
     if (inputObserver) inputObserver.disconnect();
@@ -907,7 +1392,7 @@
     treeThemeObserver.observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
     var sidebar = document.querySelector('.sidebar');
     if (window.ResizeObserver) {
-      ro = new ResizeObserver(schedule);
+      ro = new ResizeObserver(onResize);
       if (sidebar) ro.observe(sidebar);
       var btn = document.getElementById('new-chat-btn');
       if (btn) ro.observe(btn);
@@ -922,10 +1407,18 @@
     }
     if (sidebar) {
       // мобильная шторка открывается классом .open (transform), размер не меняется
-      sidebarObserver=new MutationObserver(schedule);
+      sidebarObserver=new MutationObserver(onSidebarChange);
       sidebarObserver.observe(sidebar, {attributes:true, attributeFilter:['class', 'style']});
-      // шторка едет transition'ом 250 мс: класс уже сменился, а прямоугольник ещё нет
+      // шторка едет transition'ом 250 мс: класс уже сменился, а прямоугольник ещё
+      // нет, поэтому гирлянду и шапки ведёт trackSidebar кадр за кадром
+      sidebar.addEventListener('transitionrun', onSidebarTransition);
       sidebar.addEventListener('transitionend', schedule);
+    }
+    // Desktop collapse toggles .sidebar-collapsed on .chat-layout, not on the sidebar.
+    var layoutEl = document.querySelector('.chat-layout');
+    if (layoutEl) {
+      layoutObserver = new MutationObserver(onSidebarChange);
+      layoutObserver.observe(layoutEl, {attributes:true, attributeFilter:['class']});
     }
     // Composer rebuilds affect the tree mask; the room stays on the floor.
     var inputHost=document.querySelector('#view-agent .message-input-container');
@@ -952,16 +1445,19 @@
 
   function unmount() {
     if (greetingTimer) { clearTimeout(greetingTimer); greetingTimer = 0; }
+    if (skyTimer) { clearTimeout(skyTimer); skyTimer = 0; }
     document.removeEventListener('visibilitychange', resumeGreeting);
     window.removeEventListener('focus', updateGreeting);
     if (ro) { ro.disconnect(); ro=null; }
     if (messagesObserver) { messagesObserver.disconnect(); messagesObserver=null; }
     if (sidebarObserver) { sidebarObserver.disconnect(); sidebarObserver=null; }
+    if (layoutObserver) { layoutObserver.disconnect(); layoutObserver=null; }
+    if (trackRafId) { cancelAnimationFrame(trackRafId); trackRafId=0; }
     if (inputObserver) { inputObserver.disconnect(); inputObserver=null; }
     if (treeThemeObserver) { treeThemeObserver.disconnect(); treeThemeObserver=null; }
     window.removeEventListener('scroll', scheduleCaps, true);
     var sb = document.querySelector('.sidebar');
-    if (sb) sb.removeEventListener('transitionend', schedule);
+    if (sb) { sb.removeEventListener('transitionend', schedule); sb.removeEventListener('transitionrun', onSidebarTransition); }
     window.removeEventListener('resize', schedule);
     if (rafId) { cancelAnimationFrame(rafId); rafId=0; }
     if (capRafId) { cancelAnimationFrame(capRafId); capRafId=0; }
@@ -978,7 +1474,17 @@
   window.NewYearUI = {
     enable: function () { document.documentElement.removeAttribute('data-ny-off'); mount(); },
     disable: function () { document.documentElement.setAttribute('data-ny-off', '1'); unmount(); },
-    refresh: function () { if (!blocked()) { unmount(); mount(); } }
+    refresh: function () { if (!blocked()) { unmount(); mount(); } },
+    // Stand/QA: show the window view at a fixed moment (Date, ISO string or
+    // ms); null returns to the browser clock. Returns the computed sky state.
+    sky: function (when) {
+      skyClock = when == null ? null : new Date(when);
+      var view = document.querySelector('.ny-window-sky');
+      if (!view) return null;
+      delete view.dataset.key;
+      paintWindowView(view, currentTheme());
+      return Object.assign({}, view.dataset);
+    }
   };
 
   function init() {

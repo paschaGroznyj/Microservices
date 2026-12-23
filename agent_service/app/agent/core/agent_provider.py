@@ -20,10 +20,11 @@ except ImportError:  # pragma: no cover
 from .reasoning_openai import ChatOpenAIWithReasoning as ChatOpenAI
 
 try:
-    from langchain_anthropic import ChatAnthropic
+    from .timeout_anthropic import ChatAnthropicWithTimeout as ChatAnthropic
 except ImportError:  # pragma: no cover - fallback if package is loaded lazily
     ChatAnthropic = None  # type: ignore[assignment]
 
+from .llm_timeout import request_timeout_seconds
 from .config import CLOUD_LLM_ACCESS_KEY, ROUTER_API_KEY, ROUTER_API_BASE_URL
 
 DEFAULT_MODELS_CONFIG_PATH = Path(__file__).with_name("models_config.yaml")
@@ -233,15 +234,19 @@ def build_llm_from_spec(spec: ModelSpec, api_key: str | None = None, reasoning_l
     """
     api_key = api_key or CLOUD_LLM_ACCESS_KEY
     level = _norm_level(spec, reasoning_level)
+    timeout = request_timeout_seconds()
     if spec.provider == "anthropic":
         cls = ChatAnthropic
         if cls is None:
-            from langchain_anthropic import ChatAnthropic as cls  # type: ignore[no-redef]
+            from .timeout_anthropic import ChatAnthropicWithTimeout as cls  # type: ignore[no-redef]
         kwargs: dict[str, Any] = {
             "model": spec.model,
             "anthropic_api_key": api_key,
             "anthropic_api_url": spec.base_url,
             "max_tokens_to_sample": spec.max_tokens,
+            "timeout": timeout,
+            "llm_request_timeout_seconds": timeout,
+            "max_retries": 0,
         }
         # effort в YAML — уровень по умолчанию; в thinking его API не принимает,
         # поэтому в блок thinking он не идёт, а едет в output_config.effort.
@@ -279,6 +284,9 @@ def build_llm_from_spec(spec: ModelSpec, api_key: str | None = None, reasoning_l
         base_url=spec.base_url,
         api_key=api_key,
         max_tokens=spec.max_tokens,
+        timeout=timeout,
+        llm_request_timeout_seconds=timeout,
+        max_retries=0,
         # без stream_usage astream не присылает usage -> в логах [tokens] нули
         stream_usage=True,
         model_kwargs=model_kwargs,

@@ -188,8 +188,21 @@ async def some_route(request: Request):
 # /internal/bot_message СНАРУЖИ больше не нужны (их дёргал старый gateway для
 # push в WS). Оставляем bot_status/bot_message как безопасные no-op заглушки
 # на случай, если кто-то по ошибке настроит обратный адрес на sigma — они
-# просто вернут ok и ничего не сломают. bot_stream удалён совсем (стриминга нет).
+# просто вернут ok и ничего не сломают. bot_stream ниже обновляет только lease;
+# контент и статусы по HTTP по-прежнему не доставляются.
 # ─────────────────────────────────────────────────────────────────────────
+
+class BotActivity(BaseModel):
+    chat_id: str
+    request_id: str
+
+
+@app.post("/internal/bot_stream")
+async def bot_stream(payload: BotActivity):
+    """Lease-only activity; Sigma content is still delivered through Redis SSE."""
+    await run_status.heartbeat(payload.chat_id, payload.request_id)
+    return {"ok": True}
+
 
 @app.post("/internal/bot_status")
 async def bot_status(payload: BotStatus):

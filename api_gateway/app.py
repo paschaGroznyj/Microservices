@@ -239,6 +239,8 @@ async def bot_status(payload: BotStatus):
         logger.warning(f"Неизвестный request_id: {payload.request_id}")
         raise HTTPException(status_code=404, detail="request_id not found")
 
+    await run_status.heartbeat(chat_id, payload.request_id)
+
     logger.info(f"Статус агента для chat_id={chat_id}: {payload.status}")
 
     await broadcast(chat_id, {
@@ -257,6 +259,8 @@ async def bot_stream(payload: BotStream):
     if not chat_id:
         logger.warning(f"[stream] Неизвестный request_id: {payload.request_id}")
         raise HTTPException(status_code=404, detail="request_id not found")
+
+    await run_status.heartbeat(chat_id, payload.request_id)
 
     # FlowMap: отдельный тип сообщения, без chunk (фронт не создаёт пузырь)
     # и мимо reasoning-state (лишний Redis на каждый тул не нужен).

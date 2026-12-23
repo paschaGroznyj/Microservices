@@ -143,18 +143,133 @@
 .ny-cap { position: absolute; }
 .ny-cap[hidden] { display: none; }
 .ny-cap svg { display: block; overflow: visible; }
-.ny-cap-pile { fill: #f4f8fc; }
-.ny-cap-shade { opacity: 1; }
-.ny-cap-spark { fill: #9cc3e2; animation: ny-cap-twinkle 3.4s ease-in-out infinite; }
-.ny-cap-flake { fill: #9cc3e2; fill-opacity: .8; }
-[data-theme="dark"] .ny-cap-pile { fill: #dfe8f2; }
-[data-theme="dark"] .ny-cap-shade { opacity: 1; }
-[data-theme="dark"] .ny-cap-spark { fill: #f4fbff; }
-[data-theme="dark"] .ny-cap-flake { fill: #eaf4ff; }
-@keyframes ny-cap-twinkle {
-  0%, 100% { opacity: .25; }
-  50%      { opacity: 1; }
+.ny-cap-pile {
+  fill: #fcfcfa;
+  stroke: none;
+  filter: drop-shadow(0 .6px .6px rgba(30, 28, 24, .12));
 }
-@media (prefers-reduced-motion: reduce) {
-  .ny-cap-spark { animation: none; opacity: .8; }
+[data-theme="dark"] .ny-cap-pile {
+  fill: #f9f9f6;
+  filter: drop-shadow(0 .6px .7px rgba(0, 0, 0, .2));
+}
+
+/* ── линейная ботаническая иллюстрация у правого края чата ─────────
+   Абсолютный фон на нижней кромке активного чата, позади ввода и сообщений.
+   Палитра и reduced-motion находятся внутри самостоятельного SVG-ресурса. */
+.ny-tree-host { position: relative; isolation: isolate; }
+.ny-chat-tree {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  contain: layout paint;
+}
+.ny-chat-tree[hidden] { display: none; }
+.ny-tree-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ny-tree-lights {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* The window is on the left wall, toward the cold sidebar. Every decorative
+   layer remains behind real chat content and transparent to hit testing. */
+.ny-chat-window {
+  position: absolute;
+  left: 14px;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  contain: layout paint;
+}
+.ny-chat-window[hidden] { display: none; }
+.ny-window-art { display: block; width: 100%; height: 100%; pointer-events: none; }
+
+/* The approved woven floor plane, behind the window and fir. */
+.ny-chat-rug {
+  position: absolute;
+  bottom: 0;
+  z-index: -2;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  contain: layout paint;
+}
+.ny-chat-rug[hidden] { display: none; }
+.ny-rug-art { display: block; width: 100%; height: 100%; pointer-events: none; }
+
+/* Фоновый объем новогодней комнаты: стены в перспективе, плинтус, бра и освещение */
+.ny-chat-room {
+  position: absolute;
+  inset: 0;
+  z-index: -3;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  contain: layout paint;
+}
+.ny-chat-room[hidden] { display: none; }
+.ny-chat-room svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Деликатная плашка под строку статуса над ковром */
+.mm-sline {
+  position: relative;
+  z-index: 2;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--surface, #1e2024) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border, #333) 50%, transparent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  border-radius: 999px;
+  padding: 2px 10px;
+  width: fit-content;
+  margin: 6px auto 0;
+}
+
+/* Ответы агента поверх комнаты: полупрозрачное облако с углами как у
+   сообщений пользователя, острый угол со стороны агента (снизу слева).
+   Края облака совпадают с колонкой облаков пользователя (отступ 24px).
+   Только пока комната видна (класс ставит renderRoom). Без backdrop-filter:
+   десятки размытых слоёв в длинной ленте заметно тормозят прокрутку,
+   поэтому заливка плотная. */
+.ny-room-on .agent-message {
+  width: calc(100% - 48px);
+  max-width: 672px;
+  padding: 14px 20px 8px;
+  border-radius: 20px 20px 20px 4px;
+  background: rgba(255, 255, 255, 0.93);
+  border: 1px solid rgba(70, 50, 30, 0.1);
+  box-shadow: 0 1px 2px rgba(60, 40, 20, 0.05), 0 4px 16px rgba(60, 40, 20, 0.07);
+}
+[data-theme="dark"] .ny-room-on .agent-message {
+  background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)), rgba(16, 16, 18, 0.82);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 4px 16px rgba(0, 0, 0, 0.32);
+}
+.ny-room-on .agent-message:empty,
+[data-theme="dark"] .ny-room-on .agent-message:empty {
+  padding: 0 24px;
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
 }

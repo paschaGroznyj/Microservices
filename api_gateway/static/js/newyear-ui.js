@@ -30,10 +30,7 @@
   // ── снежные шапки на верхних кромках ───────────────────────────
   // sel — селектор цели, key — имя слоя, ch — высота шапки (px),
   // inset — на сколько отступить от краёв (скруглённые углы).
-  var CAP_TARGETS = [
-    {sel: '.profile-section', key: 'profile', ch: 6, inset: 4, seed: 11},
-    {sel: '#new-chat-btn', key: 'newchat', ch: 5, inset: 2, seed: 23}
-  ];
+  var CAP_TARGETS = []; // Interactive snow owns the profile edge; no new-chat cap.
   var CAP_BELOW = 5;               // место для концов, спускающихся по скруглениям
   var rafId = 0;
   var capRafId = 0;
@@ -1271,43 +1268,9 @@
   }
 
   function renderSnow() {
-    var sidebar = document.querySelector('.sidebar');
-    if (!sidebar) return;
-    var layer = sidebar.querySelector('.ny-layer--snow');
-    if (!layer) {
-      layer = document.createElement('div');
-      layer.className = 'ny-layer ny-layer--snow';
-      layer.setAttribute('aria-hidden', 'true');
-      sidebar.appendChild(layer);
-    }
-    var h = sidebar.clientHeight;
-    if (h < 240) { layer.style.display = 'none'; return; }
-    layer.style.display = '';
-    // Same height, same flakes: rebuilding would restart every fall.
-    if (layer.dataset.h === String(h) && layer.firstChild) return;
-    layer.dataset.h = String(h);
-
-    while (layer.firstChild) layer.removeChild(layer.firstChild);
-    var rnd = prng(20261231);
-    var count = h > 700 ? 10 : 7;
-    for (var i = 0; i < count; i++) {
-      var size = 9 + rnd() * 7;
-      var flake = document.createElement('i');
-      flake.className = 'ny-flake';
-      flake.setAttribute('aria-hidden', 'true');
-      // The layer stops 14px short of the edge (CSS), so the resize handle
-      // strip and the garland along it stay free; 2-82% keeps the flake and its
-      // drift inside the layer instead of clipping it at that line.
-      flake.style.left = (2 + rnd() * 80).toFixed(1) + '%';
-      flake.style.setProperty('--ny-size', size.toFixed(1) + 'px');
-      flake.style.setProperty('--ny-span', (h + 24) + 'px');
-      flake.style.setProperty('--ny-dur', (11 + rnd() * 9).toFixed(1) + 's');
-      flake.style.setProperty('--ny-delay', (-rnd() * 18).toFixed(1) + 's');
-      flake.style.setProperty('--ny-drift', ((rnd() * 2 - 1) * 16).toFixed(0) + 'px');
-      flake.style.setProperty('--ny-spin', (9 + rnd() * 12).toFixed(1) + 's');
-      flake.style.setProperty('--ny-o', (0.26 + rnd() * 0.24).toFixed(2));
-      layer.appendChild(flake);
-    }
+    // The captured canvas renderer in start-snow.js owns sidebar snowfall.
+    var old = document.querySelector('.sidebar .ny-layer--snow');
+    if (old) old.remove();
   }
 
   // Бумажные флажки на провисающем шнуре, как на референсе.

@@ -369,7 +369,10 @@
       case "swatch":
         if (spec.color) sec.style.setProperty("--sw", spec.color);
         sec.setAttribute("data-sw", spec.color || "");
-        return el("div", "yr-swatch");
+        var swatch = el("div", "yr-swatch");
+        swatch.setAttribute("role", "img");
+        swatch.setAttribute("aria-label", "Цвет интерфейса " + (spec.color || "").toUpperCase());
+        return swatch;
     }
     return null;
   }
@@ -607,6 +610,174 @@
 
   function access() { return accessState ? Promise.resolve(accessState) : checkAccess(); }
 
+
+  /* ── живой перелив фона (WebGL) ──
+     Узор по мотивам героя monopo.vn: шум поворачивает поле синусных полос,
+     полосы плывут и сливаются, как масло на воде. Цвета — те же --yr-b1..b4,
+     что у CSS-пятен, поэтому смена тона слайда и светлая тема работают как раньше
+     (@property плавно ведёт --yr-c*, мы просто читаем результат).
+     Рисуем в половинном разрешении: узор мягкий, апскейл не виден, кадр дешёвый.
+     Нет WebGL — остаются CSS-пятна; reduce motion — один неподвижный кадр. */
+  var LIQ_FS = [
+    "precision mediump float;",
+    "uniform vec2 uRes; uniform float uTime; uniform float uReveal;",
+    "uniform vec3 uB1, uB2, uB3, uB4, uBase;",
+    "vec4 m289(vec4 x){return x-floor(x*(1./289.))*289.;}",
+    "vec4 perm(vec4 x){return m289(((x*34.)+1.)*x);}",
+    "float noise(vec3 p){vec3 a=floor(p);vec3 d=p-a;d=d*d*(3.-2.*d);",
+    " vec4 b=a.xxyy+vec4(0.,1.,0.,1.);vec4 k1=perm(b.xyxy);vec4 k2=perm(k1.xyxy+b.zzww);",
+    " vec4 c=k2+a.zzzz;vec4 k3=perm(c);vec4 k4=perm(c+1.);",
+    " vec4 o1=fract(k3*(1./41.));vec4 o2=fract(k4*(1./41.));",
+    " vec4 o3=o2*d.z+o1*(1.-d.z);vec2 o4=o3.yw*d.x+o3.xz*(1.-d.x);",
+    " return o4.y*d.y+o4.x*(1.-d.y);}",
+    "mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}",
+    "float bands(vec2 p,float b){p*=10.;return smoothstep(0.,.5+b*.5,abs(sin(p.x*3.14159)+b*2.)*.5);}",
+    // OKLab: смешение без провала в хаки на стыке тёплого и холодного
+    "vec3 lin(vec3 c){return pow(c,vec3(2.2));}",
+    "vec3 lab(vec3 c){c=lin(c);vec3 l=vec3(dot(c,vec3(.4122,.5363,.0514)),dot(c,vec3(.2119,.6807,.1074)),dot(c,vec3(.0883,.2817,.6300)));",
+    " l=pow(max(l,0.),vec3(1./3.));return vec3(dot(l,vec3(.2105,.7936,-.0041)),dot(l,vec3(1.978,-2.4286,.4506)),dot(l,vec3(.0259,.7828,-.8087)));}",
+    "vec3 rgb(vec3 c){vec3 l=vec3(c.x+.3963*c.y+.2158*c.z,c.x-.1056*c.y-.0639*c.z,c.x-.0895*c.y-1.2915*c.z);l=l*l*l;",
+    " vec3 r=vec3(dot(l,vec3(4.0767,-3.3077,.2310)),dot(l,vec3(-1.2684,2.6098,-.3413)),dot(l,vec3(-.0042,-.7034,1.7076)));",
+    " return pow(clamp(r,0.,1.),vec3(1./2.2));}",
+    "void main(){",
+    " vec2 uv=gl_FragCoord.xy/uRes-.5;",
+    " vec2 st=uv;",
+    " uv*=vec2(uRes.x,uRes.y)/max(uRes.x,uRes.y)*2.;",
+    " float t=uTime;",
+    " float n=noise(vec3(uv*1.8,0.)+t);",
+    " float n2=noise(vec3(uv*1.3+3.1,1.7)-t*.7);",
+    " vec2 p=rot(n*1.25)*uv*.13;",
+    " vec2 q=rot(n2*1.4+.6)*uv*.11;",
+    " float m=smoothstep(.3,.72,noise(vec3(uv*1.15+7.3,.4)+t*.55));",
+    " float base=bands(p,.5), lite=bands(q+vec2(.05,0.),.3), deep=bands(p+vec2(.025,0.),.1);",
+    " float dk=step(dot(uBase,vec3(.3,.59,.11)),.5);",
+    " vec3 L1=lab(uB1),L2=lab(uB2),L3=lab(uB3),L4=lab(uB4),LB=lab(uBase);",
+    " vec3 c=mix(L1,L2,base);",
+    " c=mix(c,L3,clamp(lite-.5,0.,1.)*.55);",
+    " c=mix(c,L4,clamp(deep-mix(.15,.02,dk),0.,1.)*.85);",
+    // тёмная: цвет проступает из почти чёрной глубины тона; светлая: пастель тает в фоне
+    " vec3 floor_=mix(LB,vec3(LB.x*.35,LB.yz*.6),dk);",
+    " c=mix(floor_,c,mix(.65+.35*m,.15+.85*m,dk));",
+    " c.x+=pow(1.-abs(base-.5)*2.,22.)*m*mix(.05,.09,dk);",
+    // раскрытие при открытии: круг из центра, как bgProgress у референса
+    " float r=length(st*vec2(uRes.x/max(uRes.x,uRes.y),uRes.y/max(uRes.x,uRes.y)))*1.6;",
+    " float rv=smoothstep(uReveal*1.25-.25,uReveal*1.25,r);",
+    " c=mix(c,floor_,rv);",
+    " gl_FragColor=vec4(rgb(c),1.);",
+    "}"
+  ].join("\n");
+  var LIQ_VS = "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}";
+  var liqParse = null, liqCache = {};
+  function liqRgb(str) {
+    if (!str) return null;
+    if (liqCache[str]) return liqCache[str];
+    try {
+      if (!liqParse) { var c = document.createElement("canvas"); c.width = c.height = 1; liqParse = c.getContext("2d", { willReadFrequently: true }); }
+      liqParse.clearRect(0, 0, 1, 1);
+      liqParse.fillStyle = "#000"; liqParse.fillStyle = str;
+      liqParse.fillRect(0, 0, 1, 1);
+      var d = liqParse.getImageData(0, 0, 1, 1).data;
+      var v = [d[0] / 255, d[1] / 255, d[2] / 255];
+      liqCache[str] = v;
+      return v;
+    } catch (e) { return null; }
+  }
+  function liquid(bg) {
+    var cv = el("canvas", "yr-gl");
+    cv.setAttribute("aria-hidden", "true");
+    var gl = null;
+    try { gl = cv.getContext("webgl", { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: "low-power" }); } catch (e) { gl = null; }
+    if (!gl) return null;
+    function sh(type, src) {
+      var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    }
+    var vs = sh(gl.VERTEX_SHADER, LIQ_VS), fs = sh(gl.FRAGMENT_SHADER, LIQ_FS);
+    if (!vs || !fs) return null;
+    var pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return null;
+    gl.useProgram(pr);
+    var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    var loc = gl.getAttribLocation(pr, "a"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    var U = {}; ["uRes", "uTime", "uReveal", "uB1", "uB2", "uB3", "uB4", "uBase"].forEach(function (k) { U[k] = gl.getUniformLocation(pr, k); });
+
+    // пробы: computed-цвет CSS-переменных с уже применённым color-mix и темой
+    // тёмная тема: чистые цвета тона (--yr-c*), темноту даёт глубокая полоса в шейдере —
+    // притушенный янтарь (--yr-b*) на тёмном превращается в оливу. Светлая: пастель --yr-b*.
+    var NAMES = ["--yr-c1", "--yr-c2", "--yr-gl3", "--yr-c4", "--yr-b1", "--yr-b2", "--yr-b3", "--yr-b4"];
+    var probes = NAMES.map(function (n) { var i = el("i", "yr-gl__probe"); i.style.backgroundColor = "var(" + n + ")"; bg.appendChild(i); return i; });
+    var cur = null, want = null;
+    function read() {
+      var all = probes.map(function (p) { return liqRgb(getComputedStyle(p).backgroundColor); });
+      var base = liqRgb(getComputedStyle(bg).backgroundColor);
+      var dark = base && (base[0] * .3 + base[1] * .59 + base[2] * .11) < .5;
+      var out = dark ? all.slice(0, 4) : all.slice(4, 8);
+      out.push(base);
+      if (out.some(function (v) { return !v; })) return;
+      want = out;
+      if (!cur) cur = out.map(function (v) { return v.slice(); });
+    }
+    bg.insertBefore(cv, bg.firstChild);
+    bg.classList.add("yr-bg--gl");
+    var w = 0, h = 0, raf = 0, alive = true, last = 0, t = Math.random() * 40, frame = 0;
+    // открытие: 2 с раскрытие из центра (easeInOut, как bgProgress у референса),
+    // поток стартует втрое быстрее и успокаивается
+    var t0 = 0, rev = reduced() ? 1 : 0;
+    function outExpo(x) { return x >= 1 ? 1 : 1 - Math.pow(2, -10 * x); }
+    function inOut(x) { return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; }
+    function size() {
+      var r = bg.getBoundingClientRect();
+      var k = Math.min(window.devicePixelRatio || 1, 2) * 0.5;
+      var nw = Math.max(2, Math.round(r.width * k)), nh = Math.max(2, Math.round(r.height * k));
+      if (nw !== w || nh !== h) { w = cv.width = nw; h = cv.height = nh; gl.viewport(0, 0, w, h); }
+    }
+    function draw() {
+      if (!cur) return;
+      size();
+      gl.uniform2f(U.uRes, w, h);
+      gl.uniform1f(U.uTime, t);
+      gl.uniform1f(U.uReveal, rev);
+      gl.uniform3fv(U.uB1, cur[0]); gl.uniform3fv(U.uB2, cur[1]); gl.uniform3fv(U.uB3, cur[2]); gl.uniform3fv(U.uB4, cur[3]);
+      gl.uniform3fv(U.uBase, cur[4]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    function ease(dt) {
+      if (!cur || !want) return false;
+      var k = 1 - Math.exp(-dt * 4.5), moved = false;
+      for (var i = 0; i < cur.length; i++) for (var j = 0; j < 3; j++) {
+        var d = want[i][j] - cur[i][j];
+        if (Math.abs(d) > 0.001) { cur[i][j] += d * k; moved = true; } else cur[i][j] = want[i][j];
+      }
+      return moved;
+    }
+    function tick(now) {
+      if (!alive) return;
+      var moved = false;
+      raf = requestAnimationFrame(tick);
+      var dt = last ? Math.min(0.1, (now - last) / 1000) : 0.016; last = now;
+      if (frame++ % 3 === 0) read();
+      var still = reduced();
+      if (!t0) t0 = now;
+      var k = Math.min(1, (now - t0) / 2000);
+      if (!still) { rev = inOut(k); t += dt * 0.17 * (1 + 2.3 * (1 - outExpo(k))); }
+      if (rev < 1) moved = true;
+      moved = ease(dt) || moved;
+      if (!still || moved || frame < 3) draw();
+    }
+    read(); draw();
+    raf = requestAnimationFrame(tick);
+    cv.addEventListener("webglcontextlost", function (e) { e.preventDefault(); stop(true); });
+    function stop(lost) {
+      alive = false; cancelAnimationFrame(raf);
+      bg.classList.remove("yr-bg--gl");
+      if (cv.parentNode) cv.parentNode.removeChild(cv);
+      probes.forEach(function (p) { if (p.parentNode) p.parentNode.removeChild(p); });
+      if (!lost) { var ext = gl.getExtension("WEBGL_lose_context"); if (ext) ext.loseContext(); }
+    }
+    return { stop: function () { stop(false); }, time: function () { return t; } };
+  }
+
   /* ── модалка ── */
   function open(opts) {
     opts = opts || {};
@@ -630,6 +801,7 @@
     bg.appendChild(liq);
     bg.appendChild(el("i", "yr-grain"));
     card.appendChild(bg);
+    // живой перелив поверх CSS-пятен; запускаем, когда карточка уже в DOM (ниже)
 
     var top = el("div", "yr-top");
     var progress = el("div", "yr-progress");
@@ -673,6 +845,8 @@
     modal.appendChild(backdrop);
     modal.appendChild(card);
     document.body.appendChild(modal);
+    modal._fx = liquid(bg);
+    if (modal._fx) modal.setAttribute("data-fx", "gl");
     document.documentElement.classList.add("yr-lock");
 
     if (opts.origin) {
@@ -867,6 +1041,7 @@
     var m = active;
     active = null;
     if (m._stop) m._stop();
+    if (m._fx) { var fx = m._fx; m._fx = null; setTimeout(fx.stop, reduced() ? 0 : 240); }
     m.classList.remove("is-open");
     m.classList.add("is-closing");
     document.documentElement.classList.remove("yr-lock");
@@ -1176,16 +1351,13 @@
       y += 22;
       var c = spec.color || P.accent;
       ctx.save();
-      // тень canvas не масштабируется вместе с ctx.scale — задаём в пикселях холста
-      ctx.shadowColor = rgba(c, .5);
-      ctx.shadowBlur = 50 * PX;
-      ctx.shadowOffsetY = 18 * PX;
-      rr(ctx, x, y, 112, 112, 32);
+      // Тот же образец цвета 112 × 112 со скруглением 28, что в карточке.
+      rr(ctx, x, y, 112, 112, 28);
       ctx.fillStyle = c;
       ctx.fill();
       ctx.restore();
-      rr(ctx, x + .5, y + .5, 111, 111, 31.5);
-      ctx.strokeStyle = "rgba(255,255,255,.16)";
+      rr(ctx, x + .5, y + .5, 111, 111, 27.5);
+      ctx.strokeStyle = P.light ? "rgba(0,0,0,.12)" : "rgba(255,255,255,.16)";
       ctx.lineWidth = 1;
       ctx.stroke();
       return y + 112;

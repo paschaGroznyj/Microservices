@@ -84,8 +84,8 @@ html.yr-lock body :not(.yr-modal, .yr-modal *)::after { animation-play-state: pa
 
 /* фон: «жидкий» перелив четырёх цветов тона. Пятна — вытянутые эллипсы
    с мягким краем, плывут через transform (без filter: blur, кадр дешёвый).
-   Поверх — стеклянная линза с увеличенной копией перелива, затенение
-   для читаемости и плёночное зерно, которое заодно прячет полосы градиентов. */
+   Это запасной вариант: при WebGL поверх рисуется живой перелив (.yr-gl).
+   Сверху затенение для читаемости и плёночное зерно, которое прячет полосы. */
 .yr-bg {
   position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
   --yr-b3: color-mix(in srgb, var(--yr-c3) 54%, #000);
@@ -115,6 +115,16 @@ html.yr-lock body :not(.yr-modal, .yr-modal *)::after { animation-play-state: pa
 @keyframes yr-flow-2 { to { transform: translate(-6%, 8%) rotate(44deg) scale(.92, 1.12); } }
 @keyframes yr-flow-3 { to { transform: translate(-10%, -6%) rotate(-30deg) scale(1.1); } }
 @keyframes yr-flow-4 { to { transform: translate(10%, -8%) rotate(40deg) scale(.9, 1.1); } }
+
+/* живой перелив (year-review.js → liquid()): canvas под затенением и зерном,
+   CSS-пятна при этом не рисуются; пробы цвета невидимы */
+/* светлый край перелива для шейдера в тёмной теме: у золота вместо шалфея янтарный
+   блик — шалфей на тёмном рядом с янтарём даёт оливу */
+.yr-card { --yr-gl3: var(--yr-c3); }
+.yr-card[data-tone="gold"]:not([data-sw]) { --yr-gl3: #ffc56b; }
+.yr-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.yr-bg--gl .yr-liq { display: none; }
+.yr-gl__probe { position: absolute; width: 0; height: 0; overflow: hidden; }
 
 /* затенение: плотнее у текста сверху и у кнопок снизу */
 .yr-bg::after {
@@ -255,7 +265,7 @@ html.yr-lock body :not(.yr-modal, .yr-modal *)::after { animation-play-state: pa
 .yr-stat b { display: block; font-size: 28px; font-weight: 400; letter-spacing: -.03em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--yr-ink); }
 .yr-stat span { display: block; margin-top: 2px; font-size: 13px; line-height: 1.3; color: var(--yr-ink2); }
 
-.yr-swatch { align-self: stretch; height: 132px; margin-top: 24px; background: var(--sw, var(--accent)); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+.yr-swatch { align-self: flex-start; flex: none; width: 112px; height: 112px; margin-top: 24px; border-radius: 28px; background: var(--sw, var(--accent)); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
 [data-theme="light"] .yr-swatch { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
 .yr-slide.is-in .yr-swatch { animation: yr-zoom 1.1s var(--yr-ease) both; animation-delay: calc(var(--d, 0) * 1ms); }
 

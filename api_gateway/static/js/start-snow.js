@@ -1,7 +1,8 @@
-/* Standalone snow play, adapted from Claude snow interaction.
- * Full original physics (Scene, Balls, Drift, Pile) and texture rendering (stampFlake, stipple).
- * Balls roll on hover without mouse click; drag-and-drop to stack into snowman.
- * No React/vendor bundle, tracking, or external telemetry.
+/* Interactive snow for the sidebar profile block, ported from Claude's snow play.
+ * renderFn/physFn below are the captured render and physics modules. The driver follows
+ * the captured UI loop: real elapsed time feeds pile growth (also across a hidden tab),
+ * physics steps are clamped, and one canvas covers the whole sidebar.
+ * No React/vendor bundle, tracking, or external requests.
  */
 (() => {
   'use strict';
@@ -28,380 +29,409 @@
 
     return {
       BoxDef: rExp[7],
-      SnowDriftPile: rExp[14],
-      SnowScene: pExp[13],
-      getThemeLook: pExp[1],
+      Pile: rExp[14],
+      drawGrain: rExp[2],
+      lookFor: pExp[1],
+      drawSnowmen: pExp[4],
       buildAtlas: pExp[6],
-      PaintSnowPile: pExp[10],
-      drawSnowman: pExp[4],
-      drawPlops: pExp[9],
-      drawSpray: pExp[12],
+      drawPlopFaces: pExp[9],
+      Paint: pExp[10],
+      drawCrumbs: pExp[12],
+      Scene: pExp[13],
+      Wisps: pExp[15],
+      surface: pExp[16],
     };
   }
 
-  function mountSnow(targetSelector, profile) {
-    const targetEl = document.querySelector(targetSelector);
-    if (!targetEl) return;
+  // Same element kinds the captured layout treats as content above the box.
+  const CONTENT = ':is(form, a, button, [role=button], li, p)';
+  const INTERACTIVE = 'a, button, input, textarea, label, [role=button], [tabindex="0"]';
+  const MAX_FLAKES = 4e3;
 
-    const modules = initModules();
-    const { BoxDef, SnowDriftPile, SnowScene, getThemeLook, buildAtlas, PaintSnowPile, drawSnowman, drawPlops, drawSpray } = modules;
+  function mount() {
+    const sidebar = document.querySelector('.sidebar');
+    const box = sidebar?.querySelector('.profile-section');
+    if (!sidebar || !box) return;
 
+    const M = initModules();
     const canvas = document.createElement('canvas');
-    canvas.className = profile ? 'profile-snow' : 'start-snow';
+    canvas.className = 'profile-snow';
     canvas.setAttribute('aria-hidden', 'true');
-    canvas.style.cssText = 'position:fixed;pointer-events:none;z-index:4;display:none;';
-    document.body.append(canvas);
+    canvas.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:4;display:none;';
+    sidebar.append(canvas);
     const ctx = canvas.getContext('2d');
     if (!ctx) { canvas.remove(); return; }
 
-    const sidebar = document.querySelector('#sidebar, .sidebar');
-    let sideCanvas = null, sideCtx = null;
-    if (profile && sidebar) {
-      sideCanvas = document.createElement('canvas');
-      sideCanvas.className = 'sidebar-snow-canvas';
-      sideCanvas.setAttribute('aria-hidden', 'true');
-      sideCanvas.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:2;';
-      sidebar.append(sideCanvas);
-      sideCtx = sideCanvas.getContext('2d');
-    }
-
-    const K = new SnowDriftPile();
-    const snowPaint = new PaintSnowPile();
-    let q = null, box = null;
-    let width = 0, heightAbove = 130, floorY = 0;
-    let curTheme = '', look = null, tex = null;
-    let raf = 0, lastTime = 0, elapsed = 0;
-    let lastX = null, isDragging = false;
-    let sideFlakes = [], sideW = 0, sideH = 0;
-
+    const html = document.documentElement;
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const k = { x: 0, y: 0, width: 0, height: 0 };          // sidebar, client coords
+    const p = { x: 0, y: 0, width: 0, height: 0, shape: '' }; // profile box, sidebar coords
+    let ceil = 0; // sidebar y that balls may not rise above: bottom of the «Общий чат» nav item
+    let K, q, wisps, paint, flakes, gusts, lastGust, L, T, j;
+    let theme = '', look = null, tex = null;
+    let V = false, P = performance.now(), N = P, F = -Infinity, E = 0, R = 0;
+    let held = false, raf = 0, timer = 0, layoutAt = -Infinity, layoutCache = null;
+
+    // Fresh snow: used at start and whenever the sidebar closes.
+    function reset() {
+      K = new M.Pile();
+      q = new M.Scene(new M.BoxDef(0, 0, 0), K.onBox);
+      wisps = new M.Wisps();
+      paint = new M.Paint();
+      flakes = [];
+      gusts = [];
+      lastGust = undefined;
+      L = 0;
+      T = new Float64Array();
+      p.shape = '';
+      j = undefined;
+      E = 0;
+      R = 0;
+      layoutCache = null;
+    }
+    reset();
 
     function ensureTheme() {
-      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-      if (theme !== curTheme || !tex) {
-        curTheme = theme;
-        look = getThemeLook(theme);
-        const gen = buildAtlas(look);
-        let res;
-        while (!(res = gen.next()).done) {
-          if (res.value) { tex = res.value; break; }
-        }
-        if (res && res.value) tex = res.value;
-        if (sideW > 0 && sideH > 0) initSideFlakes();
-      }
+      const next = html.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      if (next === theme && tex) return;
+      theme = next;
+      look = M.lookFor(next);
+      const gen = M.buildAtlas(look);
+      let step;
+      do { step = gen.next(); } while (!step.done);
+      tex = step.value || tex;
+      paint = new M.Paint();
     }
 
-    function isVisible() {
-      if (document.hidden || document.documentElement.hasAttribute('data-ny-off')) return false;
-      if (profile) {
-        const layout = document.querySelector('.chat-layout');
-        if (layout?.classList?.contains('sidebar-collapsed')) return false;
-        if (sidebar?.classList && !sidebar.classList.contains('open') && window.innerWidth <= 720) return false;
+    function shown() {
+      if (html.hasAttribute('data-ny-off')) return false;
+      if (sidebar.closest('.chat-layout')?.classList.contains('sidebar-collapsed')) return false;
+      if (innerWidth <= 720 && !sidebar.classList.contains('open')) return false;
+      const kr = sidebar.getBoundingClientRect();
+      const br = box.getBoundingClientRect();
+      if (kr.width < 40 || kr.height < 40 || br.width < 40) return false;
+      k.x = kr.x; k.y = kr.y; k.width = kr.width; k.height = kr.height;
+      p.x = br.x - kr.x; p.y = br.y - kr.y; p.width = br.width; p.height = br.height;
+      ceil = ceilingY(kr);
+      const shape = `${Math.round(p.width)}`;
+      if (shape !== p.shape) {
+        p.shape = shape;
+        const radius = parseFloat(getComputedStyle(box).borderTopLeftRadius) || 0;
+        const def = new M.BoxDef(p.width, radius, q.drift.fill());
+        K.fitBox(def.width);
+        const { balls } = q;
+        q = new M.Scene(def, K.onBox);
+        q.balls.takeFrom(balls);
       }
       return true;
     }
 
-    function clearScene() {
-      if (q && q.balls) {
-        q.balls.all.length = 0;
-        q.balls.plops.length = 0;
-        q.balls.pushed = void 0;
-        q.balls.held = void 0;
-      }
-      if (width > 0) {
-        K.fitBox(width);
-      }
-      canvas.style.display = 'none';
-      if (sideCanvas) sideCanvas.style.display = 'none';
+    // Lift ceiling, re-measured every frame so resizes and section toggles apply at once.
+    // Falls back to the top of the chat list when the «Общий чат» item is hidden.
+    function ceilingY(kr) {
+      const nav = sidebar.querySelector('.nav-item[data-tab="group"]');
+      const list = sidebar.querySelector('#chats-section');
+      const nr = nav?.getBoundingClientRect();
+      let y = 0;
+      if (nr && nr.height > 1) y = nr.bottom - kr.y;
+      else if (list) y = list.getBoundingClientRect().top - kr.y;
+      return clamp(y, 0, Math.max(0, p.y - 40));
     }
 
-    function updateGeometry() {
-      if (!isVisible()) {
-        clearScene();
-        return false;
+    const reach = (b) => q.balls.reachAbove(b);
+
+    // Keeps free balls (and whatever they carry) below the ceiling.
+    function keepUnderCeiling() {
+      const lim = p.y - ceil;
+      for (const b of q.balls.all) {
+        if (!b.mass || b.carried || b.riding) continue;
+        const over = b.z + reach(b) - lim;
+        if (over > 0) { b.z -= over; if (b.vz > 0) b.vz = 0; }
       }
+    }
 
-      const rect = targetEl.getBoundingClientRect();
-      if (!rect.width || !rect.height) {
-        clearScene();
-        return false;
-      }
-
-      ensureTheme();
-
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = Math.round(rect.width);
-      const h = heightAbove + 20;
-
-      canvas.style.display = 'block';
-      canvas.style.left = '0px';
-      canvas.style.top = '0px';
-      canvas.style.transform = `translate(${rect.left}px, ${rect.top - heightAbove}px)`;
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
-
-      const nw = Math.round(w * dpr);
-      const nh = Math.round(h * dpr);
-      if (canvas.width !== nw || canvas.height !== nh) {
-        canvas.width = nw;
-        canvas.height = nh;
-      }
-
-      if (w !== width || !q) {
-        width = w;
-        K.fitBox(width);
-        const radius = parseFloat(getComputedStyle(targetEl).borderTopLeftRadius) || 16;
-        const fill = q?.drift?.fill?.() || 0;
-        box = new BoxDef(width, radius, fill);
-        const prevBalls = q?.balls;
-        q = new SnowScene(box, K.onBox);
-        if (prevBalls && prevBalls.all.length) {
-          q.balls.takeFrom(prevBalls);
+    // Space above the box, as in the captured layout. The scrolling chat list is
+    // treated as background so the pile can grow over it.
+    function layout(now) {
+      if (layoutCache && now - layoutAt < 250) return layoutCache;
+      let bottom = 0;
+      for (const part of sidebar.children) {
+        if (part === canvas || part === box || part.id === 'chats-section') continue;
+        const nodes = part.matches(CONTENT) ? [part, ...part.querySelectorAll(CONTENT)] : part.querySelectorAll(CONTENT);
+        for (const el of nodes) {
+          const r = el.getBoundingClientRect();
+          if (r.width <= 1 || r.height <= 1 || getComputedStyle(el).visibility !== 'visible') continue;
+          const top = r.y - k.y, left = r.x - k.x;
+          if (top + r.height / 2 < p.y && left + r.width > p.x && left < p.x + p.width) bottom = Math.max(bottom, top + r.height);
         }
       }
+      layoutAt = now;
+      layoutCache = { aboveBox: p.y - bottom, belowContent: 0, recents: undefined };
+      return layoutCache;
+    }
 
-      if (sideCanvas && sidebar) {
-        const sRect = sidebar.getBoundingClientRect();
-        sideCanvas.style.display = 'block';
-        const sw = Math.round(sRect.width * dpr);
-        const sh = Math.round(sRect.height * dpr);
-        if (sideCanvas.width !== sw || sideCanvas.height !== sh) {
-          sideCanvas.width = sw;
-          sideCanvas.height = sh;
-          sideW = sRect.width;
-          sideH = sRect.height;
-          initSideFlakes();
-        }
+    const insideBox = (x, y) => x > p.x && x < p.x + p.width && y > p.y && y < p.y + p.height + 34;
+    const origin = () => ({ x: p.x + 3, y: p.y });
+    const frost = (t) => clamp((t - N - 3e5) / 33e5, 0, 1);
+
+    function gust(t, at) {
+      if (lastGust && at - lastGust.at <= 250) {
+        const dx = t.x - lastGust.x, dy = t.y - lastGust.y, dist = Math.hypot(dx, dy);
+        if (dist < 14) return;
+        const pace = dist / (at - lastGust.at + 1);
+        const f = Math.min(1.25, 0.45 + 0.6 * pace) * Math.min(1, 90 / dist);
+        gusts.push({ ...t, vx: dx * f, vy: dy * f, strength: 1 });
       }
-
-      floorY = rect.top;
-      return true;
+      lastGust = { ...t, at };
     }
 
-    function initSideFlakes() {
-      const count = Math.min(24, Math.max(12, Math.round((sideW * sideH) / 11000)));
-      sideFlakes = Array.from({ length: count }, () => {
-        const u = Math.random() ** 1.6;
-        return {
-          baseX: Math.random() * sideW,
-          x: Math.random() * sideW,
-          y: Math.random() * sideH,
-          u,
-          size: (0.85 + u * 0.45) * (look?.flakeScale?.size ?? 1),
-          speed: (16 + u * 18) * (look?.flakeScale?.speed ?? 1),
-          alpha: look ? (look.farAlpha + u * (look.nearAlpha - look.farAlpha)) : 0.55,
-          type: Math.random(),
-          phase: Math.random() * Math.PI * 2,
-        };
-      });
+    function wind(x, y) {
+      const w = { a: 0, b: 0 };
+      for (const g of gusts) {
+        const dx = x - g.x, dy = y - g.y;
+        if (Math.abs(dx) > 315 || Math.abs(dy) > 315) continue;
+        const s = g.strength * Math.exp(-(dx * dx + dy * dy) / (2 * 105 ** 2));
+        const curl = (g.vx * dy - g.vy * dx) / 105 ** 2;
+        w.a += s * (g.vx - curl * dy);
+        w.b += s * (g.vy + curl * dx);
+      }
+      const n = Math.hypot(1, Math.hypot(w.a, w.b) / 340) / 0.4;
+      return { a: w.a / n, b: w.b / n };
     }
 
-    function onPointerMove(e) {
-      if (!q || !isVisible()) return;
-      const rect = targetEl.getBoundingClientRect();
-      const x = e.clientX - (rect.left + 3);
-      const z = rect.top - e.clientY;
+    // Sidebar y where a flake meets snow: the drawn pile top over the profile box,
+    // the box top beside it. Flakes never fall past it, so none drift through the pile.
+    function snowTop(x) {
+      if (x < p.x || x > p.x + p.width || !T.length) return p.y;
+      const i = clamp(Math.round(x - p.x - 3), 0, T.length - 1);
+      return p.y - Math.max(0, (T[i] || 0) - 1);
+    }
 
-      const isOver = (x >= -20 && x <= rect.width + 20 && z >= -15 && z <= heightAbove + 10);
-      if (isOver) {
-        q.point({ x, z }, lastX === null);
-        K.dig(
-          lastX ?? x,
-          { x: e.clientX, y: e.clientY },
-          e.timeStamp || performance.now(),
-          { x: rect.left + 3, y: rect.top },
-          window.innerHeight,
-          q.balls.pushed?.x
-        );
-        lastX = x;
-        if (q.canGrab()) {
-          canvas.style.cursor = 'grab';
+    function snowfall(dt) {
+      const W = k.width, H = Math.max(1, p.y);
+      const { size = 1, speed = 1, amount = 1 } = look.flakeScale ?? {};
+      const base = Math.min((W * H) / 11e3 * amount, MAX_FLAKES);
+      const boost = Math.min(60 / amount, MAX_FLAKES / base);
+      const count = Math.round(base * boost ** E);
+      const drift = E ** 2 * (62 + 24 * Math.sin(L / 2.3));
+      const settle = clamp((L - 600) / 5, 0, 1);
+      while (flakes.length < count) {
+        flakes.push({ a: Math.random() * W, b: Math.random() * H, c: 0, d: 0, e: Math.random() ** 1.6, f: Math.random() * 7 });
+      }
+      flakes.length = count;
+      for (const fl of flakes) {
+        const { e: u, f, b: prevY } = fl;
+        const x = fl.a + Math.sin(L * (0.3 + f * 0.04) + f) * (7 + u * 12);
+        const w = wind(x, prevY);
+        const ease = Math.min(1, (3.5 + u * 2.5) * dt);
+        fl.c += (w.a + drift * (0.6 + u) - fl.c) * ease;
+        fl.d += (w.b + 30 * E - fl.d) * ease;
+        fl.a = (fl.a + fl.c * dt + W) % W;
+        fl.b = Math.max(-20, prevY + ((15 + u * 20) * speed + fl.d) * dt);
+        fl.x = x;
+        if (fl.b >= snowTop(x)) {
+          fl.a = Math.random() * W;
+          fl.b = -4;
         } else {
-          canvas.style.cursor = 'default';
-        }
-      } else {
-        if (!isDragging) {
-          lastX = null;
-        }
-      }
-    }
-
-    function onPointerDown(e) {
-      if (!q || !isVisible()) return;
-      if (e.button !== 0) return;
-      if (q.canGrab()) {
-        e.preventDefault();
-        q.grab();
-        isDragging = true;
-      }
-    }
-
-    function onWindowPointerMove(e) {
-      if (!isDragging || !q) return;
-      const rect = targetEl.getBoundingClientRect();
-      const x = e.clientX - (rect.left + 3);
-      const z = rect.top - e.clientY;
-      q.point({ x, z }, false);
-    }
-
-    function onWindowPointerUp() {
-      if (!isDragging || !q) return;
-      isDragging = false;
-      q.balls.drop();
-    }
-
-    document.addEventListener('pointermove', onPointerMove, { passive: true });
-    document.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
-    window.addEventListener('mouseup', onWindowPointerUp, { passive: true });
-    window.addEventListener('pointercancel', onWindowPointerUp, { passive: true });
-
-    document.addEventListener('touchstart', (e) => {
-      if (!q || !isVisible() || e.touches.length !== 1) return;
-      const t = e.touches[0];
-      const rect = targetEl.getBoundingClientRect();
-      const x = t.clientX - (rect.left + 3);
-      const z = rect.top - t.clientY;
-      q.point({ x, z }, true);
-      const under = q.ballUnderFinger();
-      if (under && e.cancelable) {
-        e.preventDefault();
-        q.balls.hold(under);
-        isDragging = true;
-      }
-    }, { passive: false });
-
-    document.addEventListener('touchmove', (e) => {
-      if (!q || !isVisible() || e.touches.length !== 1) return;
-      const t = e.touches[0];
-      const rect = targetEl.getBoundingClientRect();
-      const x = t.clientX - (rect.left + 3);
-      const z = rect.top - t.clientY;
-      q.point({ x, z }, false);
-      K.dig(
-        lastX ?? x,
-        { x: t.clientX, y: t.clientY },
-        e.timeStamp || performance.now(),
-        { x: rect.left + 3, y: rect.top },
-        window.innerHeight,
-        q.balls.pushed?.x
-      );
-      lastX = x;
-    }, { passive: true });
-
-    document.addEventListener('touchend', () => {
-      if (isDragging && q) {
-        isDragging = false;
-        q.balls.drop();
-      }
-      lastX = null;
-    }, { passive: true });
-
-    function frame(now) {
-      if (!lastTime) lastTime = now;
-      const dt = Math.min(0.08, (now - lastTime) / 1000);
-      lastTime = now;
-      elapsed += dt;
-
-      if (updateGeometry() && q && tex && look) {
-        const rect = targetEl.getBoundingClientRect();
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
-
-        q.step(dt, rect.height);
-        K.step(dt, elapsed, { x: rect.left + 3, y: rect.top }, rect.height, () => false);
-
-        // Рост и накопление сугроба со временем (buildUp восстанавливает физическую глубину drift, grow восстанавливает текстурированный карниз)
-        q.drift.buildUp(dt);
-        K.grow(dt, elapsed);
-
-        ctx.save();
-        ctx.setTransform(dpr, 0, 0, -dpr, 3 * dpr, heightAbove * dpr);
-        ctx.clearRect(-10, -20, width + 20, heightAbove + 30);
-
-        // 1. Сугроб
-        snowPaint.draw(ctx, tex, K.onBox.depth, { boxFloor: q.drift.floor });
-
-        // 2. Комы снеговика (и шарф/лицо/веточки)
-        drawSnowman(ctx, tex, q);
-
-        // 3. Брызги снега
-        drawSpray(ctx, look.spray, q);
-
-        // 4. Осевшие сугробы (распад)
-        drawPlops(ctx, q.balls.plops);
-
-        ctx.restore();
-
-        // 5. Падающие хлопья Claude внутри сайдбара (деликатный оригинальный размер и прозрачность)
-        if (sideCtx && sideCanvas && !reduced.matches && sideW > 0 && sideH > 0) {
-          sideCtx.save();
-          sideCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          sideCtx.clearRect(0, 0, sideW, sideH);
-          sideCtx.fillStyle = look.flake;
-          for (const f of sideFlakes) {
-            f.y += f.speed * dt;
-            const sway = Math.sin(elapsed * (0.32 + (f.type * 7) * 0.04) + f.phase) * (4 + f.u * 8);
-            f.x = (f.baseX + sway + sideW) % sideW;
-            if (f.y > sideH + 10) {
-              f.y = -8;
-              f.baseX = Math.random() * sideW;
-              f.x = f.baseX;
-            }
-            const fade = Math.min(1, Math.max(0.12, f.y / 28));
-            sideCtx.globalAlpha = f.alpha * fade;
-            tex.stampFlake(sideCtx, f.x, f.y, f.size, f.type, elapsed * (f.type - 0.5) * 1.5);
+          const alpha = (look.farAlpha + u * (look.nearAlpha - look.farAlpha))
+            * Math.min(R, settle + (H - fl.b) / (H * 0.4), (fl.b - 44) / 60);
+          if (alpha > 0) {
+            ctx.globalAlpha = alpha;
+            tex.stampFlake(ctx, x, fl.b, (0.92 + u * 0.63) * size, f / 7, L * (f - 3.5) * 0.2);
           }
-          sideCtx.restore();
         }
       }
-
-      raf = requestAnimationFrame(frame);
+      ctx.globalAlpha = 1;
     }
 
-    raf = requestAnimationFrame(frame);
+    function draw(dt) {
+      const dpr = Math.min(2, devicePixelRatio || 1);
+      const w = Math.round(k.width * dpr), h = Math.round(k.height * dpr);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      canvas.style.width = `${k.width}px`;
+      canvas.style.height = `${k.height}px`;
+      canvas.style.display = 'block';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, k.width, k.height);
+      if (!reduced.matches) snowfall(dt);
+      wisps.step(T, dt, L);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, ceil, k.width, k.height - ceil);
+      ctx.clip();
+      ctx.transform(1, 0, 0, -1, p.x + 3, p.y);
+      M.drawCrumbs(ctx, look.spray, q);
+      M.drawSnowmen(ctx, tex, q);
+      paint.draw(ctx, tex, T, { boxFloor: q.drift.floor });
+      M.drawPlopFaces(ctx, q.balls.plops);
+      wisps.draw(ctx, look.wisp, R);
+      ctx.restore();
+      ctx.fillStyle = look.spray;
+      for (const g of K.grains) M.drawGrain(ctx, g.x, g.y, Math.min(1.25, g.secondsLeft * 3), g);
+    }
 
-    const refresh = () => {
-      lastTime = 0;
-      updateGeometry();
-    };
+    function updatePointer() {
+      const on = V && j !== undefined && q.canGrab();
+      canvas.style.pointerEvents = on ? 'auto' : 'none';
+      canvas.style.cursor = on ? 'grab' : '';
+    }
 
-    window.addEventListener('resize', refresh, { passive: true });
-    window.addEventListener('scroll', refresh, { passive: true });
-    document.addEventListener('visibilitychange', refresh);
+    function hide() {
+      release();
+      canvas.style.display = 'none';
+      canvas.style.pointerEvents = 'none';
+      reset();
+    }
 
-    new MutationObserver(refresh).observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'data-ny-off', 'class']
-    });
-
-    if (profile) {
-      const layout = document.querySelector('.chat-layout');
-      if (layout) {
-        new MutationObserver(refresh).observe(layout, {
-          attributes: true,
-          attributeFilter: ['class']
-        });
+    function frame(t) {
+      raf = 0;
+      const real = Math.max(0, (t - P) / 1000);
+      const dt = Math.min(0.25, real);
+      P = t;
+      const was = V;
+      V = shown();
+      if (V !== was) N = t;
+      if (!V) {
+        if (was || canvas.style.display !== 'none') hide();
+        timer = setTimeout(schedule, 400);
+        return;
       }
-      if (sidebar) {
-        new MutationObserver(refresh).observe(sidebar, {
-          attributes: true,
-          attributeFilter: ['class', 'style']
-        });
-        sidebar.addEventListener('transitionend', refresh);
+      ensureTheme();
+      // A hidden tab pauses frames; the first frame back gets the whole gap, so the
+      // pile keeps growing while the tab was in the background.
+      const grown = was ? real : dt;
+      const idle = t - N > (document.hasFocus() ? 72e5 : 18e4);
+      E = Math.max(frost(t), E - dt / 4);
+      R = clamp(R + (idle ? -dt : dt) / 1.5, 0, 1);
+      for (const g of gusts) g.strength *= Math.exp(-dt / 1.05);
+      gusts = gusts.filter(g => g.strength > 0.03).slice(-160);
+
+      const moving = q.step(dt, p.height);
+      keepUnderCeiling();
+      L += grown;
+      q.drift.buildUp(grown);
+      const before = K.onBox.depth.slice();
+      K.keepWithin(layout(t), grown, P - F < 600);
+      K.grow(grown, L);
+      q.balls.sinkWithPile(before);
+      K.step(dt, L, origin(), k.height, insideBox);
+      T = M.surface(q, K.onBox);
+      draw(dt);
+      updatePointer();
+
+      // Full frame rate only while something moves; quiet snowfall runs at ~38 fps,
+      // and a long-idle page drops to 2 fps, as in the captured loop.
+      const busy = held || gusts.length || K.grains.length || q.drift.crumbs.length
+        || q.balls.plops.length || (moving && t - N < 5e3);
+      if (idle && R === 0) timer = setTimeout(schedule, 500);
+      else if (busy) schedule();
+      else timer = setTimeout(schedule, 26);
+    }
+
+    function schedule() {
+      clearTimeout(timer);
+      if (!raf) raf = requestAnimationFrame(frame);
+    }
+
+    const local = (e) => ({ x: e.clientX - k.x, y: e.clientY - k.y });
+    const blocked = (e) => e.target instanceof Element && !q.isOverBall() && !!e.target.closest(INTERACTIVE);
+    const leave = () => { if (!held) j = undefined; };
+
+    function move(e) {
+      if (!V || !tex) return;
+      const t = local(e);
+      let z = p.y - t.y;
+      const hold = q.balls.held;
+      if (hold) z = Math.min(z, p.y - ceil - reach(hold));
+      q.point({ x: t.x - p.x - 3, z }, j === undefined);
+      K.dig(j ?? t.x, t, e.timeStamp, origin(), k.height, q.balls.pushed?.x);
+      gust(t, e.timeStamp);
+      j = t.x;
+      updatePointer();
+      schedule();
+    }
+
+    function release() {
+      if (held) {
+        held = false;
+        html.style.cursor = '';
+      }
+      q?.balls.drop();
+    }
+
+    function down(e) {
+      if (!V || e.button !== 0 || j === undefined || blocked(e) || !q.canGrab()) return;
+      e.preventDefault();
+      release();
+      q.grab();
+      held = true;
+      html.style.cursor = 'grabbing';
+      schedule();
+    }
+
+    function touchMove(ev) {
+      if (ev.touches.length !== 1) return;
+      const { clientX, clientY } = ev.touches[0];
+      move({ clientX, clientY, timeStamp: ev.timeStamp });
+    }
+
+    function touchStart(ev) {
+      if (!V || !q.balls.all.length) return;
+      release();
+      touchMove(ev);
+      const under = q.ballUnderFinger();
+      if (under && !blocked(ev) && ev.cancelable && ev.touches.length === 1) {
+        ev.preventDefault();
+        q.balls.hold(under);
       }
     }
 
+    function touchEnd() {
+      release();
+      leave();
+      updatePointer();
+    }
+
+    function activity(e) {
+      const f = frost(e.timeStamp);
+      if (V && f) { E = f; R = 1; schedule(); }
+      N = e.timeStamp;
+      if (e.type === 'input') F = N;
+    }
+
+    const opt = { passive: true };
+    sidebar.addEventListener('pointermove', move, opt);
+    sidebar.addEventListener('pointerenter', (e) => { leave(); move(e); }, opt);
+    sidebar.addEventListener('pointerleave', leave, opt);
+    sidebar.addEventListener('touchmove', touchMove, opt);
+    sidebar.addEventListener('touchend', touchEnd, opt);
+    sidebar.addEventListener('touchcancel', touchEnd, opt);
+    sidebar.addEventListener('touchstart', touchStart, { passive: false });
+    sidebar.addEventListener('mousedown', down);
+    sidebar.addEventListener('input', activity, opt);
+    addEventListener('pointermove', (e) => { if (held) (e.buttons ? move(e) : release()); }, opt);
+    addEventListener('blur', release, opt);
+    addEventListener('mouseup', release, opt);
+    addEventListener('pointerup', release, opt);
+    for (const type of ['focus', 'keyup', 'pointerdown', 'pointermove', 'wheel']) addEventListener(type, activity, opt);
+
+    const wake = () => schedule();
+    new MutationObserver(wake).observe(html, { attributes: true, attributeFilter: ['data-theme', 'data-ny-off'] });
+    new MutationObserver(wake).observe(sidebar, { attributes: true, attributeFilter: ['class', 'style'] });
+    const layoutEl = sidebar.closest('.chat-layout');
+    if (layoutEl) new MutationObserver(wake).observe(layoutEl, { attributes: true, attributeFilter: ['class'] });
 
     window.__snowScene = {
       getScene: () => q,
       getPile: () => K,
       getBalls: () => q?.balls?.all || [],
-      getPushed: () => q?.balls?.pushed || null,
-      isDragging: () => isDragging,
+      getSurface: () => Array.from(T),
+      getFlakes: () => flakes.map(f => ({ x: f.x, y: f.b, top: snowTop(f.x ?? 0) })),
+      state: () => ({ visible: V, seconds: L, frost: E, fade: R, flakes: flakes.length, held, ceil,
+        canvas: { width: canvas.clientWidth, height: canvas.clientHeight }, box: { ...p }, sidebar: { ...k } }),
     };
-refresh();
+    schedule();
   }
 
-  // Монтируем снег ТОЛЬКО над блоком профиля
-  mountSnow('.profile-section', true);
+  mount();
 })();

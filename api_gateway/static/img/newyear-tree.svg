@@ -277,27 +277,6 @@ path,circle,ellipse{stroke-linecap:round;stroke-linejoin:round}
 <path class="bow" d="M233.1,368.6Q221.1,375.6 222.1,389.6l5,-3M236.1,368.6Q243.1,375.6 251.1,380.6l-5,2"/>
 <ellipse class="ornament-cap" cx="234.1" cy="367.6" rx="2.6" ry="1.8"/>
 </g>
-<g class="gift gift-berry">
-<path class="box box-berry" d="M99,396L157,401L157,434L99,429Z"/>
-<path class="box box-berry box-side" d="M157,401L181,389L181,422L157,434Z"/>
-<path class="box box-berry" d="M99,396L123,384L181,389L157,401Z"/>
-<path class="gift-seam" d="M99,402L157,407L181,395"/>
-<path class="paper-etch" d="M106,403.6v25"/>
-<path class="paper-etch" d="M115,404.4v25"/>
-<path class="paper-etch" d="M124,405.2v25"/>
-<path class="paper-etch" d="M133,405.9v25"/>
-<path class="paper-etch" d="M142,406.7v25"/>
-<path class="paper-etch" d="M151,407.5v25"/>
-<path class="ribbon" d="M128.1,431.6V398.6L152.1,386.6"/>
-<path class="ribbon" d="M131.3,431.6V398.6L155.3,386.6"/>
-<path class="ribbon" d="M99,417.4L157,422.4L181,410.4"/>
-<path class="ribbon-thin" d="M99,420.1L157,425.1L181,413.1"/>
-<path class="bow" d="M141.7,392.6C133.5,391.8 123.7,379.5 130.3,377.9C136.8,375.4 142.6,387.7 141.7,392.6Z"/>
-<path class="bow" d="M141.7,392.6C142.6,382.8 154.9,374.6 156.5,382C158.1,388.5 147.5,393.5 141.7,392.6Z"/>
-<path class="ribbon-thin" d="M131.9,379.5Q138.5,383.6 140.9,391M154,382Q149.9,387.7 143.4,391.8"/>
-<path class="bow" d="M140.7,394.6Q131.1,400 131.9,411.5l4.1,-2.5M143.7,394.6Q149.1,400 155.7,404.1l-4.1,1.6"/>
-<ellipse class="ornament-cap" cx="141.7" cy="393.6" rx="2.1" ry="1.5"/>
-</g>
 <g class="gift gift-kraft">
 <path class="box box-kraft" d="M261,408L293,413L293,441L261,436Z"/>
 <path class="box box-kraft box-side" d="M293,413L310,405L310,433L293,441Z"/>

@@ -2,7 +2,8 @@
  * renderFn/physFn below are the captured render and physics modules. The driver follows
  * the captured UI loop: real elapsed time feeds pile growth (also across a hidden tab),
  * physics steps are clamped, and one canvas covers the whole sidebar.
- * No React/vendor bundle, tracking, or external requests.
+ * No React/vendor bundle or external requests. The only request is same-origin
+ * POST /api/snowmen, one per built snowman (a row in snow.snowmen).
  */
 (() => {
   'use strict';
@@ -47,6 +48,16 @@
   const CONTENT = ':is(form, a, button, [role=button], li, p)';
   const INTERACTIVE = 'a, button, input, textarea, label, [role=button], [tabindex="0"]';
   const MAX_FLAKES = 4e3;
+
+  // Fire and forget: a lost request only means one uncounted snowman.
+  function logSnowman() {
+    try {
+      fetch('/api/snowmen', {
+        method: 'POST', credentials: 'same-origin', keepalive: true,
+        headers: { Accept: 'application/json' },
+      }).catch(() => {});
+    } catch (e) { /* no fetch/keepalive: the snow still works */ }
+  }
 
   function mount() {
     const sidebar = document.querySelector('.sidebar');
@@ -307,6 +318,10 @@
       gusts = gusts.filter(g => g.strength > 0.03).slice(-160);
 
       const moving = q.step(dt, p.height);
+      // As in the captured loop: a head that has stood over 0.5 s on a stack with no
+      // counted ball is a new snowman; its balls are marked counted, so a third ball
+      // or a rebuild from the same balls is not counted again.
+      if (q.balls.countNewSnowman()) logSnowman();
       keepUnderCeiling();
       L += grown;
       q.drift.buildUp(grown);

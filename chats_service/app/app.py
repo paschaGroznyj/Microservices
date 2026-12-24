@@ -24,6 +24,7 @@ from app import avatars as avatars_module
 from app import messenger_secrets as messenger_secrets_module
 from app import year_review as year_review_module
 from app import events as events_module
+from app import snowmen as snowmen_module
 from app.core import file_thumbs
 from app.db.telegram_db import TelegramDB
 from app.db.max_db import MaxDB
@@ -113,6 +114,7 @@ app.include_router(group_attachments_module.router)
 app.include_router(messenger_secrets_module.router)
 app.include_router(year_review_module.router)
 app.include_router(events_module.router)
+app.include_router(snowmen_module.router)
 
 # Telegram-интеграция: отдельный слой БД (allow-list + per-chat настройки).
 tg_db = TelegramDB(None)  # pool проставится на startup
@@ -238,6 +240,12 @@ async def startup():
     except Exception as e:
         logging.error(f"events schema: {e}")
     events_module.bind(db.pool)
+    # Снеговики из снега над профилем: схема snow, одна строка = один снеговик.
+    try:
+        await snowmen_module.ensure_schema(db.pool)
+    except Exception as e:
+        logging.error(f"snowmen schema: {e}")
+    snowmen_module.bind(db.pool)
     await max_db.init_db_pool()
 
     # Redis-клиент для обратного пути мобильного клиента (long-poll).

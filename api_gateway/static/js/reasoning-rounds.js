@@ -451,8 +451,10 @@
             var run = it.calls.some(function (x) { return x.t1 == null; });
             var fy = n > 1 ? Y(first) - 6 - D : Y(first), open = Y(last) + 10;
             if (run) {
-                // Группа ещё идёт: ствол обрывается на развилке, дорожки открыты книзу.
-                cutAt = fy; bottom = Math.max(bottom, open);
+                // Открытые дорожки не означают конец графа: ниже уже могут быть мысли,
+                // новая группа или задача. Обрезаем ствол только у последней группы.
+                if (last === rs.length - 1) cutAt = fy;
+                bottom = Math.max(bottom, open);
                 paths.push('<path class="rg-p rg-t0' + (it.calls[0].t1 == null ? ' is-run' : '') + '" d="M' + X(0) + ',' + fy + ' L' + X(0) + ',' + open + '"/>');
             }
             it.calls.forEach(function (x, j) {

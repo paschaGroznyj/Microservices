@@ -1705,6 +1705,24 @@ pre {
 .reasoning-block.reasoning-collapsed ~ .reasoning-live {
   display: none !important;
 }
+/* Живая мысль видна только в раскрытом блоке, пока в нём нет ни одного шага
+   (стрим первых мыслей). Дальше её текст идёт в заголовок, как раньше. */
+.reasoning-block:not(:has(> .reasoning-body.reasoning-body--empty)):not(:has(> .reasoning-body:empty)) ~ .reasoning-live {
+  display: none !important;
+}
+/* Пустой раскрытый блок не держит отступ снизу: живой текст стоит сразу под заголовком. */
+.reasoning-block.reasoning-block:not(.reasoning-collapsed):has(> .reasoning-body.reasoning-body--empty),
+.reasoning-block.reasoning-block:not(.reasoning-collapsed):has(> .reasoning-body:empty) {
+  margin-bottom: 0;
+}
+/* Внутри раскрытого блока живая мысль — обычный шаг, без кольца карточки.
+   Текст встаёт по левому краю шагов графа: .rg padding-left = --rg-x0 (7px) + 15px. */
+.reasoning-block:not(.reasoning-collapsed) ~ .reasoning-live {
+  box-shadow: none;
+  border-radius: 0;
+  padding: 8px 0 0 22px;
+  margin: 0 0 8px;
+}
 .reasoning-live--pop {
   display: none !important;
 }

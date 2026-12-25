@@ -1,5 +1,5 @@
 """
-Память чата в UI (только просмотр): прокси к agent_service /web/memory/* и /web/steps/*.
+Память чата в UI (просмотр и удаление записей журнала): прокси к agent_service /web/memory/* и /web/steps/*.
 
 Общий модуль api_gateway и api_gateway_sigma (gw_shared/, см. gw_shared/__init__.py).
 bind(get_client=..., agent_url=..., get_user=...) вызывается из app.py:
@@ -61,6 +61,36 @@ async def memory_journal(chat_id: str, request: Request,
 @router.get("/api/chats/{chat_id}/memory/summary")
 async def memory_summary(chat_id: str, request: Request):
     return await _proxy(request, chat_id, "summary")
+
+
+# Удаление записей журнала из панели «Память чата» (одиночное и массовое)
+@router.post("/api/chats/{chat_id}/memory/journal/delete")
+async def memory_journal_delete(chat_id: str, request: Request):
+    user = await _get_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    if not chat_id or len(chat_id) > 128:
+        raise HTTPException(status_code=400, detail="bad chat_id")
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="bad json")
+    ids = body.get("ids") if isinstance(body, dict) else None
+    if (not isinstance(ids, list) or not ids or len(ids) > 500
+            or not all(isinstance(i, int) and not isinstance(i, bool) and i > 0 for i in ids)):
+        raise HTTPException(status_code=400, detail="bad ids")
+    try:
+        r = await _get_client().post(f"{_agent_url}/web/memory/{chat_id}/journal/delete",
+                                     params={"user_id": user["user_id"]}, json={"ids": ids}, timeout=10.0)
+    except httpx.RequestError as e:
+        logging.warning(f"[memory_gw] journal/delete {chat_id}: {e}")
+        raise HTTPException(status_code=502, detail="Agent service unreachable")
+    if r.status_code in (403, 404):
+        raise HTTPException(status_code=r.status_code, detail="Нет доступа к чату" if r.status_code == 403 else "Не найдено")
+    if r.status_code >= 400:
+        logging.warning(f"[memory_gw] journal/delete {chat_id}: HTTP {r.status_code}")
+        raise HTTPException(status_code=502, detail="Agent service error")
+    return r.json()
 
 
 # Шаги агента и вызовы тулов по ответам чата (вкладка «Шаги» карточки памяти)

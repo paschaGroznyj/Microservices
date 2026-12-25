@@ -217,7 +217,8 @@ def cache_read_known(source: Any) -> bool:
 
 def cumulative_stream_usage(llm) -> bool:
     model = str(getattr(llm, "model_name", "") or getattr(llm, "model", "")).lower()
-    return "gemini" in model or "gigachat" in model
+    # эти провайдеры шлют накопленный usage в каждом чанке стрима (DeepSeek: замер 25.12.2026)
+    return any(k in model for k in ("gemini", "gigachat", "deepseek"))
 
 
 def merge_usage_snapshot(acc: dict, snapshot: dict) -> dict:

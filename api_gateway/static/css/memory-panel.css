@@ -1,5 +1,5 @@
 /* Память чата под полем ввода: строка статуса, полоска контекста, карточка, модалка.
-   Перенесено со стенда tcstand/memui (combo.css). Режим только просмотра. */
+   Перенесено со стенда tcstand/memui (combo.css). Просмотр и удаление записей журнала. */
 
 .mm-ic{width:14px;height:14px;flex-shrink:0}
 .mm-sp{flex:1}
@@ -282,3 +282,55 @@
 .mm-md :not(pre) > code{-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .mm-md code.mm-nw{white-space:nowrap}
 .mm-md pre.is-ox{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 56px),transparent 100%);mask-image:linear-gradient(to right,#000 calc(100% - 56px),transparent 100%)}
+
+/* ── выбор и удаление записей журнала: чекбокс у слайда/строки и панель выбора ── */
+.mm-ck{flex-shrink:0;width:16px;height:16px;box-sizing:border-box;padding:0;margin:0;display:inline-flex;align-items:center;justify-content:center;
+  border:1.5px solid color-mix(in srgb,var(--text-primary) 45%,transparent);border-radius:4.5px;background:none;color:#fff;cursor:pointer;transition:background .12s,border-color .12s}
+.mm-ck__i{width:12px;height:12px;opacity:0;transition:opacity .12s}
+.mm-ck:hover{border-color:color-mix(in srgb,var(--text-primary) 55%,transparent)}
+.mm-ck.is-on,.mm-ck.is-mix{background:var(--accent);border-color:var(--accent)}
+.mm-ck.is-on .mm-ck__i,.mm-ck.is-mix .mm-ck__i{opacity:1}
+.mm-ck:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* кнопка-чекбокс внутри слайда: зона нажатия 32px без сдвига строки */
+.mm-sl-h .mm-ck{position:relative}
+.mm-sl-h .mm-ck::after{content:"";position:absolute;inset:-10px}
+.mm-ck.is-ph{visibility:hidden}
+.mm-selbar{display:flex;align-items:center;gap:6px;min-width:0;width:100%}
+.mm-selbar__n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--text-secondary)}
+.mm-selbar__n b{color:var(--text-primary);font-weight:600}
+.mm-selbar__e{color:var(--danger)}
+.mm-selbar.is-cf .mm-selbar__n{color:var(--text-primary);font-weight:500}
+.mm-sbtn{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border:0;border-radius:7px;background:none;
+  font:500 12px/1 var(--font-anthropic-sans,var(--font-sans));color:var(--text-secondary);cursor:pointer;white-space:nowrap}
+.mm-sbtn svg{width:14px;height:14px}
+.mm-sbtn:hover:not(:disabled){background:var(--cds-fill-ghost-hover);color:var(--text-primary)}
+.mm-sbtn:disabled{opacity:.4;cursor:default}
+.mm-sbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mm-sbtn.is-danger{color:var(--danger)}
+.mm-sbtn.is-danger:hover:not(:disabled){background:color-mix(in srgb,var(--danger) 10%,transparent);color:var(--danger)}
+.mm-sbtn.is-solid{background:var(--danger);color:#fff}
+.mm-sbtn.is-solid:hover:not(:disabled){background:var(--danger-hover,var(--danger));color:#fff}
+/* карточка: панель выбора встаёт на место строки типов, той же высоты */
+/* левый край — как у слайда (--mm-in), правый короче на внутренний отступ кнопки, чтобы текст «Сбросить» стоял по краю контента */
+.mm-card5>.mm-types.is-sel{overflow:visible;-webkit-mask-image:none;mask-image:none;padding-right:max(4px,calc(var(--mm-in,12px) - 9px));min-height:24px;line-height:24px;padding-bottom:4px;margin-top:-1px}
+.mm-types.is-sel .mm-sbtn{height:24px}
+/* на время подтверждения список не трогаем: выбор не должен разойтись со счётчиком */
+.mm-card5.is-cf .mm-vp,.mm-pnl.is-cf .mm-jl{pointer-events:none}
+.mm-card5.is-cf .mm-vp,.mm-pnl.is-cf .mm-je:not(.is-sel){opacity:.5;transition:opacity .15s}
+/* панель: инфо-строка с кнопкой «Выбрать» и липкая панель выбора */
+.mm-pnl__bar{display:flex;align-items:center;gap:8px;min-height:28px;padding:8px 12px 4px 16px}
+.mm-pnl__it{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mm-pnl.is-pick .mm-pnl__bar{position:sticky;top:0;z-index:2;background:var(--sidebar-bg,var(--bg));padding-left:16px;padding-bottom:6px;border-bottom:1px solid var(--border-light,var(--border))}
+.mm-pnl__bar .mm-selbar > .mm-ck{margin-right:4px}
+.mm-je__h > .mm-ck{display:none}
+.mm-pnl.is-pick .mm-je__h > .mm-ck{display:inline-flex}
+.mm-pnl.is-pick .mm-je__h{cursor:pointer}
+.mm-pnl.is-pick .mm-je.is-ed:not(.is-sel){background:none}
+.mm-je.is-sel{background:color-mix(in srgb,var(--accent) 11%,transparent);box-shadow:inset 2px 0 0 var(--accent)}
+.mm-je.is-sel + .mm-je{border-top-color:transparent}
+@media (max-width:600px){
+  .mm-sbtn{height:32px;padding:0 10px}
+  .mm-types.is-sel .mm-sbtn{height:30px}
+  .mm-card5>.mm-types.is-sel{min-height:30px;line-height:30px}
+  .mm-ck{width:18px;height:18px}
+}

@@ -331,3 +331,145 @@ def test_history_stamp_uses_user_timezone():
         user_tzinfo(None, -240).utcoffset(utc) == resolve_tzinfo(None, -240)[0].utcoffset(utc)
     assert stamp_history_text("x", utc, user_tzinfo("UTC+04:00")) == "[24.11.2026 08:30] x"
     assert stamp_history_text("x", None, user_tzinfo("Europe/Samara")) == "x"
+
+
+# ── порция, таймаут, фоновый запуск (пул-заглушка, без PostgreSQL) ───────────
+
+from datetime import datetime, timedelta, timezone as _tz
+
+
+class _FakePool:
+    """Отдаёт живые записи и сводки; _apply подменяется и «архивирует» в памяти."""
+
+    def __init__(self, n, summaries=0):
+        t0 = datetime(2026, 1, 1, tzinfo=_tz.utc)
+        self.rows = [dict(id=i + 1, entry_type="evolution", content=f"запись {i}", priority=3,
+                          created_at=t0 + timedelta(minutes=i)) for i in range(n)]
+        self.sums = [dict(id=1000 + i, content=f"сводка {i}", created_at=t0 + timedelta(minutes=i))
+                     for i in range(summaries)]
+
+    async def execute(self, *a):
+        return "UPDATE 0"
+
+    async def fetch(self, sql, *a):
+        if "entry_type = 'summary'" in sql:
+            return sorted(self.sums, key=lambda r: r["created_at"], reverse=True)
+        return sorted(self.rows, key=lambda r: (r["priority"], -r["created_at"].timestamp()))
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    def make(n, summaries=0):
+        db = SimpleNamespace(pool=_FakePool(n, summaries))
+
+        async def apply(db_, chat_id, ids, types, amap, text, merged=()):
+            db_.pool.rows = [r for r in db_.pool.rows if r["id"] not in ids]
+            db_.pool.sums = [r for r in db_.pool.sums if r["id"] not in merged]
+            db_.pool.sums.append(dict(id=5000 + len(db_.pool.sums), content=text,
+                                      created_at=datetime.now(_tz.utc)))
+            return 5000
+        monkeypatch.setattr(jc, "_apply", apply)
+        return db
+    return make
+
+
+def _arun(coro):
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
+def test_batch_limited_and_oldest_first(fake, monkeypatch):
+    monkeypatch.setattr(jc, "MAX_BATCH", 4)
+    db = fake(15)               # 15 - 4 = 11 > порога 8, нужен ещё проход
+    res = _arun(jc.maybe_compress_journal(db, _LLM(), CHAT, "evolution"))
+    assert res["compressed"] and res["archived_ids"] == [1, 2, 3, 4] and res["more"] is True
+
+
+def test_merge_limited(fake, monkeypatch):
+    monkeypatch.setattr(jc, "MAX_MERGE", 2)
+    db = fake(9, summaries=5)
+    res = _arun(jc.maybe_compress_journal(db, _LLM(), CHAT, "evolution"))
+    assert res["merged_summary_ids"] == [1000, 1001] and res["more"] is True
+
+
+def test_timeout_leaves_journal_untouched(fake, monkeypatch):
+    monkeypatch.setattr(jc, "LLM_TIMEOUT", 0.05)
+
+    class Slow(_LLM):
+        async def ainvoke(self, messages):
+            await asyncio.sleep(1)
+
+    db = fake(10)
+    res = _arun(jc.maybe_compress_journal(db, Slow(), CHAT, "evolution"))
+    assert res["compressed"] is False and "таймаут" in res["reason"]
+    assert len(db.pool.rows) == 10
+
+
+def test_background_drains_backlog_in_passes(fake, monkeypatch):
+    monkeypatch.setattr(jc, "AUTO_COMPRESSION", True)
+    monkeypatch.setattr(jc, "MAX_BATCH", 5)
+    db, llm = fake(30, summaries=4), _LLM()
+
+    async def go():
+        first = jc.schedule_compression(db, llm, CHAT, "evolution")
+        second = jc.schedule_compression(db, llm, CHAT, "evolution")
+        await jc._RUNNING[CHAT]
+        return first, second
+
+    first, second = _arun(go())
+    assert first == {"scheduled": True} and second["scheduled"] is False
+    assert len(db.pool.rows) <= jc.COMPRESSION_THRESHOLD
+    assert len(db.pool.sums) <= jc.MAX_SUMMARIES
+    assert len(llm.calls) == 5 and CHAT not in jc._RUNNING
+
+
+def test_insert_returns_without_waiting_llm(fake, monkeypatch):
+    monkeypatch.setattr(jc, "AUTO_COMPRESSION", True)
+    from agent.tools.journal import journal_handler as jh
+
+    async def fake_insert(*a, **k):
+        return {"ok": True, "id": 1}
+    monkeypatch.setattr(jh, "_do_insert", fake_insert)
+
+    class Hang(_LLM):
+        async def ainvoke(self, messages):
+            await asyncio.sleep(30)
+
+    db = fake(20)
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        t = loop.time()
+        res = await asyncio.wait_for(jh.handle_journal_operation(
+            db=db, llm=Hang(), chat_id=CHAT, action="insert",
+            entry_type="evolution", content="x"), 2)
+        took = loop.time() - t
+        task = jc._RUNNING.pop(CHAT)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return res, took
+
+    res, took = _arun(go())
+    assert res["ok"] and res["compression"] == {"scheduled": True} and took < 1
+
+
+def test_schedule_skips_identity():
+    assert jc.schedule_compression(None, None, "x", "identity") is None
+
+
+def test_insert_skips_compression_when_disabled(fake, monkeypatch):
+    from agent.tools.journal import journal_handler as jh
+
+    async def fake_insert(*a, **k):
+        return {"ok": True, "id": 1}
+    monkeypatch.setattr(jh, "_do_insert", fake_insert)
+    monkeypatch.setattr(jc, "AUTO_COMPRESSION", False)
+    db, llm = fake(20), _LLM()
+    res = _arun(jh.handle_journal_operation(
+        db=db, llm=llm, chat_id=CHAT, action="insert",
+        entry_type="evolution", content="x"))
+    assert res["ok"] and "compression" not in res
+    assert CHAT not in jc._RUNNING and llm.calls == []

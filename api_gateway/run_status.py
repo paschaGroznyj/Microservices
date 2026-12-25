@@ -389,8 +389,13 @@ async def clear_running(chat_id, ok: bool = True, request_id: str | None = None)
     raw_r = None
     try:
         raw_run = await _redis.get(_key(chat_id))
+        cur_rid = (json.loads(raw_run) or {}).get("request_id") if raw_run else None
+        if request_id and cur_rid and cur_rid != request_id:
+            # Финал старого хода пришёл, когда в чате уже идёт новый: флаг и
+            # рассуждения принадлежат новому ходу, не трогаем.
+            return
         if raw_run and not rid:
-            rid = (json.loads(raw_run) or {}).get("request_id")
+            rid = cur_rid
     except Exception:
         pass
     try:

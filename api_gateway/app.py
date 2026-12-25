@@ -318,6 +318,10 @@ async def receive_bot_message(bot_msg: BotMessage):
     # чтобы сбой сокета не оставил висящий флаг в Redis.
     msg_dict = bot_msg.message if isinstance(bot_msg.message, dict) else {}
     await run_status.clear_running(bot_msg.chat_id, request_id=msg_dict.get("request_id"))
+    # Ход отменён новым сообщением: в чате уже идёт новый ход, его пузырь этот
+    # финал перезаписал бы. Запись есть в БД, после F5 она видна.
+    if msg_dict.get("superseded"):
+        return {"ok": True, "superseded": True}
 
     # Отправляем сообщение всем клиентам чата (WebSocket и SSE)
     await broadcast(bot_msg.chat_id, bot_msg.message)

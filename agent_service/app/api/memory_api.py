@@ -5,6 +5,7 @@ Memory API: статистика журнала, саммари и контек�
 - GET /web/memory/{chat_id}/stats — общие показники
 - GET /web/memory/{chat_id}/journal — список записей журнала с пагинацией
 - GET /web/memory/{chat_id}/summary — текст rolling summary
+- POST /web/memory/{chat_id}/journal/delete — удаление записей журнала из UI ({"ids": [...]})
 
 Авторизация: user_id передаётся гейтвеем в query-параметре.
 Владение чатом проверяется через chats, chats_forks или chat_sidebar_meta.
@@ -14,6 +15,7 @@ import json
 import logging
 from typing import Any
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
 
 memory_router = APIRouter()
 
@@ -231,6 +233,50 @@ async def get_journal_entries(
             "limit": limit,
             "offset": offset,
         }
+
+
+JOURNAL_DELETE_MAX = 500
+
+
+class JournalDeleteBody(BaseModel):
+    ids: list[int] = Field(..., min_length=1, max_length=JOURNAL_DELETE_MAX)
+
+
+@memory_router.post("/web/memory/{chat_id}/journal/delete")
+async def delete_journal_entries(
+    chat_id: str,
+    body: JournalDeleteBody,
+    user_id: int = Query(..., description="User ID from gateway"),
+) -> dict[str, Any]:
+    """Удаление записей журнала из UI (панель «Память чата»).
+
+    Удаляются только записи этого чата: чужие id в списке молча пропускаются.
+    Удаление окончательное, архив и expire здесь не используются.
+    """
+    if not _db or not _db.pool:
+        raise HTTPException(status_code=503, detail="DB not available")
+
+    has_access = await _check_ownership(chat_id, user_id)
+    if not has_access:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    ids = sorted({i for i in body.ids if i > 0})
+    if not ids:
+        raise HTTPException(status_code=400, detail="no ids")
+
+    async with _db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            "DELETE FROM agent_journal WHERE chat_id = $1 AND id = ANY($2::bigint[]) RETURNING id",
+            chat_id, ids,
+        )
+        deleted = sorted(r["id"] for r in rows)
+        total = await conn.fetchval(
+            "SELECT COUNT(*) FROM agent_journal WHERE chat_id = $1 AND NOT is_archived AND NOT is_expired",
+            chat_id,
+        ) or 0
+
+    logging.info(f"[memory_api] journal delete chat={chat_id} user={user_id} asked={len(ids)} deleted={len(deleted)}")
+    return {"deleted": deleted, "total": total}
 
 
 @memory_router.get("/web/memory/{chat_id}/summary")

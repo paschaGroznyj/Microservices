@@ -1869,12 +1869,17 @@ class ChatApp {
     }
 
     _renderSafeMarkdownHtml(mdText) {
-        let html = this._parseMarkdown(mdText);
+        const math = window.MathRender ? window.MathRender.mathProtect(mdText) : { text: mdText, items: [] };
+        let html = this._parseMarkdown(math.text);
         if (typeof DOMPurify !== 'undefined') {
             html = DOMPurify.sanitize(html, {
                 ADD_TAGS: ['table', 'thead', 'tbody', 'tr', 'th', 'td'],
                 ADD_ATTR: ['colspan', 'rowspan', 'align']
             });
+        }
+        if (window.MathRender && math.items && math.items.length) {
+            html = window.MathRender.mathRestoreHtml(html, math.items);
+            requestAnimationFrame(() => window.MathRender.renderMathInElement(document.body));
         }
         const tmp = document.createElement('div');
         tmp.innerHTML = html;

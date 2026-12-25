@@ -3780,3 +3780,20 @@ pre {
 
 /* Ход по результату задачи: волна — продолжение прошлого ответа агента, без отступа нового хода */
 .agent-placeholder.agent-placeholder--cont { margin-top: -8px; }
+
+/* ───── Формулы KaTeX в сообщениях ───── */
+.md-math { overflow-wrap: normal; word-break: normal; }
+.md-math .katex { font-size: 1.05em; }
+.md-math--block { display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden; margin: .6em 0; padding: 2px 0; }
+.md-math--block .katex-display { margin: 0; }
+.md-math--block.is-wide { scrollbar-width: thin; --mm-l: 0px; --mm-r: 28px; mask-image: linear-gradient(to right, transparent 0, #000 var(--mm-l), #000 calc(100% - var(--mm-r)), transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--mm-l), #000 calc(100% - var(--mm-r)), transparent 100%); }
+.md-math--block.is-wide:not(.at-start) { --mm-l: 28px; }
+.md-math--block.is-wide.at-end { --mm-r: 0px; }
+td .md-math--block .katex-display,
+p > .md-math--block:only-child { margin: 0; }
+.md-math.is-pending,
+.md-math.is-raw { font-family: var(--font-mono, monospace); font-size: .88em; color: var(--text-secondary, #888); white-space: pre-wrap; }
+.md-math.is-pending.md-math--block,
+.md-math.is-raw.md-math--block { padding: 6px 0; }
+.md-math .katex-error { color: #c2410c !important; }
+[data-theme="dark"] .md-math .katex-error { color: #fb923c !important; }

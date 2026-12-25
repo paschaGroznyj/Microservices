@@ -105,7 +105,17 @@
         if (ev === 'agent_start' && rid && m.rid && rid !== m.rid) { m.ev = []; m.user = {}; m.stop = null; }
         // Стоп пользователем (done ok:false): незавершённые вызовы замораживаем, ветку закрываем ⊗.
         if (ev === 'done') {
-            if (f.ok !== false || m.stop) return false;
+            // Ход завершился, а tool_end какого-то вызова не дошёл: закрываем его без длительности,
+            // иначе узел «крутится» и тикает до конца ответа (10 мин вместо реальных 88 с).
+            if (f.ok !== false) {
+                if (rid && m.rid && rid !== m.rid) return false;
+                var lost = false;
+                m.ev.forEach(function (e) {
+                    if (e.k === 'tool' && e.t1 == null) { e.t1 = Math.max(t, e.t); e.ts = e.t; e.ms = null; e.lost = true; lost = true; }
+                });
+                return lost;
+            }
+            if (m.stop) return false;
             if (rid && m.rid && rid !== m.rid) return false;
             m.stop = t;
             m.ev.forEach(function (e) {
@@ -205,7 +215,7 @@
         return '<div class="rr-tool' + (x.ok === false ? ' is-err' : '') + (x.t1 == null ? ' is-run' : '') + '">' +
             '<span class="rr-tool__ic">' + (IC[x.slot] || IC.other) + '</span>' +
             '<span class="rr-tool__n">' + esc(x.label) + '</span>' +
-            '<span class="rr-tool__d">' + (x.t1 == null ? '' : sec(x.ms)) + '</span>' +
+            '<span class="rr-tool__d">' + (x.t1 == null || x.ms == null ? '' : sec(x.ms)) + '</span>' +
             '<span class="rr-tool__st">' + st + '</span></div>';
     }
     function roundTitle(r) {
@@ -239,6 +249,8 @@
     }
     function wall(calls) {
         if (calls.some(function (x) { return x.t1 == null; })) return null;
+        calls = calls.filter(function (x) { return !x.lost; });
+        if (!calls.length) return null;
         var s = Math.min.apply(null, calls.map(function (x) { return x.ts != null ? x.ts : x.t; }));
         return Math.max.apply(null, calls.map(function (x) { return x.t1; })) - s;
     }
@@ -305,7 +317,7 @@
             '<span class="rg-n">' + esc(x.label) + '</span>' +
             (err ? '<span class="rg-e">ошибка</span>' : '') + (stp ? '<span class="rg-e rg-e--stop">прерван</span>' : '') +
             (hasF ? '<span class="rg-fh" role="button" tabindex="0" aria-expanded="' + fopen + '">' + filesSum(x.files) + IC.chev + '</span>' : '') +
-            '<span class="rg-d">' + sec(run ? Date.now() - x.t : x.ms) + '</span>' + side +
+            '<span class="rg-d">' + (run ? sec(Date.now() - x.t) : x.ms == null ? '' : sec(x.ms)) + '</span>' + side +
             (fopen ? filesPanel(m, x) : '') + '</div>';
     }
     function tkHtml(m, id) {
@@ -598,7 +610,7 @@
                 var ts = +e.ts || lastTs; lastTs = ts;
                 if (e.ev === 'think_end') { if (si < steps.length) addThought(m, steps[si++], ts); return; }
                 if (e.ev === 'tool_start' || e.ev === 'tool_end') applyFlow(m, e, ts);
-                else if (e.ev === 'done' && e.ok === false) applyFlow(m, e, ts);
+                else if (e.ev === 'done') applyFlow(m, e, ts);
             });
             for (; si < steps.length; si++) addThought(m, steps[si], lastTs);
             // Мысли и тулы, пришедшие живьём после снимка, не теряем.

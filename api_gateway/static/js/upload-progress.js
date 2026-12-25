@@ -15,16 +15,29 @@ const UploadProgress = (() => {
     const C = 2 * Math.PI * R;
     const HOSTS = '.fa-tile__media, .gc-collage__cell, .gc-files .fa-chip, .fa-chip--audio, .fa-chip:not(.fa-tile)';
 
+    // Контур может держать запрос с вложением без ответа. Без таймеров XHR
+    // висел бесконечно, и sendMessage не отправлял само сообщение.
+    const STALL_MS = 20000;     // байты не двигаются столько — обрыв
+    const RESPONSE_MS = 60000;  // байты ушли, ответа сервера нет столько — обрыв
+
     function send(url, formData, opts = {}) {
         return new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest();
+            let timer = null;
+            const arm = (ms) => {
+                clearTimeout(timer);
+                timer = setTimeout(() => { timedOut = true; xhr.abort(); }, ms);
+            };
+            let timedOut = false;
             xhr.open('POST', url, true);
             xhr.withCredentials = true;
             xhr.upload.onprogress = (e) => {
+                arm(STALL_MS);
                 if (e.lengthComputable && e.total > 0) opts.onProgress?.(e.loaded / e.total);
             };
             // Байты ушли, сервер ещё раскладывает файлы (OBS/Redis).
-            xhr.upload.onload = () => { opts.onProgress?.(1); opts.onSent?.(); };
+            xhr.upload.onload = () => { arm(RESPONSE_MS); opts.onProgress?.(1); opts.onSent?.(); };
+            xhr.onloadend = () => clearTimeout(timer);
             xhr.onload = () => {
                 const text = xhr.responseText || '';
                 const res = {
@@ -37,7 +50,10 @@ const UploadProgress = (() => {
                 resolve(res);
             };
             xhr.onerror = () => reject(new TypeError('Network error'));
-            xhr.onabort = () => reject(new DOMException('Aborted', 'AbortError'));
+            xhr.onabort = () => reject(timedOut
+                ? new DOMException('Upload timed out', 'TimeoutError')
+                : new DOMException('Aborted', 'AbortError'));
+            arm(STALL_MS);
             xhr.send(formData);
         });
     }

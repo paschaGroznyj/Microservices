@@ -22,6 +22,8 @@ from app import group_attachments as group_attachments_module
 from app import thumbs as thumbs_module
 from app import avatars as avatars_module
 from app import messenger_secrets as messenger_secrets_module
+from app import year_review as year_review_module
+from app import events as events_module
 from app.core import file_thumbs
 from app.db.telegram_db import TelegramDB
 from app.db.max_db import MaxDB
@@ -109,6 +111,8 @@ app.include_router(group_chat_module.router)
 app.include_router(attachments_module.router)
 app.include_router(group_attachments_module.router)
 app.include_router(messenger_secrets_module.router)
+app.include_router(year_review_module.router)
+app.include_router(events_module.router)
 
 # Telegram-интеграция: отдельный слой БД (allow-list + per-chat настройки).
 tg_db = TelegramDB(None)  # pool проставится на startup
@@ -151,6 +155,7 @@ class ChatMessage(BaseModel):
     message_id: str
     has_files: bool = False
     files: list = []
+    files_failed: list[str] = []   # имена вложений, которые фронт не смог залить
     agent_model: str | None = None
     # глубина размышлений выбранной модели: low/medium/high/xhigh/max, None = дефолт YAML
     reasoning_level: str | None = None
@@ -227,6 +232,13 @@ async def startup():
     max_db.pool = db.pool
     # Ключи API из /start ботов: владелец личного чата -> auth_service (тот же маршрут, что из профиля).
     messenger_secrets_module.bind(tg_db, max_db, AUTH_SERVICE_URL)
+    year_review_module.bind(db.pool)
+    # События ивентов (events): открытие итогов года, финал, выгрузка PDF.
+    try:
+        await events_module.ensure_schema(db.pool)
+    except Exception as e:
+        logging.error(f"events schema: {e}")
+    events_module.bind(db.pool)
     await max_db.init_db_pool()
 
     # Redis-клиент для обратного пути мобильного клиента (long-poll).
@@ -598,6 +610,7 @@ async def send_message(chat: ChatMessage):
         "message_id": chat.message_id,
         "has_files": chat.has_files,
         "files": chat.files,
+        "files_failed": [str(n)[:200] for n in (chat.files_failed or [])][:20],
         "agent_model": chat.agent_model,
         "reasoning_level": chat.reasoning_level,
         "gateway_target": chat.gateway_target,

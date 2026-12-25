@@ -32,6 +32,8 @@ from sigma_status_store import status_store
 import presence
 import editor_gw
 import onboarding_gw
+import year_review_gw
+import events_gw
 import run_status
 import json_pack
 import cache_bust
@@ -92,6 +94,18 @@ async def lifespan(app: FastAPI):
         auth_url=SERVICES['auth']['url'],
         get_current_user=get_current_user,
     )
+    # Итоги года: тот же прокси в chats_service /year-review, что и в main.
+    year_review_gw.bind(
+        http_client=app.state.http_client,
+        chats_url=SERVICES['chats']['url'],
+        get_current_user=get_current_user,
+        admin_usernames=ADMIN_USERNAMES,
+    )
+    events_gw.bind(
+        http_client=app.state.http_client,
+        chats_url=SERVICES['chats']['url'],
+        get_current_user=get_current_user,
+    )
 
     yield
 
@@ -105,6 +119,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="API Gateway SIGMA", lifespan=lifespan)
 app.include_router(editor_gw.router)
 app.include_router(onboarding_gw.router)
+app.include_router(year_review_gw.router)
+app.include_router(events_gw.router)
 # app = FastAPI(title="API Gateway", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
@@ -203,9 +219,12 @@ async def bot_status(payload: BotStatus):
 async def receive_bot_message(bot_msg: BotMessage):
     """Получаем финальное сообщение бота от chats-consumer и помечаем chat done для polling."""
     logging.info(f"[sigma] bot_message chat_id={bot_msg.chat_id}")
+    msg_dict = bot_msg.message if isinstance(bot_msg.message, dict) else {}
+    # Ход отменён новым сообщением: done для поллинга принадлежит новому ходу.
+    if msg_dict.get("superseded"):
+        return {"ok": True, "superseded": True}
     status_store.mark_done(bot_msg.chat_id, bot_msg.message)
     # Финал пришёл — снимаем Redis-флаг «агент в работе» (общий для гейтвеев).
-    msg_dict = bot_msg.message if isinstance(bot_msg.message, dict) else {}
     await run_status.clear_running(bot_msg.chat_id, request_id=msg_dict.get("request_id"))
     return {"ok": True}
 

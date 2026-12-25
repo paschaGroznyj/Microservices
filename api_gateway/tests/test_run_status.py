@@ -241,3 +241,20 @@ def test_flow_push_trims(redis_mock, mocker):
     redis_mock.rpush.return_value = 9
     run(run_status.flow_push("c1", "tool_end", "r1"))
     redis_mock.ltrim.assert_awaited_once_with("flow:c1", -2, -1)
+
+
+def test_clear_running_skips_stale_request(redis_mock):
+    """Финал старого хода, когда в чате уже идёт новый: флаг, рассуждения и flow не трогаем."""
+    redis_mock.rpush.return_value = 1
+    async def get(k):
+        if k == "agent:running:c1":
+            return json.dumps({"request_id": "r-new"})
+        if k == "agent:reasoning:c1":
+            return json.dumps({"request_id": "r-new", "started_at": 100.0})
+        return None
+    redis_mock.get.side_effect = get
+    redis_mock.delete.reset_mock()
+    run(run_status.clear_running("c1", request_id="r-old"))
+    redis_mock.delete.assert_not_awaited()
+    redis_mock.set.assert_not_awaited()
+    redis_mock.rpush.assert_not_awaited()

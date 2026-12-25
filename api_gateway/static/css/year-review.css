@@ -1,0 +1,470 @@
+/* «Итоги года» — модалка-сторис поверх GET /api/year-review.
+   Стиль: тихая монохромная типографика поверх «жидкого» перелива.
+   У слайда свой тон из четырёх цветов: --yr-c3 светлый, --yr-c1 и --yr-c2
+   основные, --yr-c4 глубокий. Цвет живёт только в фоне; текст, линии
+   и кнопки — чернила --yr-ink/--yr-line (белые в тёмной теме, чёрные в светлой).
+   Радиусы: 0 у карточки и блоков, полная пилюля у кнопок и меток. Теней нет.
+   Разметку строит static/js/year-review.js. */
+@property --yr-c1 { syntax: '<color>'; inherits: true; initial-value: #f2b24c; }
+@property --yr-c2 { syntax: '<color>'; inherits: true; initial-value: #e8743b; }
+@property --yr-c3 { syntax: '<color>'; inherits: true; initial-value: #a0e0ab; }
+@property --yr-c4 { syntax: '<color>'; inherits: true; initial-value: #a52d25; }
+@property --yr-p { syntax: '<number>'; inherits: true; initial-value: 0; }
+
+.yr-modal {
+  position: fixed; inset: 0; z-index: 10000;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--font-ui, "Google Sans", system-ui, sans-serif);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+.yr-modal *, .yr-modal *::before, .yr-modal *::after { box-sizing: border-box; }
+.yr-modal button { font: inherit; }
+.yr-modal__backdrop {
+  position: absolute; inset: 0;
+  /* как у модалок приложения (.profile-overlay / .modal-overlay в modals.css) */
+  background: rgba(0, 0, 0, .55);
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+  opacity: 0; transition: opacity .3s ease;
+}
+/* пока итоги открыты, декор под размытием стоит: иначе мигающая гирлянда и снег
+   заставляют пересчитывать размытие каждый кадр */
+html.yr-lock body :not(.yr-modal, .yr-modal *),
+html.yr-lock body :not(.yr-modal, .yr-modal *)::before,
+html.yr-lock body :not(.yr-modal, .yr-modal *)::after { animation-play-state: paused !important; }
+.yr-modal.is-open .yr-modal__backdrop { opacity: 1; }
+.yr-modal.is-closing .yr-modal__backdrop { opacity: 0; transition-duration: .22s; }
+
+/* ── карточка ─────────────────────────────────────────────── */
+.yr-card {
+  --yr-c1: #f2b24c; --yr-c2: #e8743b; --yr-c3: #a0e0ab; --yr-c4: #a52d25;
+  --yr-p1: #f2b24c; --yr-p2: #e8743b; --yr-p3: #a0e0ab;
+  --yr-base: #0a0b08;
+  --yr-ink: #ffffff; --yr-ink2: rgba(255, 255, 255, .8); --yr-ink3: rgba(255, 255, 255, .5);
+  --yr-line: rgba(255, 255, 255, .32); --yr-hair: rgba(255, 255, 255, .18);
+  --yr-ease: cubic-bezier(.19, 1, .22, 1);
+  position: relative; isolation: isolate; container-type: size;
+  display: flex; flex-direction: column;
+  width: min(420px, calc(100vw - 32px));
+  height: min(700px, calc(100dvh - 48px));
+  min-height: 540px;
+  border-radius: 0; overflow: hidden;
+  background: var(--yr-base);
+  color: var(--yr-ink);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .1);
+  outline: none;
+  opacity: 0; transform: scale(.4) translateY(30px);
+  transform-origin: var(--yr-ox, 50%) var(--yr-oy, 100%);
+  transition: transform .8s var(--yr-ease), opacity .3s ease,
+              --yr-c1 1.2s ease, --yr-c2 1.2s ease, --yr-c3 1.2s ease, --yr-c4 1.2s ease;
+}
+[data-theme="light"] .yr-card {
+  --yr-base: #f1efe9;
+  --yr-ink: #000000; --yr-ink2: rgba(0, 0, 0, .74); --yr-ink3: rgba(0, 0, 0, .5);
+  --yr-line: rgba(0, 0, 0, .85); --yr-hair: rgba(0, 0, 0, .16);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .12);
+}
+.yr-modal.is-open .yr-card { opacity: 1; transform: none; }
+.yr-modal.is-closing .yr-card { opacity: 0; transform: scale(.96); transition: transform .26s ease, opacity .22s ease; }
+
+/* gold — палитра референса: шалфей → янтарь → бычья кровь */
+.yr-card[data-tone="blue"]  { --yr-c1: #8190ff; --yr-c2: #3fb6f2; --yr-c3: #a8ece4; --yr-c4: #2a2386; --yr-p1: #8190ff; --yr-p2: #3fb6f2; --yr-p3: #a8ece4; }
+.yr-card[data-tone="green"] { --yr-c1: #35c991; --yr-c2: #a6d95e; --yr-c3: #b8f0dc; --yr-c4: #0d5243; --yr-p1: #35c991; --yr-p2: #8fd97a; --yr-p3: #b8f0dc; }
+.yr-card[data-tone="red"]   { --yr-c1: #ff6f91; --yr-c2: #ff9a57; --yr-c3: #ffd2aa; --yr-c4: #7a173c; --yr-p1: #ff6f91; --yr-p2: #ff9a57; --yr-p3: #ffd2aa; }
+/* на белом светлые концы градиента не читаются: стопы на ступень темнее */
+[data-theme="light"] .yr-card                     { --yr-c1: #b46606; --yr-c2: #a33c15; }
+[data-theme="light"] .yr-card[data-tone="blue"]  { --yr-c1: #4453d6; --yr-c2: #1672b0; }
+[data-theme="light"] .yr-card[data-tone="green"] { --yr-c1: #0c8a5f; --yr-c2: #4f8a16; }
+[data-theme="light"] .yr-card[data-tone="red"]   { --yr-c1: #d63862; --yr-c2: #c25418; }
+/* золото на светлом: мятный рядом с янтарём в пастели даёт хаки — светлый край сливочный */
+[data-theme="light"] .yr-card[data-tone="gold"]  { --yr-p3: #ffe3a0; }
+/* «Цвет года»: весь перелив — оттенки цвета пользователя (JS считает --yr-s*) */
+.yr-card[data-sw] { --yr-c1: var(--yr-s1); --yr-c2: var(--yr-s2); --yr-c3: var(--yr-s3); --yr-c4: var(--yr-s4); --yr-p1: var(--yr-sp1); --yr-p2: var(--yr-sp2); --yr-p3: var(--yr-sp3); }
+[data-theme="light"] .yr-card[data-sw] { --yr-c1: var(--yr-s1l); --yr-c2: var(--yr-s2l); --yr-p3: var(--yr-sp3); }
+
+/* фон: «жидкий» перелив четырёх цветов тона. Пятна — вытянутые эллипсы
+   с мягким краем, плывут через transform (без filter: blur, кадр дешёвый).
+   Это запасной вариант: при WebGL поверх рисуется живой перелив (.yr-gl).
+   Сверху затенение для читаемости и плёночное зерно, которое прячет полосы. */
+.yr-bg {
+  position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+  --yr-b3: color-mix(in srgb, var(--yr-c3) 54%, #000);
+  --yr-b1: color-mix(in srgb, var(--yr-c1) 60%, #000);
+  --yr-b2: color-mix(in srgb, var(--yr-c2) 58%, #000);
+  --yr-b4: color-mix(in srgb, var(--yr-c4) 82%, #000);
+  background: color-mix(in srgb, var(--yr-c4) 26%, var(--yr-base));
+}
+[data-theme="light"] .yr-bg {
+  --yr-b3: color-mix(in oklch, var(--yr-p3) 66%, #fff);
+  --yr-b1: color-mix(in oklch, var(--yr-p1) 50%, #fff);
+  --yr-b2: color-mix(in oklch, var(--yr-p2) 46%, #fff);
+  --yr-b4: color-mix(in oklch, var(--yr-p1) 42%, color-mix(in oklch, var(--yr-c4) 22%, #fff));
+  background: color-mix(in oklch, var(--yr-p3) 28%, #fbfaf7);
+}
+.yr-liq { position: absolute; left: -12cqw; top: -12cqh; width: 124cqw; height: 124cqh; }
+.yr-liq i { position: absolute; display: block; border-radius: 50%; will-change: transform; }
+/* светлая лента сверху, тёмный карман под ней, янтарная лента наискось вниз, горячий низ */
+.yr-blob--1 { left: -10%; top: 2%; width: 100%; height: 32%; background: radial-gradient(closest-side, var(--yr-b3), transparent); transform: rotate(-12deg); animation: yr-flow-1 23s ease-in-out infinite alternate; }
+.yr-blob--2 { left: -6%; top: 28%; width: 120%; height: 30%; background: radial-gradient(closest-side, var(--yr-b1), transparent); transform: rotate(52deg); animation: yr-flow-2 29s ease-in-out infinite alternate; }
+.yr-blob--3 { left: 26%; top: 62%; width: 96%; height: 40%; background: radial-gradient(closest-side, var(--yr-b2), transparent); transform: rotate(-16deg); animation: yr-flow-3 26s ease-in-out infinite alternate; }
+.yr-blob--4 { left: -16%; top: 44%; width: 72%; height: 40%; background: radial-gradient(closest-side, var(--yr-b4), transparent); transform: rotate(24deg); opacity: .9; animation: yr-flow-4 31s ease-in-out infinite alternate; }
+.yr-blob--5 { left: 44%; top: 12%; width: 72%; height: 30%; background: radial-gradient(closest-side, var(--yr-b1), transparent); transform: rotate(-34deg); opacity: .75; animation: yr-flow-2 37s ease-in-out infinite alternate-reverse; }
+.yr-blob--6 { left: -8%; top: 74%; width: 76%; height: 26%; background: radial-gradient(closest-side, var(--yr-b3), transparent); transform: rotate(10deg); opacity: .65; animation: yr-flow-1 34s ease-in-out infinite alternate-reverse; }
+.yr-blob--7 { left: 50%; top: 40%; width: 70%; height: 22%; background: radial-gradient(closest-side, var(--yr-b2), transparent); transform: rotate(70deg); opacity: .6; animation: yr-flow-3 41s ease-in-out infinite alternate-reverse; }
+@keyframes yr-flow-1 { to { transform: translate(8%, 6%) rotate(-4deg) scale(1.08, .9); } }
+@keyframes yr-flow-2 { to { transform: translate(-6%, 8%) rotate(44deg) scale(.92, 1.12); } }
+@keyframes yr-flow-3 { to { transform: translate(-10%, -6%) rotate(-30deg) scale(1.1); } }
+@keyframes yr-flow-4 { to { transform: translate(10%, -8%) rotate(40deg) scale(.9, 1.1); } }
+
+/* живой перелив (year-review.js → liquid()): canvas под затенением и зерном,
+   CSS-пятна при этом не рисуются; пробы цвета невидимы */
+/* светлый край перелива для шейдера в тёмной теме: у золота вместо шалфея янтарный
+   блик — шалфей на тёмном рядом с янтарём даёт оливу */
+.yr-card { --yr-gl3: var(--yr-c3); }
+.yr-card[data-tone="gold"]:not([data-sw]) { --yr-gl3: #ffc56b; }
+.yr-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.yr-bg--gl .yr-liq { display: none; }
+.yr-gl__probe { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* затенение: плотнее у текста сверху и у кнопок снизу */
+.yr-bg::after {
+  content: ""; position: absolute; inset: 0;
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, .36) 0%, rgba(0, 0, 0, .22) 40%, rgba(0, 0, 0, .2) 70%, rgba(0, 0, 0, .46) 100%),
+    radial-gradient(120% 90% at 50% 45%, transparent 55%, rgba(0, 0, 0, .35) 100%);
+}
+[data-theme="light"] .yr-bg::after {
+  background:
+    linear-gradient(180deg, rgba(251, 250, 247, .4) 0%, rgba(251, 250, 247, .1) 40%, rgba(251, 250, 247, .16) 72%, rgba(251, 250, 247, .48) 100%);
+}
+.yr-grain {
+  position: absolute; inset: 0; z-index: 1;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E") 0 0 / 160px 160px;
+  opacity: .34; mix-blend-mode: overlay;
+}
+[data-theme="light"] .yr-grain { opacity: .3; mix-blend-mode: multiply; }
+
+/* ── шапка: прогресс, бренд, закрыть ───────────────────── */
+.yr-top { position: relative; z-index: 3; padding: 12px 14px 0; display: flex; flex-direction: column; gap: 8px; }
+.yr-progress { display: flex; gap: 4px; }
+.yr-seg { flex: 1; min-width: 0; height: 14px; padding: 5px 0; border: 0; background: none; cursor: pointer; }
+.yr-seg > span { position: relative; display: block; height: 2px; border-radius: 0; overflow: hidden; background: color-mix(in srgb, var(--yr-ink) 26%, transparent); }
+.yr-seg > span::before {
+  content: ""; position: absolute; inset: 0;
+  background: var(--yr-ink);
+  transform: scaleX(0); transform-origin: left;
+}
+.yr-seg.is-done > span::before { transform: none; }
+.yr-seg.is-active > span::before { transform: none; transition: transform 1.25s var(--yr-ease); }
+.yr-brand { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-left: 15px; }
+.yr-brand__name { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--yr-ink); }
+.yr-brand__mark { width: 16px; height: 22px; display: inline-flex; align-items: center; justify-content: center; color: var(--yr-ink); }
+.yr-brand__mark svg { width: 14px; height: 14px; }
+.yr-brand__year { color: var(--yr-ink2); font-weight: 400; }
+.yr-close {
+  width: 36px; height: 36px; border: 1px solid var(--yr-line); border-radius: 50%; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--yr-ink); background: color-mix(in srgb, var(--yr-base) 22%, transparent);
+  transition: background .4s ease, color .4s ease, border-color .4s ease;
+}
+.yr-card svg path[stroke] { stroke-width: 1.5; }
+.yr-close svg { width: 16px; height: 16px; }
+.yr-close:hover { color: var(--yr-base); background: var(--yr-ink); border-color: var(--yr-ink); }
+.yr-close:focus-visible, .yr-nav:focus-visible, .yr-seg:focus-visible, .yr-retry:focus-visible { outline: 1px solid var(--yr-ink); outline-offset: 3px; }
+
+/* ── сцена и слайд ─────────────────────────────────────── */
+.yr-stage { position: relative; flex: 1; min-height: 0; }
+/* верх контента на одной высоте у всех слайдов: при листании заголовок не прыгает */
+.yr-slide {
+  position: absolute; inset: 0; overflow: hidden auto; scrollbar-width: none;
+  display: flex; flex-direction: column;
+  padding: clamp(20px, 7vh, 60px) 30px 12px;
+}
+.yr-slide::-webkit-scrollbar { display: none; }
+.yr-slide__body { display: flex; flex-direction: column; align-items: flex-start; }
+.yr-slide.is-out { animation: yr-out .26s ease both; pointer-events: none; }
+@keyframes yr-out { to { opacity: 0; transform: translateX(calc(var(--dir, 1) * -32px)) scale(.98); } }
+
+.yr-slide [data-r] { opacity: 0; }
+.yr-slide.is-in [data-r] { animation: yr-rise .9s var(--yr-ease) both; animation-delay: calc(var(--d, 0) * 1ms); }
+@keyframes yr-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+
+.yr-kicker {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 27px;
+  font-size: 11.5px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--yr-ink2);
+}
+.yr-kicker i { width: 18px; height: 1px; background: currentColor; }
+.yr-lead { margin: 18px 0 0; font-size: 19px; line-height: 1.3; color: var(--yr-ink2); text-wrap: pretty; }
+
+.yr-value {
+  display: grid; margin-top: 4px;
+  font-size: 92px; font-weight: 400; line-height: 1; letter-spacing: -.05em;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.yr-value[data-len="m"] { font-size: 78px; }
+.yr-value[data-len="l"] { font-size: 62px; }
+.yr-value > span { grid-area: 1 / 1; padding: 0 .04em .06em 0; color: var(--yr-ink); }
+.yr-value__ghost { visibility: hidden; }
+.yr-slide.is-in .yr-value { animation: yr-zoom 1.1s var(--yr-ease) both; animation-delay: calc(var(--d, 0) * 1ms); }
+
+@keyframes yr-zoom { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
+.yr-unit { margin-top: 4px; font-size: 22px; font-weight: 400; color: var(--yr-ink); }
+
+.yr-hero { margin: 10px 0 0; font-size: 38px; line-height: 1.08; font-weight: 400; letter-spacing: -.025em; color: var(--yr-ink); text-wrap: balance; }
+.yr-hero[data-len="m"] { font-size: 31px; }
+.yr-hero[data-len="l"] { font-size: 25px; line-height: 1.18; }
+.yr-hero .yr-w { display: inline-block; opacity: 0; }
+.yr-slide.is-in .yr-hero .yr-w { animation: yr-word .9s var(--yr-ease) both; animation-delay: calc(var(--d, 0) * 1ms); }
+@keyframes yr-word { from { opacity: 0; transform: translateY(.45em); } to { opacity: 1; transform: none; } }
+/* у Google Sans нет курсива — синтетический наклон дешевит; акцент тонким начертанием */
+.yr-hero__accent { font-weight: 300; }
+
+.yr-quote {
+  position: relative; margin: 18px 0 0; padding: 2px 0 2px 18px;
+  font-size: 17px; line-height: 1.45; font-weight: 400; color: var(--yr-ink);
+  border-left: 1px solid var(--yr-line);
+  display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+.yr-note { margin: 14px 0 0; max-width: 34ch; font-size: 15px; line-height: 1.45; color: var(--yr-ink2); text-wrap: pretty; }
+
+/* ── данные под цифрой ─────────────────────────────────── */
+.yr-bars { align-self: stretch; display: flex; flex-direction: column; gap: 12px; margin-top: 22px; }
+.yr-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; font-size: 13.5px; }
+.yr-bar__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--yr-ink); }
+.yr-bar__num { color: var(--yr-ink2); font-variant-numeric: tabular-nums; }
+.yr-bar__track { grid-column: 1 / -1; height: 2px; overflow: hidden; background: var(--yr-hair); }
+.yr-bar__fill {
+  display: block; height: 100%; width: calc(var(--w, 0) * 1%);
+  background: var(--yr-ink);
+  transform: scaleX(0); transform-origin: left;
+}
+.yr-slide.is-in .yr-bar__fill { transform: none; transition: transform 1.25s var(--yr-ease); transition-delay: calc(var(--d, 0) * 1ms); }
+
+.yr-meter { display: flex; align-items: center; gap: 18px; margin-top: 24px; }
+.yr-meter__ring { position: relative; flex: none; width: 108px; height: 108px; }
+.yr-meter__pct { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; color: var(--yr-ink); }
+.yr-meter__pct b { font-size: 22px; font-weight: 400; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.yr-meter__pct span { font-size: 12px; color: var(--yr-ink2); }
+.yr-ring {
+  --yr-p: 0; width: 100%; height: 100%; border-radius: 50%;
+  background: conic-gradient(var(--yr-ink) calc(var(--yr-p) * 1%), var(--yr-hair) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+}
+.yr-slide.is-in .yr-ring { --yr-p: var(--yr-to, 0); transition: --yr-p 1.6s var(--yr-ease) .35s; }
+.yr-meter__txt b { display: block; font-size: 28px; font-weight: 400; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--yr-ink); }
+.yr-meter__txt span { display: block; margin-top: 2px; font-size: 13.5px; line-height: 1.35; color: var(--yr-ink2); }
+.yr-meter__txt { min-width: 0; }
+.yr-meter__since { letter-spacing: -.02em; }
+.yr-meter__txt b[data-len="l"] { font-size: 23px; }
+
+.yr-stats { align-self: stretch; display: grid; grid-template-columns: 1fr 1fr; gap: 16px 18px; margin-top: 22px; }
+.yr-stat { padding: 12px 0 0; min-width: 0; border-top: 1px solid var(--yr-line); }
+.yr-stat b { display: block; font-size: 28px; font-weight: 400; letter-spacing: -.03em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--yr-ink); }
+.yr-stat span { display: block; margin-top: 2px; font-size: 13px; line-height: 1.3; color: var(--yr-ink2); }
+
+.yr-swatch { align-self: flex-start; flex: none; width: 112px; height: 112px; margin-top: 24px; border-radius: 28px; background: var(--sw, var(--accent)); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+[data-theme="light"] .yr-swatch { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
+.yr-slide.is-in .yr-swatch { animation: yr-zoom 1.1s var(--yr-ease) both; animation-delay: calc(var(--d, 0) * 1ms); }
+
+/* точки пользователей по числу запросов: «Вы» сверху, полоса точек, шкала мин—макс */
+.yr-strip { align-self: stretch; margin-top: 20px; }
+.yr-strip__plot { position: relative; height: 64px; margin: 0 7px; }
+.yr-strip__axis { position: absolute; left: -7px; right: -7px; top: 42px; height: 1px; background: var(--yr-hair); }
+.yr-strip__dot {
+  position: absolute; left: calc(var(--x, 0) * 1%); top: calc(42px + var(--y, 0) * 13px);
+  width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%;
+  background: color-mix(in srgb, var(--yr-ink) 48%, transparent);
+}
+[data-theme="light"] .yr-strip__dot { background: color-mix(in srgb, var(--yr-ink) 42%, transparent); }
+.yr-strip__tick { position: absolute; left: calc(var(--x, 0) * 1%); top: 57px; width: 1px; height: 5px; margin-left: -.5px; background: var(--yr-hair); }
+.yr-slide.is-in .yr-strip__dot { animation: yr-dot .7s var(--yr-ease) both; animation-delay: calc(var(--d, 0) * 1ms); }
+.yr-strip__you { position: absolute; left: calc(var(--x, 0) * 1%); top: 0; bottom: 0; width: 0; }
+.yr-strip__you::before { content: ""; position: absolute; left: -.5px; top: 20px; height: 15px; width: 1px; background: var(--yr-ink); }
+.yr-strip__you b {
+  position: absolute; top: 0; left: 0; transform: translateX(calc(var(--ax, .5) * -100%)); height: 20px; padding: 0 9px; border-radius: 999px;
+  display: inline-flex; align-items: center; font-size: 12px; font-weight: 500; color: var(--yr-base); white-space: nowrap;
+  background: var(--yr-ink);
+}
+.yr-strip__you i {
+  position: absolute; left: -5px; top: 37px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--yr-ink); outline: 1px solid var(--yr-ink); outline-offset: 3px;
+}
+.yr-slide.is-in .yr-strip__you { animation: yr-pop .9s var(--yr-ease) 1.15s both; }
+.yr-strip__scale { position: relative; height: 16px; margin-top: 6px; font-size: 12px; line-height: 16px; color: var(--yr-ink2); font-variant-numeric: tabular-nums; }
+.yr-strip__scale span { position: absolute; top: 0; white-space: nowrap; }
+.yr-strip__end { left: 0; }
+.yr-strip__end--r { left: auto; right: 0; }
+.yr-strip__tl { left: calc(7px + (100% - 14px) * var(--x, 0) / 100); transform: translateX(-50%); }
+.yr-strip__tl[hidden] { display: none; }
+.yr-strip__legend { margin: 8px 0 0; font-size: 12.5px; line-height: 1.3; color: var(--yr-ink2); }
+@keyframes yr-dot { from { opacity: 0; transform: scale(.2); } }
+@keyframes yr-pop { from { opacity: 0; transform: translateY(8px); } }
+
+/* контакты на финале: пожелания и вопросы — в Telegram и/или на почту */
+.yr-contact {
+  align-self: stretch; display: flex; align-items: center; gap: 14px; margin-top: 22px; padding: 14px 4px;
+  text-decoration: none; color: var(--yr-ink);
+  border-top: 1px solid var(--yr-line); border-bottom: 1px solid var(--yr-line);
+  transition: background .4s ease;
+}
+.yr-contact:hover { background: color-mix(in srgb, var(--yr-ink) 7%, transparent); }
+.yr-contact:active { background: color-mix(in srgb, var(--yr-ink) 11%, transparent); }
+.yr-contact:focus-visible { outline: 1px solid var(--yr-ink); outline-offset: 3px; }
+.yr-contact__ic { flex: none; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--yr-ink); border: 1px solid var(--yr-line); }
+.yr-contact__ic svg { width: 18px; height: 18px; }
+
+.yr-contact__txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.yr-contact__txt span { font-size: 13px; line-height: 1.3; color: var(--yr-ink2); }
+.yr-contact__txt b { font-size: 16px; line-height: 1.25; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.yr-contact__go { flex: none; display: inline-flex; color: var(--yr-ink2); }
+.yr-contact__go svg { width: 18px; height: 18px; }
+.yr-slide.is-in .yr-contact { animation: yr-rise .9s var(--yr-ease) .52s both; }
+.yr-contact + .yr-contact { margin-top: -1px; }
+.yr-contact + .yr-share { margin-top: 24px; }
+
+/* ── низ: счётчик и стрелки ────────────────────────────── */
+.yr-foot { position: relative; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 16px 16px 30px; }
+.yr-count { font-size: 13px; color: var(--yr-ink2); font-variant-numeric: tabular-nums; }
+.yr-navs { display: flex; gap: 8px; }
+.yr-nav {
+  height: 44px; min-width: 44px; padding: 0; border: 1px solid var(--yr-line); border-radius: 999px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  color: var(--yr-ink); background: color-mix(in srgb, var(--yr-base) 22%, transparent);
+  transition: background .4s ease, color .4s ease, border-color .4s ease, opacity .2s ease, transform .2s ease;
+}
+.yr-nav:hover:not(:disabled) { color: var(--yr-base); background: var(--yr-ink); border-color: var(--yr-ink); }
+.yr-nav--next { border-color: var(--yr-ink); }
+
+.yr-nav--next[data-mode="again"] { padding: 0 20px 0 16px; font-size: 14px; font-weight: 400; border-color: var(--yr-line); }
+.yr-nav:active:not(:disabled) { transform: scale(.96); }
+.yr-nav:disabled { opacity: .3; cursor: default; }
+.yr-nav--prev:disabled { opacity: 0; pointer-events: none; }
+.yr-nav svg { width: 18px; height: 18px; }
+
+/* тап-зоны для сенсорных экранов: левая треть — назад, остальное — вперёд */
+.yr-tap { display: none; position: absolute; top: 0; bottom: 0; z-index: 2; border: 0; padding: 0; background: none; -webkit-tap-highlight-color: transparent; }
+@media (hover: none) { .yr-tap { display: block; } }
+/* на финале тап-зоны перекрыли бы кнопку PDF; листать назад — свайпом или стрелкой */
+.yr-card[data-last] .yr-tap { display: none; }
+.yr-tap--prev { left: 0; width: 30%; }
+.yr-tap--next { right: 0; width: 70%; }
+
+/* ── загрузка и ошибка ─────────────────────────────────── */
+.yr-skel { display: flex; flex-direction: column; gap: 14px; align-self: stretch; }
+.yr-skel i { display: block; height: 14px; background: linear-gradient(90deg, color-mix(in srgb, var(--yr-ink) 8%, transparent) 0, color-mix(in srgb, var(--yr-ink) 16%, transparent) 50%, color-mix(in srgb, var(--yr-ink) 8%, transparent) 100%) 0 0 / 200% 100%; animation: yr-shimmer 1.6s linear infinite; }
+.yr-skel i:nth-child(1) { width: 34%; height: 14px; }
+.yr-skel i:nth-child(2) { width: 62%; margin-top: 8px; }
+.yr-skel i:nth-child(3) { width: 78%; height: 72px; }
+.yr-skel i:nth-child(4) { width: 48%; }
+@keyframes yr-shimmer { to { background-position: -200% 0; } }
+.yr-error { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.yr-error p { margin: 0; font-size: 17px; line-height: 1.4; color: var(--yr-ink); }
+.yr-retry { height: 44px; padding: 0 22px; border: 1px solid var(--yr-ink); border-radius: 999px; cursor: pointer; font-weight: 400; color: var(--yr-ink); background: transparent; transition: background .4s ease, color .4s ease; }
+.yr-retry:hover { color: var(--yr-base); background: var(--yr-ink); }
+
+html.yr-lock, html.yr-lock body { overflow: hidden; }
+
+/* ── мобильная: на весь экран ──────────────────────────── */
+@media (max-width: 640px) {
+  .yr-card {
+    width: 100vw; height: 100dvh; min-height: 0; box-shadow: none;
+    padding-top: env(safe-area-inset-top, 0); padding-bottom: env(safe-area-inset-bottom, 0);
+  }
+  .yr-slide { padding-left: 24px; padding-right: 24px; }
+  .yr-foot { padding-left: 24px; }
+  .yr-close { width: 44px; height: 44px; }
+  .yr-value { font-size: 84px; }
+  .yr-value[data-len="m"] { font-size: 70px; }
+  .yr-value[data-len="l"] { font-size: 56px; }
+  .yr-hero { font-size: 34px; }
+  .yr-hero[data-len="m"] { font-size: 28px; }
+  .yr-hero[data-len="l"] { font-size: 23px; }
+}
+@media (max-width: 360px) {
+  .yr-slide { padding-left: 18px; padding-right: 18px; }
+  .yr-value { font-size: 72px; } .yr-value[data-len="m"] { font-size: 60px; } .yr-value[data-len="l"] { font-size: 48px; }
+  .yr-lead { font-size: 17px; } .yr-unit { font-size: 21px; }
+}
+@media (max-height: 700px) {
+  .yr-card { min-height: 0; }
+  .yr-lead { margin-top: 12px; }
+  .yr-bars, .yr-stats, .yr-meter, .yr-strip, .yr-contact { margin-top: 16px; }
+  .yr-contact + .yr-contact { margin-top: 8px; }
+  .yr-value { font-size: 76px; } .yr-value[data-len="m"] { font-size: 64px; } .yr-value[data-len="l"] { font-size: 52px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yr-modal *, .yr-modal *::before, .yr-modal *::after { animation: none !important; transition: none !important; }
+  .yr-slide [data-r], .yr-hero .yr-w { opacity: 1; }
+}
+.yr-slide:not(.is-in) .yr-value, .yr-slide:not(.is-in) .yr-swatch { opacity: 0; }
+
+/* ── «Поделиться»: PDF со всеми карточками ─────────────── */
+.yr-share { align-self: stretch; display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 18px; }
+.yr-slide.is-in .yr-share { animation: yr-rise .9s var(--yr-ease) .64s both; }
+.yr-share__btn {
+  width: 100%; height: 48px; border: 1px solid var(--yr-ink); border-radius: 999px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  font-size: 15px; font-weight: 500; color: var(--yr-base);
+  background: var(--yr-ink);
+  transition: background .4s ease, color .4s ease, transform .2s ease;
+}
+.yr-share__btn:hover { color: var(--yr-ink); background: transparent; }
+.yr-share__btn:active { transform: scale(.98); }
+.yr-share__btn:focus-visible { outline: 1px solid var(--yr-ink); outline-offset: 4px; }
+.yr-share__btn svg { width: 18px; height: 18px; flex: none; }
+.yr-share[data-state="busy"] .yr-share__btn { cursor: progress; opacity: .7; }
+.yr-share[data-state="busy"] .yr-share__btn svg { animation: yr-bob .9s ease-in-out infinite; }
+@keyframes yr-bob { 50% { transform: translateY(-3px); } }
+.yr-share__hint { font-size: 12.5px; line-height: 1.3; text-align: center; color: var(--yr-ink2); }
+.yr-share[data-state="error"] .yr-share__hint { color: #e5484d; }
+
+/* ── кнопка «Итоги» в футере поля ввода ────────────────── */
+.yr-entry {
+  --yr-g1: #a3344d; --yr-g2: #d9a441;
+  position: relative; flex-shrink: 0; overflow: hidden;
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 34px; padding: 0 12px 0 8px; border: 0; border-radius: 999px; cursor: pointer;
+  font: 500 13px/1 var(--font-ui, inherit); color: var(--text-secondary); white-space: nowrap;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--yr-g1) 17%, transparent), color-mix(in srgb, var(--yr-g2) 13%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--yr-g2) 30%, transparent);
+  transition: color .15s ease, box-shadow .2s ease, transform .15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.yr-entry:hover {
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--yr-g2) 55%, transparent), 0 4px 14px color-mix(in srgb, var(--yr-g1) 24%, transparent);
+}
+.yr-entry:active { transform: scale(.95); }
+.yr-entry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.yr-entry__ic { display: inline-flex; width: 20px; height: 20px; flex: none; }
+.yr-entry__ic svg { width: 20px; height: 20px; overflow: visible; }
+.yr-gift__box { fill: #a3344d; }
+.yr-gift__top { fill: #bd4561; }
+.yr-gift__rib { fill: #e7b95a; }
+.yr-gift__bow { fill: none; stroke: #e7b95a; stroke-width: 1.5; stroke-linejoin: round; }
+[data-theme="light"] .yr-gift__box { fill: #8f2741; }
+[data-theme="light"] .yr-gift__top { fill: #a8354f; }
+[data-theme="light"] .yr-gift__rib { fill: #c9952f; }
+[data-theme="light"] .yr-gift__bow { stroke: #c9952f; }
+.yr-gift__lid { transform-box: fill-box; transform-origin: 50% 100%; transition: transform .28s cubic-bezier(.3, 1.6, .5, 1); }
+.yr-entry:hover .yr-gift__lid, .yr-entry:focus-visible .yr-gift__lid { transform: translateY(-2.2px) rotate(-9deg); }
+/* блик раз в 8 с: заметно, но не мигает */
+.yr-entry::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(105deg, transparent 34%, rgba(255, 255, 255, .22) 50%, transparent 66%);
+  transform: translateX(-130%); animation: yr-sheen 8s ease-in-out 2.5s infinite;
+}
+[data-theme="light"] .yr-entry::after { background: linear-gradient(105deg, transparent 34%, rgba(255, 255, 255, .7) 50%, transparent 66%); }
+@keyframes yr-sheen { 0%, 84% { transform: translateX(-130%); } 100% { transform: translateX(130%); } }
+@media (max-width: 768px) {
+  .yr-entry { width: 34px; padding: 0; justify-content: center; gap: 0; }
+  .yr-entry__lbl { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .yr-entry::after { display: none; }
+  .yr-gift__lid { transition: none; }
+}

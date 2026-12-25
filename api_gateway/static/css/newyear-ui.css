@@ -1,0 +1,385 @@
+/* newyear-ui.css — новогоднее убранство (ветка happy-new-year):
+   гирлянда вдоль правой кромки сайдбара, подвеска-флажки в main-header,
+   ёлка в углу области сообщений, редкие снежинки.
+   Всё декоративное: pointer-events:none, разметку строит newyear-ui.js —
+   сам CSS без JS ничего не рисует и ничего не ломает. */
+
+.sidebar .ny-layer {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ── гирлянда вдоль правой кромки сайдбара ──────────────────────── */
+.ny-wire {
+  fill: none;
+  stroke: #4d4b45;
+  stroke-opacity: .8;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+}
+
+/* лампочки: плоские капли, волна зажигания идёт сверху вниз, задержки задаёт JS.
+   Нижняя граница opacity высокая, иначе в «погашенной» фазе колбы просвечивают
+   проводом и выглядят обрезанными. */
+.ny-lamp-glow { opacity: .28; filter: blur(2.2px); animation: ny-lamp-pulse 3.2s ease-in-out infinite; }
+.ny-lamp-core { stroke: #000; stroke-opacity: .18; stroke-width: .4; }
+@keyframes ny-lamp-pulse {
+  0%, 100% { opacity: .16; }
+  50%      { opacity: .46; }
+}
+.ny-bulb { animation: ny-bulb-pulse 3.6s ease-in-out infinite; }
+
+@keyframes ny-bulb-pulse {
+  0%, 100% { opacity: .86; }
+  50%      { opacity: 1; }
+}
+
+/* блик на колбе пульсирует отдельно: сама колба почти непрозрачна,
+   поэтому провод за ней не просвечивает */
+.ny-bulb-shine { animation: ny-shine 3.6s ease-in-out infinite; }
+@keyframes ny-shine {
+  0%, 100% { opacity: .1; }
+  50%      { opacity: .55; }
+}
+
+/* Гирлянда на границе сайдбара и области сообщений: слой в body, левую
+   половину лампочек обрезает сам сайдбар (overflow:hidden), правая половина
+   висит уже над чатом. */
+.ny-edge-fixed {
+  position: fixed;
+  /* Под любой модалкой. На десктопе у сайдбара нет z-index: 35 держит гирлянду
+     над шапкой (10) и панелью превью (30), но под просмотрщиком картинок (60+),
+     корзиной (700), профилем (900), выходом (950) и поиском (960). На телефоне
+     шторка сама 900, ниже слой поднят до 900: он стоит в DOM сразу после
+     .chat-layout, то есть после шторки и до модалок (см. mountDecor). */
+  z-index: 35;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ny-edge-fixed[hidden] { display: none; }
+.ny-edge-fixed svg { display: block; overflow: hidden; }
+
+/* ── снежинки ───────────────────────────────────────────────────── */
+/* Справа 14px без снега: там ручка ширины (.sidebar-resizer, 6px) и гирлянда. */
+.sidebar .ny-layer--snow {
+  inset: 0 14px 0 0;
+  overflow: hidden;
+  z-index: 1;
+  contain: strict;
+}
+.ny-flake {
+  position: absolute;
+  /* чуть контрастнее в светлой теме, в тёмной цвет переопределён ниже */
+  top: 0;
+  color: var(--ny-flake, #9db8cf);
+  font-size: var(--ny-size, 11px);
+  line-height: 1;
+  opacity: var(--ny-o, .28);
+  animation: ny-fall var(--ny-dur, 12s) linear var(--ny-delay, 0s) infinite;
+  will-change: transform;
+}
+.ny-flake::before { content: '\2744'; display: block; animation: ny-spin var(--ny-spin, 14s) linear infinite; }
+[data-theme="dark"] .ny-layer--snow { --ny-flake: #e8f1fa; }
+
+@keyframes ny-fall {
+  0%   { transform: translate3d(0, -14px, 0); }
+  100% { transform: translate3d(var(--ny-drift, 10px), var(--ny-span, 800px), 0); }
+}
+
+@keyframes ny-spin {
+  0%   { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* уважаем настройку «уменьшить движение»: гирлянды остаются, анимация гаснет */
+@media (prefers-reduced-motion: reduce) {
+  .ny-lamp-glow { animation: none; opacity: .3; }
+  .ny-banner-swing { animation: none; }
+  .ny-layer--snow { display: none; }
+}
+
+/* Подвеска-флажки: шнур закреплён в нижних углах шапки и провисает вниз.
+   Абсолютный слой на всю ширину, в flex-раскладке шапки не участвует,
+   hit testing не перехватывает. Без вечной анимации. */
+.main-header > .ny-header-banner {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ny-header-banner[hidden] { display: none; }
+.ny-header-banner svg { position: absolute; left: 0; display: block; overflow: visible; }
+.ny-banner-cord { fill: none; stroke: #6d5f45; stroke-width: .85; stroke-opacity: .85; }
+.ny-banner-pin { fill: #a98a4e; }
+.ny-banner-flag { stroke: #000; stroke-opacity: .12; stroke-width: .7; }
+.ny-banner-letter { fill: #fff6e4; fill-opacity: .78; font: 600 11px var(--font-ui, sans-serif); }
+.ny-banner-swing {
+  animation: ny-flag-sway 4.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+}
+@keyframes ny-flag-sway {
+  0%, 100% { transform: rotate(calc(var(--ny-sway, 1) * -2deg)); }
+  50%      { transform: rotate(calc(var(--ny-sway, 1) * 2deg)); }
+}
+[data-theme="dark"] .ny-banner-cord { stroke: #cfb981; }
+[data-theme="dark"] .ny-banner-pin { fill: #e0c98d; }
+
+/* ── снежные шапки на верхних кромках ────────────────────────────
+   Слой в body (fixed): элементы внутри сайдбара обрезаются overflow,
+   поэтому шапки лежат поверх и просто едут по их прямоугольникам. */
+.ny-caps-fixed {
+  position: fixed;
+  inset: 0;
+  z-index: 34;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ny-caps-fixed[hidden] { display: none; }
+@media (max-width: 768px) {
+  .ny-edge-fixed, .ny-caps-fixed { z-index: 900; }
+}
+.ny-cap { position: absolute; }
+.ny-cap[hidden] { display: none; }
+.ny-cap svg { display: block; overflow: visible; }
+.ny-cap-pile {
+  fill: #fcfcfa;
+  stroke: none;
+  filter: drop-shadow(0 .6px .6px rgba(30, 28, 24, .12));
+}
+[data-theme="dark"] .ny-cap-pile {
+  fill: #f9f9f6;
+  filter: drop-shadow(0 .6px .7px rgba(0, 0, 0, .2));
+}
+
+/* ── линейная ботаническая иллюстрация у правого края чата ─────────
+   Абсолютный фон на нижней кромке активного чата, позади ввода и сообщений.
+   Палитра и reduced-motion находятся внутри самостоятельного SVG-ресурса. */
+.ny-tree-host { position: relative; isolation: isolate; }
+.ny-chat-tree {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  contain: layout paint;
+}
+.ny-chat-tree[hidden] { display: none; }
+.ny-tree-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ny-tree-lights {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Левый бордовый подарок — вход в «Итоги года». Картинка лежит фоном рядом
+   с елью (z-index как у ели), кнопка — прозрачная зона над её видимой частью. */
+.ny-chat-gift {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transform-origin: 50% 94%;
+  transition: transform .35s cubic-bezier(.2, 1.5, .4, 1), filter .35s ease;
+}
+.ny-chat-gift[hidden] { display: none; }
+.ny-chat-gift img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.ny-chat-gift.is-live { animation: ny-gift-nudge 9s ease-in-out 3s infinite; }
+.ny-chat-gift.is-hot {
+  animation: none;
+  transform: translateY(-3px) rotate(-2deg) scale(1.04);
+  filter: drop-shadow(0 0 9px rgba(255, 196, 110, .6));
+}
+.ny-chat-gift.is-pop { animation: ny-gift-pop .55s cubic-bezier(.2, 1.6, .4, 1); }
+@keyframes ny-gift-nudge {
+  0%, 90%, 100% { transform: none; }
+  92% { transform: rotate(-4deg); }
+  94% { transform: rotate(3deg); }
+  96% { transform: rotate(-2deg); }
+  98% { transform: rotate(1deg); }
+}
+@keyframes ny-gift-pop {
+  0% { transform: none; }
+  35% { transform: translateY(-6px) scale(1.1, .94); }
+  70% { transform: translateY(1px) scale(.97, 1.03); }
+  100% { transform: none; }
+}
+.ny-gift-hit {
+  position: absolute;
+  z-index: 3;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.ny-gift-hit[hidden] { display: none; }
+.ny-gift-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ny-gift-tip {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 8px);
+  padding: 7px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font: 600 12.5px/1 var(--font-ui, system-ui, sans-serif);
+  /* инверсия темы: на пёстрых подарках плашка цвета фона терялась */
+  color: var(--surface);
+  background: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  transform: translate(-4px, -50%);
+  transition: opacity .18s ease, transform .18s ease;
+  pointer-events: none;
+}
+.ny-gift-hit[data-tip="left"] .ny-gift-tip { left: auto; right: calc(100% + 8px); transform: translate(4px, -50%); }
+.ny-gift-hit:hover .ny-gift-tip, .ny-gift-hit:focus-visible .ny-gift-tip { opacity: 1; transform: translate(0, -50%); }
+.ny-gift-burst { position: absolute; z-index: 4; width: 0; height: 0; pointer-events: none; }
+.ny-gift-burst i {
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: ny-gift-burst .8s cubic-bezier(.15, .7, .3, 1) both;
+}
+@keyframes ny-gift-burst {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0) scale(.6); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--bx), var(--by)) rotate(220deg) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ny-chat-gift, .ny-chat-gift.is-live, .ny-chat-gift.is-pop { animation: none; transition: none; }
+}
+
+/* The window is on the left wall, toward the cold sidebar. Every decorative
+   layer remains behind real chat content and transparent to hit testing. */
+.ny-chat-window {
+  position: absolute;
+  left: 14px;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  contain: layout paint;
+}
+.ny-chat-window[hidden] { display: none; }
+/* The frame image (clear glass) lies over the street view, so it is positioned too. */
+.ny-window-art { position: relative; display: block; width: 100%; height: 100%; pointer-events: none; }
+/* Street and sky behind the glass. Colours come as --ws-* from newyear-ui.js
+   every 15 minutes; the change glides instead of jumping. */
+.ny-window-sky {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ny-window-sky * { transition: fill 2.4s ease, stroke 2.4s ease, stop-color 2.4s ease, opacity 2.4s ease; }
+.ny-window-sky .nyws-body { transition: transform 2.4s ease, opacity 2.4s ease; }
+.ny-window-sky.is-instant *, .ny-window-sky.is-instant .nyws-body { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ny-window-sky *, .ny-window-sky .nyws-body { transition: none; }
+}
+
+/* The approved woven floor plane, behind the window and fir. */
+.ny-chat-rug {
+  position: absolute;
+  bottom: 0;
+  z-index: -2;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  contain: layout paint;
+}
+.ny-chat-rug[hidden] { display: none; }
+.ny-rug-art { display: block; width: 100%; height: 100%; pointer-events: none; }
+
+/* Фоновый объем новогодней комнаты: стены в перспективе, плинтус, бра и освещение */
+.ny-chat-room {
+  position: absolute;
+  inset: 0;
+  z-index: -3;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  contain: layout paint;
+}
+.ny-chat-room[hidden] { display: none; }
+.ny-chat-room svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Деликатная плашка под строку статуса над ковром */
+.mm-sline {
+  position: relative;
+  z-index: 2;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--surface, #1e2024) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border, #333) 50%, transparent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  border-radius: 999px;
+  padding: 2px 10px;
+  width: fit-content;
+  margin: 6px auto 0;
+}
+
+/* Ответы агента поверх комнаты: полупрозрачное облако с углами как у
+   сообщений пользователя, острый угол со стороны агента (снизу слева).
+   Края облака совпадают с колонкой облаков пользователя (отступ 24px).
+   Только пока комната видна (класс ставит renderRoom). Без backdrop-filter:
+   десятки размытых слоёв в длинной ленте заметно тормозят прокрутку,
+   поэтому заливка плотная. */
+.ny-room-on .agent-message {
+  width: calc(100% - 48px);
+  max-width: 672px;
+  padding: 14px 20px 8px;
+  border-radius: 20px 20px 20px 4px;
+  background: rgba(255, 255, 255, 0.93);
+  border: 1px solid rgba(70, 50, 30, 0.1);
+  box-shadow: 0 1px 2px rgba(60, 40, 20, 0.05), 0 4px 16px rgba(60, 40, 20, 0.07);
+}
+[data-theme="dark"] .ny-room-on .agent-message {
+  background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)), rgba(16, 16, 18, 0.82);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 4px 16px rgba(0, 0, 0, 0.32);
+}
+.ny-room-on .agent-message:empty,
+[data-theme="dark"] .ny-room-on .agent-message:empty {
+  padding: 0 24px;
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+}

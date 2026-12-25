@@ -4015,15 +4015,24 @@ class ChatApp {
             // в 20с ожидания → images=[] → analyze/generate работали впустую).
             // Текстовые файлы лёгкие и успевали случайно — отсюда «git.txt
             // подгрузился, а картинка нет». Теперь порядок детерминирован.
-            const _hasFiles = _filesSnap.length > 0;
-            if (_hasFiles) {
+            // Загрузка может не пройти (контур режет или держит вложения).
+            // Сообщение уходит в любом случае: has_files только при успехе,
+            // иначе агент ждал бы файлы впустую. Имена недошедших файлов
+            // уходят в files_failed, агент скажет о них пользователю.
+            let _hasFiles = false;
+            let _filesFailed = [];
+            if (_filesSnap.length > 0) {
                 const _upRes = await window.FileAttach?.upload(this.currentChat, msgId, {
                     files:      _filesSnap,
                     onProgress: (p) => _upTracker?.progress(p),
                     onSent:     () => _upTracker?.sent(),
                 });
-                if (_upRes && _upRes.ok) _upTracker?.done();
-                else _upTracker?.fail(_upRes ? `Не загружено (ошибка ${_upRes.status})` : 'Не загружено: нет связи');
+                _hasFiles = !!(_upRes && _upRes.ok);
+                if (_hasFiles) _upTracker?.done();
+                else {
+                    _filesFailed = _filesSnap.map(f => f.name);
+                    _upTracker?.fail(_upRes ? `Не загружено (ошибка ${_upRes.status})` : 'Не загружено: нет связи');
+                }
             }
 
             const _sendChatId = this.currentChat;
@@ -4045,7 +4054,8 @@ class ChatApp {
                     loop:            window.ToolsPanel?.getLoopEnabled() ?? false,
                     loop_instruction: window.ToolsPanel?.getLoopEnabled() ? text : '',
                     has_files:      _hasFiles,
-                    files:          _filesMetaSnap,
+                    files:          _hasFiles ? _filesMetaSnap : [],
+                    ...(_filesFailed.length ? { files_failed: _filesFailed } : {}),
                     timezone_name:  (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Moscow'),
                     tz_offset_minutes: new Date().getTimezoneOffset(),
                     ...(pollAnswer ? { poll_answer: pollAnswer } : {})
@@ -4879,6 +4889,8 @@ class ChatApp {
             // собираются в ответ на то же место, что и после F5. Таймер: дать финализации пузыря отработать.
             const isFinalBotMsg = msg.is_from_bot && msg.chunk === undefined && !msg.kind && (msg.done || msg.message !== undefined);
             if (isFinalBotMsg) _fm('done', { chat: key });
+            // Финал ответа: закрыть в графе вызовы, чей tool_end потерялся (иначе таймер тикает до конца хода).
+            if (isFinalBotMsg) window.ReasoningRounds?.flow(key, { ev: 'done', ok: true }, () => this._resolveStream(key)?.reasoningWrapEl || null);
             if (isFinalBotMsg) window.MemoryPanel?.update(key, msg.message_id, msg.context);
             if (isFinalBotMsg) window.AttachmentsPanel?.refresh(key);
             if (isFinalBotMsg && msg.tokens_usage && window.UsageOverlay) {
@@ -4935,6 +4947,12 @@ class ChatApp {
 
             if (msg.chunk !== undefined) {
                 if (!st.runStartedAt) st.runStartedAt = Date.now();
+                // Чанк другого запуска не дописываем в чужую мысль: закрываем её отдельным шагом.
+                const chunkRid = msg.id != null ? String(msg.id) : '';
+                if (st.liveBlockEl && !st.streamIsFinal && msg.chunk && chunkRid
+                    && st.liveBlockRid && chunkRid !== st.liveBlockRid) {
+                    this._commitReasoningBlock(key);
+                }
                 if (isActive && container) {
                     this._dedupeTurnReasoningAndActions(container, st, msg.id);
                 }
@@ -4964,10 +4982,9 @@ class ChatApp {
                         this._ensureReasoningWrap(key);
                     }
                     st.liveBlockEl = document.createElement('div');
+                    st.liveBlockRid = chunkRid;
                     st.liveBlockEl.className = st.streamIsFinal ? 'live-block' : 'reasoning-live';
-                    if (!st.streamIsFinal) {
-                        st.liveBlockEl.style.display = 'none';
-                    }
+                    // Живую мысль прячет CSS, пока «Размышления» свёрнуты; раскрытый блок показывает её сразу.
                     st.pendingBotEl.appendChild(st.liveBlockEl);
                     st.streamBuffer = '';
                     st.streamShown  = '';
@@ -6439,6 +6456,8 @@ class ChatApp {
         window.ToolsPanel?.inject(container);
         window.ModelPicker?.inject(container);
         window.QueryMode?.inject(container);
+        // «Итоги года»: кнопка в футере поля ввода (year-review.js)
+        window.YearReview?.inject?.(container);
         // Память чата: строка под полем, полоска контекста, карточка (memory-panel.js)
         window.MemoryPanel?.mount(this.currentChat);
         window.AttachmentsPanel?.mount(this.currentChat);

@@ -4879,6 +4879,8 @@ class ChatApp {
             // собираются в ответ на то же место, что и после F5. Таймер: дать финализации пузыря отработать.
             const isFinalBotMsg = msg.is_from_bot && msg.chunk === undefined && !msg.kind && (msg.done || msg.message !== undefined);
             if (isFinalBotMsg) _fm('done', { chat: key });
+            // Финал ответа: закрыть в графе вызовы, чей tool_end потерялся (иначе таймер тикает до конца хода).
+            if (isFinalBotMsg) window.ReasoningRounds?.flow(key, { ev: 'done', ok: true }, () => this._resolveStream(key)?.reasoningWrapEl || null);
             if (isFinalBotMsg) window.MemoryPanel?.update(key, msg.message_id, msg.context);
             if (isFinalBotMsg) window.AttachmentsPanel?.refresh(key);
             if (isFinalBotMsg && msg.tokens_usage && window.UsageOverlay) {

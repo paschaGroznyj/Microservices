@@ -325,6 +325,16 @@ async def append_reasoning_chunk(
         elapsed_sec, _ = await _compute_elapsed_from_ttl(chat_id, state.get("started_at"))
         if kind == "live":
             if not state.get("is_final") and chunk:
+                # Живой текст другого запуска закрываем отдельным шагом, а не склеиваем.
+                owner = state.get("live_rid")
+                pending = (state.get("live_text") or "").strip()
+                if msg_id and owner and owner != msg_id and pending:
+                    steps = state.setdefault("steps", [])
+                    if not steps or steps[-1] != pending:
+                        steps.append(pending)
+                    state["live_text"] = ""
+                if msg_id:
+                    state["live_rid"] = msg_id
                 state["live_text"] = (state.get("live_text") or "") + chunk
                 state["duration_sec"] = elapsed_sec
         elif kind == "reasoning_end":

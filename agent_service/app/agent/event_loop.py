@@ -2777,6 +2777,8 @@ class HarnessAgent:
                             _names = [tc.get("name", "") for tc in (response.tool_calls or [])]
                             _phrase = get_tools_status(_names)
                             if _phrase:
+                                # Фраза-статус всегда отдельный шаг, не хвост открытой мысли.
+                                await _close_reasoning()
                                 await _emit_reasoning(_phrase)
 
                     # Closing after answer_end lets the frontend consume the candidate

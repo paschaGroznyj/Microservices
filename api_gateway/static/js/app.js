@@ -4937,6 +4937,12 @@ class ChatApp {
 
             if (msg.chunk !== undefined) {
                 if (!st.runStartedAt) st.runStartedAt = Date.now();
+                // Чанк другого запуска не дописываем в чужую мысль: закрываем её отдельным шагом.
+                const chunkRid = msg.id != null ? String(msg.id) : '';
+                if (st.liveBlockEl && !st.streamIsFinal && msg.chunk && chunkRid
+                    && st.liveBlockRid && chunkRid !== st.liveBlockRid) {
+                    this._commitReasoningBlock(key);
+                }
                 if (isActive && container) {
                     this._dedupeTurnReasoningAndActions(container, st, msg.id);
                 }
@@ -4966,6 +4972,7 @@ class ChatApp {
                         this._ensureReasoningWrap(key);
                     }
                     st.liveBlockEl = document.createElement('div');
+                    st.liveBlockRid = chunkRid;
                     st.liveBlockEl.className = st.streamIsFinal ? 'live-block' : 'reasoning-live';
                     if (!st.streamIsFinal) {
                         st.liveBlockEl.style.display = 'none';

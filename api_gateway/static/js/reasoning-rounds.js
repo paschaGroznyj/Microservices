@@ -598,8 +598,16 @@
             if (!body || !j) return false;
             var steps = (j.reasoning && j.reasoning.steps) || [];
             var rid = j.reasoning && j.reasoning.request_id;
-            var evs = (j.events || []).filter(function (e) { return !rid || !e.rid || e.rid === rid; });
-            if (!evs.some(function (e) { return e.ev === 'tool_start' || e.ev === 'tool_end'; })) return false;
+            var all = j.events || [];
+            var isTool = function (e) { return e.ev === 'tool_start' || e.ev === 'tool_end'; };
+            // Запуски перекрылись: новое сообщение сбросило reasoning на свой request_id, а тулы
+            // пишет ещё идущий прежний запуск со своим rid. Без этого фильтр выкидывал все тулы
+            // и после F5 оставались одни строки статусов. Берём rid последнего вызова тула.
+            if (rid && !all.some(function (e) { return isTool(e) && e.rid === rid; })) {
+                for (var k = all.length - 1; k >= 0; k--) if (isTool(all[k]) && all[k].rid) { rid = all[k].rid; break; }
+            }
+            var evs = all.filter(function (e) { return !rid || !e.rid || e.rid === rid; });
+            if (!evs.some(isTool)) return false;
             var old = models.get(body) || newModel();
             var m = newModel();
             m.user = old.user;

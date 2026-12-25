@@ -10,7 +10,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from .journal_compression import maybe_compress_journal, MAX_SUMMARIES
+from .journal_compression import schedule_compression, MAX_SUMMARIES
 
 log = logging.getLogger(__name__)
 
@@ -134,8 +134,9 @@ async def handle_journal_operation(
                     capped = await _cap_summaries(db, chat_id)
                     if capped:
                         result["archived_summaries"] = capped
-                # Автокомпрессия — детерминированная, не зависит от того, вспомнит ли модель
-                compression = await maybe_compress_journal(db, llm, chat_id, entry_type)
+                # Автокомпрессия — детерминированная, не зависит от того, вспомнит ли модель.
+                # Идёт фоном: insert не ждёт ответа модели.
+                compression = schedule_compression(db, llm, chat_id, entry_type)
                 if compression:
                     result["compression"] = compression
             return result

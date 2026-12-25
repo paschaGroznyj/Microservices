@@ -457,6 +457,7 @@ STATEFUL_TOOLS = {
     "edit_sandbox_file",
     "execute_python_code",
     "send_file_to_user",
+    "send_email",
     "work_with_agent_journal",
     # "request_more_steps",
     "submit_task", "check_task_status", "cancel_task",
@@ -491,6 +492,10 @@ def _summarize_tool_call(tc: dict, result: Any) -> str | None:
         titles = [l for l in lines if l.startswith("[S")]
         compact = " | ".join(titles)
         return f"search_internet(query='{args.get('query')}') → {compact}"
+    if name == "send_email":
+        att = args.get("attachment_paths") or []
+        return (f"send_email(to={args.get('to')}, subject={str(args.get('subject', ''))[:200]!r}, "
+                f"attachments={att}, body={clip_text(str(args.get('body', '')), 300)!r}) → {str(result)[:500]}")
     if name == "parse_web_page":
         return f"{name} Передаваемые ссылки в парсер ({args}). -> {str(result)[:1000]}"
     if name == "generate_image":
@@ -2777,6 +2782,8 @@ class HarnessAgent:
                             _names = [tc.get("name", "") for tc in (response.tool_calls or [])]
                             _phrase = get_tools_status(_names)
                             if _phrase:
+                                # Фраза-статус всегда отдельный шаг, не хвост открытой мысли.
+                                await _close_reasoning()
                                 await _emit_reasoning(_phrase)
 
                     # Closing after answer_end lets the frontend consume the candidate

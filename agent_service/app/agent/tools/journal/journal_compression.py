@@ -18,10 +18,18 @@ tools/journal/journal_compression.py
 
 Если ответ модели не прошёл проверку, журнал не меняется: сжатие
 пропускается до следующего insert.
+
+За один проход сворачивается не больше MAX_BATCH записей и вливается не
+больше MAX_MERGE старых сводок, а запрос к модели ограничен LLM_TIMEOUT.
+Большой накопившийся хвост разбирается несколькими проходами.
+schedule_compression запускает проходы фоном (не больше одной задачи на
+chat_id), чтобы insert не ждал модель.
 """
 
+import asyncio
 import json
 import logging
+import os
 import re
 
 log = logging.getLogger(__name__)
@@ -29,6 +37,13 @@ log = logging.getLogger(__name__)
 COMPRESSION_THRESHOLD = 8   # живых обычных записей (без identity и summary)
 KEEP_RECENT = 3             # сколько самых важных записей остаются активными
 MAX_SUMMARIES = 2           # активных summary-записей в журнале
+MAX_BATCH = 30              # записей в архив за один проход
+MAX_MERGE = 3               # старых сводок, вливаемых за один проход
+MAX_PASSES = 10             # проходов подряд в одной фоновой задаче
+LLM_TIMEOUT = float(os.environ.get("JOURNAL_COMPRESSION_TIMEOUT", "90"))  # секунд
+# Автосжатие выключено по умолчанию: в контекст идёт ограниченное число
+# свежих записей (db.MAX_JOURNAL_OTHER_IN_CONTEXT), сводки не создаются.
+AUTO_COMPRESSION = os.environ.get("JOURNAL_AUTO_COMPRESSION", "0").lower() in ("1", "true", "yes")
 SKIP_TYPES = ("identity", "summary")
 MAX_ARCHIVE_SUMMARY_CHARS = 300
 MIN_SUMMARY_CHARS = 40
@@ -200,7 +215,8 @@ async def maybe_compress_journal(db, llm, chat_id: str, entry_type: str | None =
     if len(rows) <= COMPRESSION_THRESHOLD:
         return None
 
-    to_compress = sorted(rows[KEEP_RECENT:], key=lambda r: (r["created_at"], r["id"]))
+    # Самые старые из сворачиваемых, не больше MAX_BATCH за проход.
+    to_compress = sorted(rows[KEEP_RECENT:], key=lambda r: (r["created_at"], r["id"]))[:MAX_BATCH]
     compressed_ids = [r["id"] for r in to_compress]
     compressed_types = sorted({r["entry_type"] for r in to_compress})
 
@@ -213,21 +229,22 @@ async def maybe_compress_journal(db, llm, chat_id: str, entry_type: str | None =
           AND is_archived = FALSE AND is_expired = FALSE
         ORDER BY created_at DESC, id DESC
     """, chat_id)
-    to_merge = sorted(summaries[MAX_SUMMARIES - 1:], key=lambda r: (r["created_at"], r["id"]))
+    to_merge = sorted(summaries[MAX_SUMMARIES - 1:],
+                      key=lambda r: (r["created_at"], r["id"]))[:MAX_MERGE]
     merged_ids = [r["id"] for r in to_merge]
 
     try:
-        response = await llm.ainvoke([
+        response = await asyncio.wait_for(llm.ainvoke([
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": build_prompt(to_compress, to_merge)},
-        ])
+        ]), timeout=LLM_TIMEOUT)
         summary_text, archive_map = parse_compression_response(_response_text(response), compressed_ids)
     except Exception as e:
         # Не роняем insert и ничего не трогаем: попробуем при следующем insert.
-        log.warning(
-            f"[journal_compression] пропуск chat_id={chat_id}: {type(e).__name__}: {e}"
-        )
-        return {"compressed": False, "reason": f"{type(e).__name__}: {e}"}
+        reason = (f"таймаут {LLM_TIMEOUT:g} с" if isinstance(e, asyncio.TimeoutError)
+                  else f"{type(e).__name__}: {e}")
+        log.warning(f"[journal_compression] пропуск chat_id={chat_id}: {reason}")
+        return {"compressed": False, "reason": reason}
 
     try:
         summary_id = await _apply(db, chat_id, compressed_ids, compressed_types,
@@ -246,7 +263,39 @@ async def maybe_compress_journal(db, llm, chat_id: str, entry_type: str | None =
         "archived_ids": compressed_ids,
         "merged_summary_ids": merged_ids,
         "summary_id": summary_id,
+        # Нужен ли ещё проход: хвост записей или лишние сводки остались.
+        "more": (len(rows) - len(compressed_ids) > COMPRESSION_THRESHOLD
+                 or len(summaries) - len(merged_ids) + 1 > MAX_SUMMARIES),
     }
+
+
+# chat_id -> фоновая задача сжатия. Держим ссылку, чтобы задачу не собрал GC,
+# и не запускаем вторую на тот же чат.
+_RUNNING: dict[str, asyncio.Task] = {}
+
+
+async def _compress_passes(db, llm, chat_id: str, entry_type: str | None) -> None:
+    try:
+        for _ in range(MAX_PASSES):
+            result = await maybe_compress_journal(db, llm, chat_id, entry_type)
+            if not (result and result.get("compressed") and result.get("more")):
+                return
+    except Exception as e:
+        log.warning(f"[journal_compression] фон упал chat_id={chat_id}: {type(e).__name__}: {e}")
+    finally:
+        _RUNNING.pop(chat_id, None)
+
+
+def schedule_compression(db, llm, chat_id: str, entry_type: str | None = None) -> dict | None:
+    """Запускает сжатие фоном и сразу возвращается. None — сжатие выключено или тип не сжимается."""
+    if not AUTO_COMPRESSION or entry_type in SKIP_TYPES:
+        return None
+    task = _RUNNING.get(chat_id)
+    if task and not task.done():
+        return {"scheduled": False, "reason": "уже идёт"}
+    _RUNNING[chat_id] = asyncio.get_running_loop().create_task(
+        _compress_passes(db, llm, chat_id, entry_type))
+    return {"scheduled": True}
 
 
 async def _apply(db, chat_id, compressed_ids, compressed_types, archive_map, summary_text,

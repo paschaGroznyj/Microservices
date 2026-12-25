@@ -85,6 +85,25 @@ consumer_alive = False
 agent: HarnessAgent | None = None
 llmodel: LLModel | None = None  # режим type_query="model": модель без тулов
 active_tasks: dict[str, asyncio.Task] = {}
+# Веб-чат: chat_id -> request_id идущего хода. Новое сообщение пользователя в тот же
+# чат отменяет прежний ход, иначе два хода пишут в один стрим и FlowMap параллельно.
+chat_runs: dict[str, str] = {}
+superseded_runs: set[str] = set()
+
+
+def supersede_chat_run(chat_id, request_id) -> str | None:
+    """Отменить идущий ход чата, если он не request_id. Вернуть отменённый request_id."""
+    if chat_id is None or not request_id:
+        return None
+    prev_rid = chat_runs.get(str(chat_id))
+    if not prev_rid or prev_rid == request_id:
+        return None
+    prev = active_tasks.get(prev_rid)
+    if prev is None or prev.done():
+        return None
+    superseded_runs.add(prev_rid)
+    prev.cancel()
+    return prev_rid
 
 FILE_WAIT_TIMEOUT = 20.0  # сек, сколько kafka-хендлер готов ждать файлы
 
@@ -137,6 +156,17 @@ async def wait_for_files(message_id: str, timeout: float = FILE_WAIT_TIMEOUT) ->
     return entry.get("text", ""), entry.get("images", [])
 
 
+
+
+def files_failed_note(names: list[str]) -> str:
+    """Пометка для агента: пользователь прикладывал файлы, но они не дошли."""
+    listed = ", ".join(names[:20])
+    return (
+        "\n\n[ВЛОЖЕНИЯ НЕ ДОШЛИ] Пользователь прикладывал файлы, но загрузка не прошла "
+        f"(вероятно, их заблокировал контур или оборвалась связь): {listed}. "
+        "Файлов у тебя нет. Скажи об этом пользователю и ответь по тексту, "
+        "если это возможно, или попроси прислать файлы другим способом."
+    )
 
 
 @request_logged
@@ -223,6 +253,13 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
     # FlowMap: агент взял запрос из Kafka в работу. Фоном, чтобы не задерживать ответ.
     if agent is not None and request_id and not loop_tick:
         asyncio.create_task(agent._send_flow(request_id, "accepted", target=gateway_target, chat_id=chat_id))
+
+    # Новое сообщение пользователя в веб-чате отменяет его прежний ход (тики петли и
+    # задачник не трогают ход пользователя; мессенджеры шлют реплики сериями).
+    if gateway_target in ("main", "sigma") and not loop_tick and not task_trigger:
+        _old = supersede_chat_run(chat_id, request_id)
+        if _old:
+            logging.info(f"Run superseded by new message: old={_old} new={request_id} chat_id={chat_id}")
 
     # message = f"[CatchPM, ТабельНомер: 23423423, Пользователь: Иванов Иванон Иваныч, user_id=-1234]\n" + text
     is_telegram = (gateway_target == "telegram")
@@ -340,10 +377,15 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
         file_text, images = await wait_for_files(message_id)
         if file_text:
             message += file_text
+    files_failed = [str(n) for n in (payload.get("files_failed") or []) if n]
+    if files_failed:
+        message += files_failed_note(files_failed)
 
     current_task = asyncio.current_task()
     if request_id and current_task:
         active_tasks[request_id] = current_task
+        if chat_id is not None and gateway_target in ("main", "sigma"):
+            chat_runs[str(chat_id)] = request_id
 
     try:
         logging.info(f"ПОЛЬЗОВАТЕЛЬ ВЫБРАЛ: {selected_tools}, с контекстом {context_size}")
@@ -740,12 +782,13 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
         logging.info(f"Время обработки: {time.perf_counter() - start:.4f}s")
 
     except asyncio.CancelledError:
-        logging.info(f"Run cancelled by user: request_id={request_id} chat_id={chat_id}")
+        superseded = request_id in superseded_runs
+        logging.info(f"Run cancelled ({'superseded' if superseded else 'by user'}): request_id={request_id} chat_id={chat_id}")
         try:
             stop_message = {
                 "user_id": -1,
                 "chat_id": chat_id,
-                "message": "Остановлено пользователем…",
+                "message": "Прервано: пришло новое сообщение." if superseded else "Остановлено пользователем…",
                 "message_id": f"msg-stop-{int(time.time() * 1000)}",
                 "is_from_bot": True,
                 "type_query": type_query,
@@ -755,6 +798,9 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
                 "max_chat_id": deliver_chat_id,
                 "request_id": request_id,
             }
+            if superseded:
+                # Гейтвей не шлёт его в живой чат (там уже идёт новый ход), в БД сохраняется.
+                stop_message["superseded"] = True
             # Что ход успел сделать до остановки: tool_calls / tool_trace / токены / шаги
             # -> chats (как у обычного ответа), иначе по прерванному ходу не остаётся следов.
             partial = agent.pop_stopped_run(request_id) if agent is not None else None
@@ -798,6 +844,9 @@ async def handle_message(payload: dict, prod: AIOKafkaProducer):
     finally:
         if request_id:
             active_tasks.pop(request_id, None)
+            superseded_runs.discard(request_id)
+            if chat_id is not None and chat_runs.get(str(chat_id)) == request_id:
+                chat_runs.pop(str(chat_id), None)
 
 
 async def kafka_consumer():

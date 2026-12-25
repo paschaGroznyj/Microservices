@@ -203,9 +203,12 @@ async def bot_status(payload: BotStatus):
 async def receive_bot_message(bot_msg: BotMessage):
     """Получаем финальное сообщение бота от chats-consumer и помечаем chat done для polling."""
     logging.info(f"[sigma] bot_message chat_id={bot_msg.chat_id}")
+    msg_dict = bot_msg.message if isinstance(bot_msg.message, dict) else {}
+    # Ход отменён новым сообщением: done для поллинга принадлежит новому ходу.
+    if msg_dict.get("superseded"):
+        return {"ok": True, "superseded": True}
     status_store.mark_done(bot_msg.chat_id, bot_msg.message)
     # Финал пришёл — снимаем Redis-флаг «агент в работе» (общий для гейтвеев).
-    msg_dict = bot_msg.message if isinstance(bot_msg.message, dict) else {}
     await run_status.clear_running(bot_msg.chat_id, request_id=msg_dict.get("request_id"))
     return {"ok": True}
 

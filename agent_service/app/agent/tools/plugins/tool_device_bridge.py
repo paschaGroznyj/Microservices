@@ -51,6 +51,36 @@ def _clip(text: str) -> str:
     return text[:MAX_RETURN] + f'\n…[обрезано, всего {len(text)} символов]'
 
 
+_BOMS = ('\ufeff', '\ufffd\ufffd', '\xff\xfe')
+
+
+def _fix_nul_text(text):
+    """Починить вывод с U+0000: UTF-16LE (wsl -l, часть утилит Windows), прочитанный
+    устройством как однобайтовый текст, выглядит как «N\\x00A\\x00M\\x00E\\x00».
+
+    Если через символ стоят NUL и другие управляющие символы, а все символы помещаются в байт, собираем байты
+    обратно и декодируем как UTF-16LE (кириллица при этом восстанавливается).
+    Иначе просто выбрасываем NUL: Postgres их не хранит, модели они не нужны."""
+    if not isinstance(text, str) or '\x00' not in text:
+        return text
+    body = text
+    for bom in _BOMS:
+        if body.startswith(bom):
+            body = body[len(bom):]
+            break
+    if len(body) >= 4 and all(ord(c) < 256 for c in body):
+        for shift in (0, 1):
+            part = body[shift:]
+            highs = part[1::2]
+            # старшие байты UTF-16LE у латиницы 0x00, у кириллицы 0x04: управляющие символы
+            if '\x00' in highs and sum(ord(c) < 0x20 for c in highs) >= 0.9 * len(highs):
+                cut = len(part) - len(part) % 2
+                decoded = part[:cut].encode('latin-1').decode('utf-16-le', 'replace')
+                body = body[:shift] + decoded + part[cut:]
+                break
+    return body.replace('\x00', '')
+
+
 _GATEWAY_REFUSED = re.compile(r'Gateway refused file transfer \(HTTP (\d{3})\)')
 
 
@@ -88,9 +118,9 @@ def _format_result(op: str, data: dict) -> str:
              + (f" | {data.get('duration_ms')} ms" if 'duration_ms' in data else '')
              + (' | вывод обрезан устройством' if data.get('truncated') else '')]
     if data.get('output'):
-        parts.append('stdout:\n' + _clip(data['output']))
+        parts.append('stdout:\n' + _clip(_fix_nul_text(data['output'])))
     if data.get('stderr'):
-        parts.append('stderr:\n' + _clip(data['stderr']))
+        parts.append('stderr:\n' + _clip(_fix_nul_text(data['stderr'])))
     if len(parts) == 1:
         parts.append('(пустой вывод)')
     if data.get('exit_code') == 126:

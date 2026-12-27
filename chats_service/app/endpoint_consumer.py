@@ -78,6 +78,23 @@ def _payload_ids(payload) -> str:
         return "payload=<не dict>"
     return (f"chat={payload.get('chat_id')} user={payload.get('user_id')} "
             f"message_id={payload.get('message_id')} bot={bool(payload.get('is_from_bot'))}")
+
+
+def _strip_nul(obj):
+    """Убрать U+0000 из всех строк payload (и ключей словарей).
+
+    Postgres не хранит этот символ ни в text, ни в jsonb: add_message падает с
+    неповторяемой ошибкой и ответ уходит в DLQ. NUL приносят выводы тулов,
+    например UTF-16 вывод Windows-команд (wsl -l, часть PowerShell) с устройств."""
+    if isinstance(obj, str):
+        return obj.replace("\x00", "") if "\x00" in obj else obj
+    if isinstance(obj, dict):
+        return {_strip_nul(k): _strip_nul(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_strip_nul(v) for v in obj]
+    return obj
+
+
 LOOP_SERVICE_USER_ID = -100
 LOOP_SERVICE_USERNAME = "agent-self-loop"
 LOOP_STOP_MARKER = "[STOP LOOP]"
@@ -223,6 +240,7 @@ class DBConsumer:
     async def process_message(self, payload):
         try:
             start = time.perf_counter()
+            payload = _strip_nul(payload)
             user_id = payload.get("user_id")
             chat_id = payload.get("chat_id")
             message = payload.get("message")
@@ -815,6 +833,8 @@ class DBConsumer:
             payload = json.loads(rec.value.decode("utf-8"))
         except Exception as e:
             return await self._to_dlq(rec, e, where)
+        if b"\\u0000" in rec.value:
+            logger.warning(f"В сообщении есть U+0000, удаляю перед записью: {where} {_payload_ids(payload)}")
         delay = 0.5
         deadline = time.monotonic() + SAVE_RETRY_WINDOW
         attempt = 0
@@ -828,7 +848,10 @@ class DBConsumer:
             except MessageNotSaved as e:
                 cause = e.__cause__ or e
                 if not _is_transient_db_error(cause):
-                    return await self._to_dlq(rec, cause, where, payload)
+                    ok = await self._to_dlq(rec, cause, where, payload)
+                    if ok:
+                        await self._release_run(payload)
+                    return ok
                 if time.monotonic() + delay > deadline:
                     logger.error(f"БД недоступна {SAVE_RETRY_WINDOW:.0f} с, перечитаю сообщение: "
                                  f"{where} {_payload_ids(payload)}: {type(cause).__name__}: {cause}")
@@ -859,6 +882,38 @@ class DBConsumer:
             logger.error(f"DLQ недоступен ({type(e).__name__}: {e}), перечитаю {where}")
             await asyncio.sleep(5)
             return False
+
+    async def _release_run(self, payload) -> None:
+        """Ответ агента не сохранён и ушёл в DLQ: гейтвей финал не получит.
+
+        Снимаем agent:running:{chat_id} (только если ключ принадлежит этому
+        request_id, чтобы не погасить следующий ход) и закрываем flow событием
+        done ok=False. Опрос /api/chats/running на фронте тогда гасит «Стоп».
+        Для самоцикла снимаем и agent:loop: реентри без сохранённого ответа не будет."""
+        if not isinstance(payload, dict) or not payload.get("is_from_bot"):
+            return
+        chat_id = payload.get("chat_id")
+        target = (payload.get("gateway_target") or "main").lower()
+        if chat_id is None or target not in self.gateway_urls or self.redis is None:
+            return
+        rid = payload.get("request_id")
+        key = f"agent:running:{chat_id}"
+        try:
+            raw = await self.redis.get(key)
+            owner = None
+            if raw:
+                try:
+                    owner = (json.loads(raw) or {}).get("request_id")
+                except Exception:
+                    owner = None
+            if raw and (not rid or not owner or owner == rid):
+                await self.redis.delete(key)
+            if payload.get("loop"):
+                await self.redis.delete(f"agent:loop:{chat_id}")
+            logger.warning(f"Ход снят после DLQ: {_payload_ids(payload)} request_id={rid}")
+        except Exception as e:
+            logger.error(f"Не удалось снять agent:running после DLQ chat={chat_id}: {e}")
+        await self._send_flow(payload, "done", ok=False)
 
     async def _commit(self, rec) -> None:
         try:

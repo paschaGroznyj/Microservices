@@ -1,13 +1,14 @@
-/* Подключение устройств, проверка канала и удаление офлайн-записей.
+/* Раздел «Плагины»: устройства Device Bridge, загрузка клиента и окно подключения.
    Токен хранится только в памяти и sessionStorage текущей вкладки. */
 (function () {
   'use strict';
 
   const SS_ID = 'augent.device_id', SS_TOKEN = 'augent.device_token';
   const shared = () => window.__auGentDeviceBridge || (window.__auGentDeviceBridge = {});
-  const dev = { list: [], loaded: false, busy: false, showOffline: false, pings: {}, deleting: {}, error: '' };
-  let modal = null, pollTimer = null, request = null, failures = 0;
-  const REFRESH_MS = 3000;
+  const dev = { list: [], loaded: false, busy: false, showOffline: false, deleting: {}, error: '' };
+  const rel = { data: null, at: 0, loading: null, detOpen: false };
+  let modal = null, pollTimer = null, request = null, failures = 0, ui = null, fillModalDl = null;
+  const REFRESH_MS = 3000, RELEASE_TTL_MS = 10 * 60 * 1000;
 
   function el(tag, cls, text) {
     const n = document.createElement(tag);
@@ -26,10 +27,22 @@
     p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round');
     s.appendChild(p); return s;
   }
-  const ICON_PLUS = 'M12 5v14M5 12h14';
-  const ICON_REFRESH = 'M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5';
-  const ICON_CLOSE = 'M18 6L6 18M6 6l12 12';
-  const ICON_COPY = 'M9 9h10v10H9zM5 15V5h10';
+  const ICON = {
+    info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16.5v-5M12 7.8v.01',
+    plus: 'M12 5v14M5 12h14', close: 'M18 6L6 18M6 6l12 12', copy: 'M9 9h10v10H9zM5 15V5h10', ok: 'M5 12l5 5L20 7',
+    chev: 'm9 6 6 6-6 6', trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+    dl: 'M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14', up: 'M12 19V6m0 0-5 5m5-5 5 5',
+    eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+    eyeOff: 'M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  };
+  /* Логотипы ОС: постоянные строки, пользовательские данные сюда не попадают. */
+  const OS_SVG = {
+    windows: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M0 3.449 9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801"/></svg>',
+    macos: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>',
+    android: '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><path d="M5 9.6a7 7 0 0 1 14 0z"/><path d="M5 10.6h14v7.6a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.2z"/><rect x="1.4" y="10.8" width="2.6" height="6.6" rx="1.3"/><rect x="20" y="10.8" width="2.6" height="6.6" rx="1.3"/><rect x="7.7" y="18.4" width="2.7" height="4.6" rx="1.35"/><rect x="13.6" y="18.4" width="2.7" height="4.6" rx="1.35"/></g><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="M8.4 4.3 7.1 2.1M15.6 4.3l1.3-2.2"/></svg>',
+    linux: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m7 9.5 3 2.5-3 2.5M12.5 15h4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+  OS_SVG.ios = OS_SVG.macos;
 
   async function copyText(text) {
     try { await navigator.clipboard.writeText(text); return true; }
@@ -92,10 +105,52 @@
     if (/^ios$/i.test(uad) || /iphone|ipad|ipod/i.test(ua) || (/mac/i.test(src) && nav.maxTouchPoints > 1)) return 'ios';
     return /win/i.test(src) ? 'windows' : /mac/i.test(src) ? 'macos' : 'linux';
   }
+
   const PLATFORM_LABEL = { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' };
   const MOBILE_PLATFORMS = { android: 1, ios: 1 };
+  // Платформы, для которых есть сборка клиента в релизе.
+  const BUILT = { windows: 1 };
 
-  /* ── Devices card ──────────────────────────────────────────── */
+  function osIcon(key, cls) {
+    const k = OS_SVG[key] ? key : 'windows';
+    const s = el('span', 'pl-os pl-os--' + k + (cls ? ' ' + cls : ''));
+    s.innerHTML = OS_SVG[k];
+    return s;
+  }
+  function btn(text, cls, icon) {
+    const b = el('button', 'pl-btn' + (cls ? ' ' + cls : '')); b.type = 'button';
+    if (icon) b.append(svg(icon, 15));
+    if (text) b.append(document.createTextNode(text));
+    return b;
+  }
+  function iconBtn(icon, label) { const b = btn(null, 'pl-btn--icon', icon); b.title = label; b.setAttribute('aria-label', label); return b; }
+  function meta(parts) {
+    const m = el('div', 'pl-row__meta');
+    parts.filter(Boolean).forEach((t, i) => { if (i) m.append(el('span', 'pl-sep', '·')); m.append(el('span', 'pl-nw', t)); });
+    return m;
+  }
+  const mb = b => (b / 1048576).toFixed(1).replace('.', ',') + ' МБ';
+  function shortDate(iso) {
+    const d = iso ? new Date(iso) : null;
+    return d && !isNaN(d) ? d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '') : '';
+  }
+
+  /* ── Release ───────────────────────────────────────────────── */
+  // Ссылка уже проверена на сервере; здесь страховка от неожиданного ответа.
+  const DL_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/download\//;
+  function release() { const r = rel.data; return r && r.available && DL_RE.test(r.download_url || '') ? r : null; }
+
+  function loadRelease(force) {
+    if (rel.loading) return rel.loading;
+    if (!force && rel.data && !rel.data.error && Date.now() - rel.at < RELEASE_TTL_MS) return Promise.resolve();
+    rel.loading = api('/api/plugins/bridge/latest')
+      .then(d => { rel.data = d && typeof d === 'object' ? d : { available: false }; })
+      .catch(() => { if (!release()) rel.data = { available: false, error: true }; })
+      .finally(() => { rel.at = Date.now(); rel.loading = null; renderDownload(); renderDevices(); syncModalStatus(); });
+    return rel.loading;
+  }
+
+  /* ── Section ───────────────────────────────────────────────── */
   function root() { return document.getElementById('plugins-devices'); }
 
   function active() {
@@ -118,7 +173,7 @@
   function loadDevices(quiet) {
     if (request) return request;
     dev.busy = true;
-    if (!quiet) render();
+    if (!quiet) renderDevices();
     request = (async () => {
       try {
         const data = await api('/api/devices');
@@ -130,7 +185,7 @@
       } catch (e) {
         dev.error = e.message; dev.loaded = true; failures++;
       } finally {
-        dev.busy = false; request = null; render(); syncModalStatus(); schedule();
+        dev.busy = false; request = null; renderDevices(); syncModalStatus(); schedule();
       }
     })();
     return request;
@@ -139,12 +194,11 @@
   async function removeOffline(d) {
     if (d.status === 'online' || dev.deleting[d.device_id]) return;
     if (!window.confirm('Удалить офлайн-устройство «' + d.name + '»? Его токен будет отозван. Для подключения понадобится новая регистрация.')) return;
-    dev.deleting[d.device_id] = true; render();
+    dev.deleting[d.device_id] = true; renderDevices();
     try {
       await api('/api/devices/' + encodeURIComponent(d.device_id) + '?offline_only=true', { method: 'DELETE' });
       forgetCreds(d.device_id);
       dev.list = dev.list.filter(x => x.device_id !== d.device_id);
-      delete dev.pings[d.device_id];
       // Wait for a pre-existing refresh, then fetch after DELETE so a stale
       // pre-delete response cannot resurrect the removed row.
       if (request) await request;
@@ -156,99 +210,154 @@
       if (request) await request;
       await loadDevices(true); dev.error = message;
     } finally {
-      delete dev.deleting[d.device_id]; render(); schedule();
+      delete dev.deleting[d.device_id]; renderDevices(); schedule();
     }
   }
 
-  async function ping(d) {
-    dev.pings[d.device_id] = { state: 'busy', text: 'Ожидаем ответ…' };
-    render();
-    const t0 = performance.now();
-    try {
-      const r = await api('/api/devices/' + encodeURIComponent(d.device_id) + '/commands', {
-        method: 'POST', body: JSON.stringify({ operation: 'ping', timeout: 10 }),
-      });
-      const ms = Math.round(performance.now() - t0);
-      const ok = r && r.status === 'ok';
-      dev.pings[d.device_id] = ok
-        ? { state: 'ok', text: 'Пинг: ' + (typeof r.output === 'string' && r.output && r.output.length <= 40 ? r.output : 'ok') + ' · ' + ms + ' мс' }
-        : { state: 'err', text: 'Пинг: устройство ответило ошибкой.' };
-    } catch (e) {
-      dev.pings[d.device_id] = { state: 'err', text: 'Пинг: ' + e.message };
-      if (/HTTP 409/.test(e.message)) loadDevices(true);
-    }
-    render();
+  // Каркас строится один раз: опрос раз в 3 с перерисовывает только список,
+  // поэтому «+ Подключить» и раскрытое «О файле» не теряют фокус и состояние.
+  function ensureUi() {
+    const box = root();
+    if (!box) return null;
+    if (ui && ui.box === box && box.contains(ui.conn)) return ui;
+    const conn = el('div', 'pl-gsec');
+    const label = el('div', 'pl-glabel');
+    const count = el('span', null, 'Подключение'); count.setAttribute('aria-live', 'polite');
+    const add = el('button', 'pl-glink pl-glink--hover'); add.type = 'button'; add.id = 'plugins-connect';
+    add.append(svg(ICON.plus, 14), document.createTextNode('Подключить'));
+    add.addEventListener('click', openModal);
+    label.append(count, add);
+    const list = el('section', 'pl-group'); list.id = 'plugins-device-list';
+    conn.append(label, list);
+    const dl = el('div', 'pl-dlsec'); dl.id = 'plugins-download';
+    box.replaceChildren(conn, dl);
+    ui = { box, conn, count, list, dl, key: '', dlKey: '' };
+    return ui;
   }
 
-  function deviceRow(d, current) {
-    const online = d.status === 'online';
-    const row = el('div', 'pl-dev' + (online ? '' : ' pl-dev--off')); row.dataset.id = d.device_id;
-    const dot = el('span', 'pl-dot' + (online ? ' pl-dot--on' : '')); dot.title = online ? 'Онлайн' : 'Офлайн';
-    const info = el('div', 'pl-dev__info');
-    const name = el('div', 'pl-dev__name');
-    const nm = el('span', 'pl-dev__title', d.name || 'Устройство'); nm.title = d.name || '';
-    name.append(nm);
-    if (current && current === d.device_id) name.append(el('span', 'pl-tag', 'эта вкладка'));
-    const meta = el('div', 'pl-dev__meta',
-      [PLATFORM_LABEL[d.platform] || d.platform, online ? 'онлайн' : 'офлайн', d.device_id.slice(0, 8)].filter(Boolean).join(' · '));
-    meta.title = d.device_id;
-    info.append(name, meta);
-    if (online && Array.isArray(d.capabilities) && d.capabilities.length) {
-      const caps = el('div', 'pl-caps');
-      d.capabilities.forEach(c => caps.append(el('span', 'pl-cap', c)));
-      info.append(caps);
+  const online = () => dev.list.filter(d => d.status === 'online');
+
+  function deviceRow(d) {
+    const on = d.status === 'online';
+    const row = el('div', 'pl-row' + (on ? '' : ' is-off')); row.dataset.id = d.device_id;
+    const ic = osIcon(d.platform, 'pl-os--tile');
+    const dot = el('span', 'pl-dot' + (on ? ' is-on' : '')); dot.title = on ? 'Онлайн' : 'Офлайн';
+    ic.append(dot);
+    const info = el('div', 'pl-row__info');
+    const name = el('div', 'pl-row__name', d.name || 'Устройство'); name.title = (d.name ? d.name + ' · ' : '') + d.device_id;
+    const m = meta([PLATFORM_LABEL[d.platform] || d.platform, on ? null : 'офлайн', on && d.version ? 'v' + d.version : null]);
+    const r = release();
+    if (on && d.update_available && r) {
+      const u = el('a', 'pl-upd'); u.href = r.download_url; u.rel = 'noopener';
+      u.title = 'Скачать обновление ' + r.version;
+      u.append(svg(ICON.up, 12), document.createTextNode(r.version));
+      m.append(u);
     }
-    const res = dev.pings[d.device_id];
-    if (res) info.append(el('div', 'pl-dev__res pl-dev__res--' + res.state, res.text));
-    const act = el('div', 'pl-dev__act');
-    const busy = !!(res && res.state === 'busy');
-    const pb = el('button', 'pl-btn' + (online ? '' : ' pl-btn--danger'), online ? (busy ? 'Пинг…' : 'Пинг') : (dev.deleting[d.device_id] ? 'Удаление…' : 'Удалить')); pb.type = 'button';
-    pb.disabled = online ? busy : !!dev.deleting[d.device_id];
-    pb.title = online ? 'Проверить связь с устройством' : 'Удалить устройство и отозвать токен';
-    if (!online) pb.dataset.deleteDevice = d.device_id;
-    pb.addEventListener('click', () => online ? ping(d) : removeOffline(d));
-    act.append(pb);
-    row.append(dot, info, act);
+    info.append(name, m);
+    const act = el('div', 'pl-row__act');
+    if (!on) {
+      const busy = !!dev.deleting[d.device_id];
+      const del = iconBtn(ICON.trash, busy ? 'Удаление…' : 'Удалить устройство и отозвать токен');
+      del.dataset.deleteDevice = d.device_id; del.disabled = busy;
+      del.addEventListener('click', () => removeOffline(d));
+      act.append(del);
+    }
+    row.append(ic, info, act);
     return row;
   }
 
-  function render() {
-    const box = root();
-    if (!box) return;
-    const head = el('div', 'pl-devs__head');
-    const meta = el('div', 'pl-card__meta');
-    meta.append(el('h3', 'pl-card__title', 'Устройства'),
-      el('p', 'pl-card__desc', 'Статус обновляется каждые 3 секунды. Пинг проверяет канал с клиентом.'));
-    const btns = el('div', 'pl-card__btns');
-    const refresh = el('button', 'pl-icon-btn'); refresh.type = 'button';
-    refresh.title = 'Обновить список'; refresh.setAttribute('aria-label', 'Обновить список');
-    refresh.append(svg(ICON_REFRESH)); refresh.disabled = dev.busy;
-    if (dev.busy) refresh.classList.add('is-spin');
-    refresh.addEventListener('click', () => loadDevices());
-    const add = el('button', 'pl-btn pl-btn--primary'); add.type = 'button'; add.id = 'plugins-connect';
-    add.append(svg(ICON_PLUS, 14), document.createTextNode('Подключить устройство'));
-    add.addEventListener('click', openModal);
-    btns.append(refresh, add); head.append(meta, btns);
+  function renderDevices() {
+    const u = ensureUi();
+    if (!u) return;
+    const r = release();
+    const key = JSON.stringify([dev.loaded, dev.error, dev.showOffline, dev.deleting, r && r.version,
+      dev.list.map(d => [d.device_id, d.name, d.platform, d.status, d.version, d.update_available, d.created_at])]);
+    if (key === u.key) return;
+    u.key = key;
+    const on = online();
+    const off = dev.list.filter(d => d.status !== 'online').sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+    const count = 'Подключение' + (dev.list.length ? ' · ' + (on.length ? on.length + ' онлайн' : 'все офлайн') : '');
+    if (u.count.textContent !== count) u.count.textContent = count;
+    u.conn.classList.toggle('is-empty', dev.loaded && !dev.list.length);
 
-    const body = el('div', 'pl-devs__body');
-    const current = savedCreds() ? shared().deviceId : null;
-    if (!dev.loaded) body.append(el('div', 'pl-state', 'Загрузка устройств…'));
-    else if (!dev.list.length) body.append(el('div', 'pl-state', 'Устройств пока нет. Нажмите «Подключить устройство».'));
+    const items = [];
+    if (dev.error) items.push(el('div', 'pl-empty pl-empty--err', dev.error));
+    if (!dev.loaded) items.push(el('div', 'pl-empty', 'Загрузка устройств…'));
+    else if (!dev.list.length) { if (!dev.error) items.push(el('div', 'pl-empty', 'Устройств пока нет. Скачайте клиент и нажмите «Подключить».')); }
     else {
-      const on = dev.list.filter(d => d.status === 'online');
-      const off = dev.list.filter(d => d.status !== 'online').sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
-      on.forEach(d => body.append(deviceRow(d, current)));
-      if (!on.length) body.append(el('div', 'pl-state', 'Нет устройств онлайн. Запустите клиент Device Bridge на ПК.'));
+      on.forEach(d => items.push(deviceRow(d)));
+      if (!on.length) items.push(el('div', 'pl-empty', 'Нет устройств онлайн. Запустите Device Bridge на ПК.'));
       if (off.length) {
-        const tg = el('button', 'pl-dev__toggle'); tg.type = 'button';
-        tg.append(svg('M9 6l6 6-6 6', 14), document.createTextNode((dev.showOffline ? 'Скрыть офлайн' : 'Показать офлайн') + ' · ' + off.length)); tg.setAttribute('aria-expanded', String(dev.showOffline));
-        tg.addEventListener('click', () => { dev.showOffline = !dev.showOffline; render(); });
-        body.append(tg);
-        if (dev.showOffline) off.forEach(d => body.append(deviceRow(d, current)));
+        const tg = el('button', 'pl-more'); tg.type = 'button';
+        tg.setAttribute('aria-expanded', String(dev.showOffline));
+        tg.append(svg(ICON.chev, 14), document.createTextNode('Офлайн · ' + off.length));
+        tg.addEventListener('click', () => { dev.showOffline = !dev.showOffline; renderDevices(); u.list.querySelector('.pl-more')?.focus(); });
+        items.push(tg);
+        if (dev.showOffline) off.forEach(d => items.push(deviceRow(d)));
       }
     }
-    if (dev.error) body.prepend(el('div', 'pl-state pl-state--err', dev.error));
-    box.replaceChildren(head, body);
+    u.list.replaceChildren(...items);
+  }
+
+  // ⓘ «О файле» у заголовка: SHA-256 и подсказка про SmartScreen во всплывашке под карточкой.
+  function fileInfo(r) {
+    const wrap = el('span', 'pl-info');
+    const b = el('button', 'pl-info__btn'); b.type = 'button'; b.id = 'plugins-file-details';
+    b.title = 'О файле'; b.setAttribute('aria-label', 'О файле'); b.setAttribute('aria-controls', 'plugins-file-panel');
+    b.append(svg(ICON.info, 15));
+    const p = el('div', 'pl-info__pop'); p.id = 'plugins-file-panel';
+    if (typeof r.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(r.sha256)) {
+      const sha = el('div', 'pl-det__sha');
+      const code = el('code', null, r.sha256.slice(0, 8) + '…' + r.sha256.slice(-4)); code.title = r.sha256;
+      const cp = iconBtn(ICON.copy, 'Скопировать SHA-256');
+      cp.addEventListener('click', async () => {
+        const ok = await copyText(r.sha256);
+        cp.replaceChildren(svg(ok ? ICON.ok : ICON.copy, 15)); cp.title = ok ? 'Скопировано' : 'Не удалось скопировать';
+        setTimeout(() => { if (cp.isConnected) { cp.replaceChildren(svg(ICON.copy, 15)); cp.title = 'Скопировать SHA-256'; } }, 1800);
+      });
+      sha.append(el('span', null, 'SHA-256'), code, cp);
+      p.append(sha);
+    }
+    p.append(el('p', null, 'Клиент пока не подписан. Если Windows покажет SmartScreen, нажмите «Подробнее»\u00a0→\u00a0«Выполнить\u00a0в\u00a0любом\u00a0случае».'));
+    const set = o => { rel.detOpen = o; p.hidden = !o; b.setAttribute('aria-expanded', String(o)); b.classList.toggle('is-open', o); };
+    set(rel.detOpen);
+    b.addEventListener('click', e => { e.stopPropagation(); set(p.hidden); if (!p.hidden) p.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+    p.addEventListener('click', e => e.stopPropagation());
+    wrap.append(b, p);
+    if (!fileInfo.bound) {
+      fileInfo.bound = true;
+      const close = () => { if (rel.detOpen) document.getElementById('plugins-file-details')?.click(); };
+      document.addEventListener('click', close);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    }
+    return wrap;
+  }
+
+  function renderDownload() {
+    const u = ensureUi();
+    if (!u || !rel.data) return;
+    const r = release();
+    const key = JSON.stringify(r ? [r.version, r.download_url, r.size, r.sha256, r.published_at] : [rel.data.error]);
+    if (key === u.dlKey) return;
+    u.dlKey = key;
+    const label = el('div', 'pl-glabel'); label.append(el('span', null, 'Скачать клиент'));
+    const g = el('section', 'pl-group pl-c');
+    const main = el('div', 'pl-c__main');
+    const info = el('div', 'pl-c__info');
+    const title = el('div', 'pl-c__title', 'Device Bridge для Windows');
+    info.append(title);
+    main.append(osIcon('windows', 'pl-os--big'), info);
+    if (r) {
+      title.append(fileInfo(r));
+      info.append(meta(['v' + r.version, r.size ? mb(r.size) : '', shortDate(r.published_at)]));
+      const a = el('a', 'pl-btn pl-btn--primary pl-c__btn'); a.href = r.download_url; a.rel = 'noopener'; a.id = 'plugins-download-win';
+      a.append(svg(ICON.dl, 15), document.createTextNode('Скачать для Windows'));
+      main.append(a);
+    } else {
+      info.append(meta([rel.data.error ? 'Не удалось получить версию, попробуйте позже' : 'Сборка пока недоступна']));
+    }
+    g.append(main);
+    u.dl.replaceChildren(label, g);
   }
 
   /* ── Registration modal ────────────────────────────────────── */
@@ -256,7 +365,7 @@
     if (!modal) return;
     clearTimeout(pollTimer); pollTimer = null;
     document.removeEventListener('keydown', onKey, true);
-    modal.remove(); modal = null;
+    modal.remove(); modal = null; fillModalDl = null;
     const add = document.getElementById('plugins-connect');
     if (add) add.focus();
     schedule();
@@ -268,12 +377,13 @@
     const ov = el('div', 'modal-overlay pl-modal'); ov.id = 'plugins-register-modal';
     const card = el('div', 'modal-card pl-modal__card');
     card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-label', title);
+    const grip = el('div', 'plm-grip'); grip.setAttribute('aria-hidden', 'true');
     const h = el('div', 'modal-header');
     const close = el('button', 'modal-close'); close.type = 'button'; close.setAttribute('aria-label', 'Закрыть');
-    close.append(svg(ICON_CLOSE, 18)); close.addEventListener('click', () => { if (!ov.dataset.busy) closeModal(); });
+    close.append(svg(ICON.close, 16)); close.addEventListener('click', () => { if (!ov.dataset.busy) closeModal(); });
     h.append(el('h3', null, title), close);
     const body = el('div', 'modal-body'), foot = el('div', 'modal-footer');
-    card.append(h, body, foot); ov.append(card);
+    card.append(grip, h, body, foot); ov.append(card);
     ov.addEventListener('mousedown', e => { if (e.target === ov && !ov.dataset.busy) closeModal(); });
     return { ov, body, foot };
   }
@@ -283,6 +393,7 @@
     const creds = savedCreds();
     if (creds) showToken(creds, true); else showForm();
     document.addEventListener('keydown', onKey, true);
+    loadRelease();
   }
 
   function mount(s) {
@@ -290,43 +401,68 @@
     modal = s.ov;
   }
 
-  function showForm() {
+  function label(text) { const l = el('div', 'plm-label'); l.append(el('span', null, text)); return l; }
+  const defaultName = k => (PLATFORM_LABEL[k] || 'My') + (MOBILE_PLATFORMS[k] ? ' device' : ' desktop');
+
+  function showForm(preset) {
     clearTimeout(pollTimer); pollTimer = null;
     const s = shell('Подключить устройство');
-    const platform = detectPlatform();
-    const form = el('form', 'pl-form'); form.noValidate = true; form.id = 'pl-reg-form';
-    const l1 = el('label', 'pl-field');
-    const nameIn = el('input', 'pl-input'); nameIn.id = 'pl-dev-name'; nameIn.maxLength = 128; nameIn.required = true;
-    nameIn.value = (PLATFORM_LABEL[platform] || 'My') + (MOBILE_PLATFORMS[platform] ? ' device' : ' desktop'); nameIn.autocomplete = 'off';
-    l1.append(el('span', 'pl-field__label', 'Имя устройства'), nameIn);
-    const l2 = el('label', 'pl-field');
-    const sel = el('select', 'pl-input'); sel.id = 'pl-dev-platform';
-    Object.keys(PLATFORM_LABEL).forEach(k => { const o = el('option', null, PLATFORM_LABEL[k]); o.value = k; o.selected = k === platform; sel.append(o); });
-    l2.append(el('span', 'pl-field__label', 'Платформа'), sel);
-    const err = el('div', 'pl-form__err'); err.hidden = true; err.setAttribute('role', 'alert');
-    form.append(l1, l2, el('p', 'modal-hint', 'После регистрации появится токен. Его нужно вставить в поле Device token клиента Device Bridge на ' + (MOBILE_PLATFORMS[platform] ? 'этом устройстве.' : 'этом ПК.')), err);
+    let platform = PLATFORM_LABEL[preset] ? preset : detectPlatform();
+    const form = el('form', 'plm-form'); form.noValidate = true; form.id = 'pl-reg-form';
+    const seg = el('div', 'plm-seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'Платформа');
+    const note = el('div', 'plm-note'); note.hidden = true;
+    const nameIn = el('input', 'plm-input'); nameIn.id = 'pl-dev-name'; nameIn.maxLength = 128; nameIn.required = true; nameIn.autocomplete = 'off';
+    nameIn.setAttribute('aria-label', 'Имя устройства');
+    nameIn.value = defaultName(platform);
+    const pick = k => {
+      if (nameIn.value === defaultName(platform)) nameIn.value = defaultName(k);
+      platform = k;
+      seg.querySelectorAll('.plm-seg__i').forEach(b => {
+        const on = b.dataset.p === k; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1;
+      });
+      note.textContent = BUILT[k] ? '' : 'Клиента для ' + PLATFORM_LABEL[k] + ' пока нет';
+      note.hidden = !!BUILT[k];
+    };
+    const keys = Object.keys(PLATFORM_LABEL);
+    keys.forEach(k => {
+      const b = el('button', 'plm-seg__i'); b.type = 'button'; b.dataset.p = k; b.setAttribute('role', 'radio');
+      b.append(osIcon(k), el('span', null, PLATFORM_LABEL[k]));
+      b.addEventListener('click', () => pick(k));
+      b.addEventListener('keydown', e => {
+        const dir = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!dir) return;
+        e.preventDefault();
+        const next = keys[(keys.indexOf(platform) + dir + keys.length) % keys.length];
+        pick(next); seg.querySelector('[data-p="' + next + '"]').focus();
+      });
+      seg.append(b);
+    });
+    const err = el('div', 'plm-err'); err.hidden = true; err.setAttribute('role', 'alert');
+    form.append(label('Платформа'), seg, note, label('Имя'), nameIn, err);
     s.body.append(form);
-    const cancel = el('button', 'btn btn-secondary', 'Отмена'); cancel.type = 'button'; cancel.addEventListener('click', closeModal);
-    const ok = el('button', 'btn pl-btn-accent', 'Зарегистрировать'); ok.type = 'submit'; ok.setAttribute('form', 'pl-reg-form');
+    pick(platform);
+    const cancel = btn('Отмена', 'pl-btn--ghost'); cancel.addEventListener('click', closeModal);
+    const ok = btn('Получить токен', 'pl-btn--primary'); ok.type = 'submit'; ok.setAttribute('form', 'pl-reg-form');
     s.foot.append(cancel, ok);
+    const lock = on => { ok.disabled = cancel.disabled = nameIn.disabled = on; seg.querySelectorAll('button').forEach(b => { b.disabled = on; }); };
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const name = nameIn.value.trim();
       if (!name || name.length > 128) { err.textContent = 'Имя должно содержать от 1 до 128 символов.'; err.hidden = false; nameIn.focus(); return; }
       if (s.ov.dataset.busy) return;
-      s.ov.dataset.busy = '1'; ok.disabled = cancel.disabled = nameIn.disabled = sel.disabled = true;
-      ok.textContent = 'Регистрация…'; err.hidden = true;
+      s.ov.dataset.busy = '1'; lock(true);
+      ok.textContent = 'Получаем токен…'; err.hidden = true;
       try {
-        const data = await api('/api/devices', { method: 'POST', body: JSON.stringify({ name, platform: sel.value }) });
+        const data = await api('/api/devices', { method: 'POST', body: JSON.stringify({ name, platform }) });
         if (typeof data.device_id !== 'string' || !data.device_id || typeof data.token !== 'string' || !data.token)
           throw new Error('Неожиданный ответ сервера. Обновите список: устройство могло создаться.');
         storeCreds(data.device_id, data.token);
         delete s.ov.dataset.busy;
-        showToken({ deviceId: data.device_id, token: data.token, name }, false);
+        showToken({ deviceId: data.device_id, token: data.token, name, platform }, false);
         loadDevices(true);
       } catch (ex) {
         delete s.ov.dataset.busy;
-        ok.disabled = cancel.disabled = nameIn.disabled = sel.disabled = false; ok.textContent = 'Зарегистрировать';
+        lock(false); ok.textContent = 'Получить токен';
         err.textContent = ex.message; err.hidden = false;
       }
     });
@@ -335,50 +471,68 @@
   }
 
   function showToken(creds, reopened) {
-    const s = shell(reopened ? 'Токен устройства' : 'Устройство зарегистрировано');
+    const s = shell(reopened ? 'Токен устройства' : 'Устройство добавлено');
     s.ov.dataset.deviceId = creds.deviceId;
     const known = dev.list.find(d => d.device_id === creds.deviceId);
-    const intro = el('p', null, reopened
-      ? 'В этой вкладке уже зарегистрировано устройство. Новое устройство не создаётся.'
-      : 'Скопируйте токен и вставьте его в поле Device token клиента Device Bridge.');
-    const idRow = el('div', 'pl-kv');
-    const idv = el('span', 'pl-kv__v', ((creds.name || (known && known.name) || '') + ' · ' + creds.deviceId.slice(0, 8)).replace(/^ · /, ''));
-    idv.title = creds.deviceId;
-    idRow.append(el('span', 'pl-kv__k', 'Устройство'), idv);
-    const tokWrap = el('div', 'pl-token');
-    const tokLabel = el('label', 'pl-field__label', 'Токен'); tokLabel.htmlFor = 'pl-dev-token';
-    // Masked state shows a fixed-length placeholder, never a clipped secret.
-    const MASK = '\u2022'.repeat(24);
-    const tok = el('input', 'pl-input pl-token__in'); tok.type = 'text'; tok.readOnly = true; tok.value = MASK; tok.dataset.masked = '1';
-    const setMasked = m => { tok.value = m ? MASK : creds.token; tok.dataset.masked = m ? '1' : '0'; eye.textContent = m ? 'Показать' : 'Скрыть'; };
-    tok.id = 'pl-dev-token'; tok.setAttribute('aria-label', 'Токен устройства'); tok.spellcheck = false; tok.autocomplete = 'off';
-    tok.addEventListener('focus', () => { if (tok.dataset.masked === '0') tok.select(); });
-    const eye = el('button', 'pl-btn', 'Показать'); eye.type = 'button';
+    const platform = creds.platform || (known && known.platform) || detectPlatform();
+
+    const g = el('section', 'pl-group plm-dev');
+    const row = el('div', 'pl-row'); row.id = 'pl-reg-row';
+    const ic = osIcon(platform, 'pl-os--tile'); ic.append(el('span', 'pl-dot'));
+    const info = el('div', 'pl-row__info');
+    const n = el('div', 'pl-row__name', creds.name || (known && known.name) || 'Устройство'); n.title = creds.deviceId;
+    const status = el('div', 'pl-row__meta plm-status'); status.setAttribute('aria-live', 'polite');
+    info.append(n, status);
+    row.append(ic, info); g.append(row);
+
+    // Скрытое состояние: заглушка фиксированной длины, а не обрезанный секрет.
+    const MASK = '\u2022'.repeat(16);
+    const box = el('div', 'plm-tok');
+    const tok = el('code', 'plm-tok__in'); tok.id = 'pl-dev-token'; tok.tabIndex = 0; tok.setAttribute('aria-label', 'Токен устройства');
+    const eye = el('button', 'plm-tok__eye'); eye.type = 'button';
+    const setMasked = m => {
+      tok.textContent = m ? MASK : creds.token; tok.dataset.masked = m ? '1' : '0';
+      eye.replaceChildren(svg(m ? ICON.eye : ICON.eyeOff, 16));
+      eye.title = m ? 'Показать' : 'Скрыть'; eye.setAttribute('aria-label', eye.title);
+    };
     eye.addEventListener('click', () => setMasked(tok.dataset.masked === '0'));
-    const copy = el('button', 'pl-btn pl-btn--primary'); copy.type = 'button'; copy.id = 'pl-copy-token';
-    const copyLabel = el('span', null, 'Скопировать токен'); copy.append(svg(ICON_COPY, 14), copyLabel);
-    const setIcon = p => copy.firstChild.replaceWith(svg(p, 14));
+    setMasked(true);
+    box.append(tok, eye);
+    const copy = btn('', 'pl-btn--primary plm-tok__copy'); copy.id = 'pl-copy-token';
+    const copyLabel = el('span', null, 'Копировать');
+    copy.append(svg(ICON.copy, 15), copyLabel);
     copy.addEventListener('click', async () => {
       const ok = await copyText(creds.token);
-      if (!ok) { setMasked(false); tok.focus(); tok.select(); }
+      if (!ok) { setMasked(false); tok.focus(); window.getSelection()?.selectAllChildren(tok); }
       copyLabel.textContent = ok ? 'Скопировано' : 'Выделено, нажмите Ctrl+C';
-      copy.classList.toggle('pl-btn--ok', ok); if (ok) setIcon('M5 12l5 5L20 7');
-      setTimeout(() => { if (copy.isConnected) { copyLabel.textContent = 'Скопировать токен'; copy.classList.remove('pl-btn--ok'); setIcon(ICON_COPY); } }, 1800);
+      copy.classList.toggle('is-ok', ok); copy.firstChild.replaceWith(svg(ok ? ICON.ok : ICON.copy, 15));
+      setTimeout(() => {
+        if (!copy.isConnected) return;
+        copyLabel.textContent = 'Копировать'; copy.classList.remove('is-ok'); copy.firstChild.replaceWith(svg(ICON.copy, 15));
+      }, 1800);
     });
-    const tokBtns = el('div', 'pl-token__btns'); tokBtns.append(eye, copy);
-    tokWrap.append(tokLabel, tok, tokBtns);
-    const status = el('div', 'pl-wait'); status.id = 'pl-reg-status';
-    const steps = el('ol', 'pl-steps'); steps.id = 'pl-reg-steps';
-    ['Запустите клиент Device Bridge на ПК.', 'Вставьте токен в поле Device token и подключитесь.', 'Статус ниже сменится на «Подключено».']
-      .forEach(t => steps.append(el('li', null, t)));
-    s.body.append(intro, idRow, tokWrap, steps, status,
-      el('p', 'modal-hint pl-modal__hint', 'Токен действует 30 дней и хранится только в этой вкладке. Не\u00a0отправляйте его в чат.'));
+    const tokRow = el('div', 'plm-tokrow'); tokRow.append(box, copy);
+
+    const steps = el('ol', 'plm-steps'); steps.id = 'pl-reg-steps';
+    ['Откройте Device Bridge на ПК', 'Вставьте токен и нажмите «Подключить»'].forEach(t => steps.append(el('li', null, t)));
+    const dl = el('div', 'plm-dl'); dl.id = 'pl-reg-dl';
+    const fillDl = () => {
+      const r = release();
+      if (r && BUILT[platform] && !dl.childElementCount) {
+        const a = el('a', 'pl-link'); a.href = r.download_url; a.rel = 'noopener';
+        a.append(svg(ICON.dl, 14), document.createTextNode('Скачать клиент'));
+        dl.append(el('span', null, 'Нет клиента?'), a, el('span', 'plm-muted', 'v' + r.version));
+      }
+    };
+    fillModalDl = fillDl;
+    s.body.append(g, label('Токен'), tokRow,
+      el('p', 'plm-hint', 'Действует 30 дней и хранится только в этой вкладке. Не\u00a0отправляйте его в чат.'), steps, dl);
     if (reopened) {
-      const again = el('button', 'btn btn-secondary', 'Новое устройство'); again.type = 'button';
-      again.addEventListener('click', showForm);
+      const again = btn('Новое устройство', 'pl-btn--ghost');
+      again.addEventListener('click', () => showForm(platform));
       s.foot.append(again);
     }
-    const done = el('button', 'btn btn-secondary', 'Готово'); done.type = 'button'; done.id = 'pl-reg-done'; done.addEventListener('click', closeModal);
+    const done = btn('Готово'); done.id = 'pl-reg-done'; done.addEventListener('click', closeModal);
     s.foot.append(done);
     mount(s);
     syncModalStatus();
@@ -387,23 +541,31 @@
   }
 
   function syncModalStatus() {
-    const st = document.getElementById('pl-reg-status');
-    if (!st || !modal) return;
+    const row = document.getElementById('pl-reg-row');
+    if (!row || !modal) return;
     const d = dev.list.find(x => x.device_id === modal.dataset.deviceId);
     const on = !dev.error && !!d && d.status === 'online';
-    st.dataset.state = dev.error ? 'error' : on ? 'on' : 'wait';
-    st.replaceChildren(on ? svg('M5 12l5 5L20 7', 16) : el('span', 'pl-dot pl-dot--wait'),
-      document.createTextNode(dev.error ? 'Не удалось проверить подключение. Повторяем…' : on ? 'Устройство подключено' : 'Ожидаем подключения клиента…'));
+    const state = dev.error ? 'err' : on ? 'on' : 'wait';
+    row.dataset.state = state;
+    row.querySelector('.pl-dot').className = 'pl-dot is-' + state;
+    const st = row.querySelector('.plm-status');
+    const text = on ? 'Подключено' : dev.error ? 'Нет связи с сервером, повторяем…' : 'Ждём подключения клиента…';
+    if (st.textContent !== text) st.textContent = text;
     const steps = document.getElementById('pl-reg-steps');
     if (steps) steps.hidden = on;
+    const dl = document.getElementById('pl-reg-dl');
+    if (dl) { if (fillModalDl) fillModalDl(); dl.hidden = on || !dl.childElementCount; }
+    // Одна основная кнопка: пока ждём — «Копировать», после подключения — «Готово».
     const done = document.getElementById('pl-reg-done');
-    if (done) done.className = on ? 'btn pl-btn-accent' : 'btn btn-secondary';
+    if (done) done.classList.toggle('pl-btn--primary', on);
+    const copy = document.getElementById('pl-copy-token');
+    if (copy) copy.classList.toggle('pl-btn--primary', !on);
   }
 
   document.addEventListener('visibilitychange', () => {
     if (active()) loadDevices(true); else { clearTimeout(pollTimer); pollTimer = null; }
   });
-  window.addEventListener('online', () => { if (active()) loadDevices(true); });
+  window.addEventListener('online', () => { if (active()) { loadDevices(true); loadRelease(); } });
   window.addEventListener('focus', () => { if (active()) loadDevices(true); });
   const view = document.getElementById('view-plugins');
   if (view) new MutationObserver(() => {
@@ -411,7 +573,7 @@
   }).observe(view, { attributes: true, attributeFilter: ['class'] });
 
   window.PluginsPanel = {
-    open() { if (!dev.loaded) render(); return loadDevices(dev.loaded); },
-    reload() { return loadDevices(false); },
+    open() { if (!dev.loaded) renderDevices(); loadRelease(); return loadDevices(dev.loaded); },
+    reload() { loadRelease(true); return loadDevices(false); },
   };
 })();

@@ -64,3 +64,6 @@ notice.md
 # Deployment-local notification copy (not shipped in Git)
 /agent_service/local-copy/
 /local-copy/
+
+# дампы postgres/backup.sh: внутри хеши паролей ролей и все данные
+backups/

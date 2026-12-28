@@ -37,7 +37,7 @@
 
 ПОРЯДОК РАБОТ:
     1. Сначала выкатить фикс add_user (ветка fix/users-id-sequence-burn), иначе прожиг продолжится.
-    2. Бэкап: pg_dump -Fc micro_services > before_compact.dump
+    2. Бэкап: postgres/backup.sh --verify (из корня репозитория, код выхода должен быть 0)
     3. Остановить всё, что пишет в БД и Kafka (шлюзы, боты, agent_service, chats_service,
        chats-consumer после того, как он дочитает очередь). postgres и redis оставить.
     4. plan -> apply --rehearse -> apply --map-csv ... (команды ниже).

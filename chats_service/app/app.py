@@ -1709,6 +1709,24 @@ async def model_incident_endpoint(request: Request):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.post("/internal/push/send")
+async def admin_push_send_endpoint(request: Request):
+    """Админская рассылка push (тул send_push_notification). Только внутренняя сеть."""
+    global _incident_push
+    from app import admin_push
+    from app.db.push_db import PushDB
+    from app.push_sender import PushSender
+    if _incident_push is None:
+        _incident_push = PushSender()
+    try:
+        body = await request.json()
+        return await admin_push.handle_send(
+            body if isinstance(body, dict) else {}, PushDB(db.pool),
+            redis_client, _incident_push, _incident_vapid_getter)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.get("/skills/selected")
 async def get_selected_skills_chats_ep(user_id: int = 0, x_user_id: str | None = Header(default=None, alias="X-User-Id")):
     uid = int(user_id or (x_user_id if x_user_id and str(x_user_id).isdigit() else 0) or 0)

@@ -462,6 +462,7 @@ STATEFUL_TOOLS = {
     "execute_python_code",
     "send_file_to_user",
     "send_email",
+    "send_push_notification",
     "work_with_agent_journal",
     # "request_more_steps",
     "submit_task", "check_task_status", "cancel_task",
@@ -500,6 +501,11 @@ def _summarize_tool_call(tc: dict, result: Any) -> str | None:
         att = args.get("attachment_paths") or []
         return (f"send_email(to={args.get('to')}, subject={str(args.get('subject', ''))[:200]!r}, "
                 f"attachments={att}, body={clip_text(str(args.get('body', '')), 300)!r}) → {str(result)[:500]}")
+    if name == "send_push_notification":
+        target = "all_users" if args.get("all_users") else f"user_id={args.get('user_id')}"
+        return (f"send_push_notification({target}, confirm={bool(args.get('confirm'))}, "
+                f"title={str(args.get('title') or '')[:80]!r}, text={clip_text(str(args.get('text', '')), 300)!r}) "
+                f"→ {str(result)[:500]}")
     if name == "parse_web_page":
         return f"{name} Передаваемые ссылки в парсер ({args}). -> {str(result)[:1000]}"
     if name == "generate_image":
@@ -1324,6 +1330,9 @@ class HarnessAgent:
         # 13. Отправка сообщений в ТГ
         from .tools.telegram.tool_send_message import make_push_telegram_tool
         send_message_tool = make_push_telegram_tool(agent)
+        # 13b. Админская рассылка Web Push (мост в chats_service /internal/push/send)
+        from .tools.notifications.tool_send_push import make_send_push_tool
+        send_push_tool = make_send_push_tool(agent)
         # 14. Работа с почтой
         from .tools.email.tool_email_connect import make_send_by_email_tool
         work_with_email = make_send_by_email_tool()
@@ -1409,6 +1418,7 @@ class HarnessAgent:
             manage_trigger,
             send_file_tool,
             send_message_tool,
+            send_push_tool,
             work_with_email,
             send_email,
         ]

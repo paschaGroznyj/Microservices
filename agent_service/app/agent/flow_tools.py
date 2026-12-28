@@ -52,6 +52,7 @@ TOOL_FLOW: dict[str, tuple] = {
     "manage_trigger": ("tasks", "Ставлю напоминание"),
     "send_file_to_user": ("mail", "Отправляю файл"),
     "send_email": ("mail", "Пишу письмо"),
+    "send_push_notification": ("mail", "Отправляю уведомление"),
     "call_subagent": ("other", "Зову помощника"),
     "request_more_steps": ("other", "Прошу ещё шагов"),
 }

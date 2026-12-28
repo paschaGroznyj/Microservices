@@ -73,6 +73,34 @@ class PushDB:
             v = await conn.fetchval("SELECT notify_enabled FROM user_settings WHERE user_id = $1", int(user_id))
         return bool(v)
 
+    async def user_push_status(self, user_id: int) -> bool | None:
+        """None — строки в user_settings нет, иначе значение notify_enabled."""
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT notify_enabled FROM user_settings WHERE user_id = $1", int(user_id))
+        return None if row is None else bool(row["notify_enabled"])
+
+    async def list_user_subscriptions(self, user_id: int) -> list[dict]:
+        """Подписки пользователя на всех гейтвеях (main и sigma)."""
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT user_id, gw, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1",
+                int(user_id),
+            )
+        return [dict(r) for r in rows]
+
+    async def list_all_push_recipients(self) -> list[dict]:
+        """Все подписки пользователей с включёнными уведомлениями (админская рассылка всем)."""
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT s.user_id, s.gw, s.endpoint, s.p256dh, s.auth
+                FROM push_subscriptions s
+                JOIN user_settings u ON u.user_id = s.user_id
+                WHERE u.notify_enabled
+                """
+            )
+        return [dict(r) for r in rows]
+
     async def chat_owner(self, chat_id: str) -> int | None:
         """Ответ агента приходит с user_id=-1, владельца берём по сообщениям пользователя."""
         async with self.pool.acquire() as conn:

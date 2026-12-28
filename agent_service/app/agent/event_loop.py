@@ -37,6 +37,7 @@ from .core.agent_provider import (
     get_llm_model_glm,
     get_llm_model_gpt,
     get_model_labels,
+    get_model_incident_info,
     get_model_spec,
     get_real_model_name,
     lite_chain_for_key,
@@ -44,6 +45,7 @@ from .core.agent_provider import (
     resolve_model_tag,
     RequestScopedModels,
 )
+from .model_incidents import monitor as incident_monitor
 from .core.user_secrets import CLOUD_KEY_ERROR_MSG, is_llm_key_error, resolve_cloud_llm_key
 from .flow_tools import tool_flow_fields
 from .core.config import (
@@ -2730,8 +2732,11 @@ class HarnessAgent:
                         ))
                         if _is_provider_down:
                             _status_line = await self._probe_providers_status()
+                            _inc = get_model_incident_info(agent_model) or {}
+                            # подтверждение пингом, инцидент и push — в фоне (agent/model_incidents.py)
+                            incident_monitor().schedule_report(agent_model, user_id)
                             final_response = (
-                                "⚠️ Провайдер моделей (cloud.ru) сейчас недоступен или отвечает ошибками "
+                                f"⚠️ Провайдер моделей ({_inc.get('provider') or 'LLM'}) сейчас недоступен или отвечает ошибками "
                                 "(503/Service Unavailable). Это не проблема агента — проблема на стороне провайдера.\n\n"
                                 f"{_status_line}\n\n"
                                 "Попробуйте повторить запрос через несколько минут."

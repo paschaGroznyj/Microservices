@@ -1675,6 +1675,40 @@ async def push_unsubscribe_endpoint(request: Request, x_user_id: str = Header(..
     return {"ok": True, "deleted": n}
 
 
+# ── Инциденты недоступности моделей (событие от agent_service, app/model_incidents.py) ──
+_incident_push = None
+_incident_vapid = None
+
+
+async def _incident_vapid_getter():
+    global _incident_vapid
+    if _incident_vapid is None:
+        from app.push_sender import load_vapid
+        _incident_vapid = await load_vapid(redis_client)
+    return _incident_vapid
+
+
+@app.post("/internal/model_incident")
+async def model_incident_endpoint(request: Request):
+    """Только внутренняя сеть: гейтвеи этот путь не проксируют, порт наружу не открыт."""
+    global _incident_push
+    from app import model_incidents
+    from app.db.model_incidents_db import ModelIncidentsDB
+    from app.db.push_db import PushDB
+    from app.push_sender import PushSender
+    if redis_client is None:
+        raise HTTPException(status_code=503, detail="Redis unavailable")
+    if _incident_push is None:
+        _incident_push = PushSender()
+    try:
+        ev = await request.json()
+        return await model_incidents.handle_event(
+            ev if isinstance(ev, dict) else {}, ModelIncidentsDB(db.pool), PushDB(db.pool),
+            redis_client, _incident_push, _incident_vapid_getter)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.get("/skills/selected")
 async def get_selected_skills_chats_ep(user_id: int = 0, x_user_id: str | None = Header(default=None, alias="X-User-Id")):
     uid = int(user_id or (x_user_id if x_user_id and str(x_user_id).isdigit() else 0) or 0)

@@ -51,3 +51,15 @@ def test_sso_change_and_same_password():
         assert await db.change_password(uid, "newpass2", "x-pass-3") == "ok"
         assert await db.check_user_password("petrov-1", "x-pass-3")
     _run(body)
+
+
+def test_repeat_login_does_not_burn_sequence():
+    """Повторные входы через Authentik и регистрация на занятый ник не сдвигают users_id_seq."""
+    async def body(db):
+        a = await db.add_user("sidorov-1", external=True, source="authentik")
+        for _ in range(5):
+            assert await db.add_user("sidorov-1", external=True, source="authentik") == a
+        assert await db.add_user("sidorov-1", "somepass1") is None
+        b = await db.add_user("kuznetsov-2", external=True, source="authentik")
+        assert b == a + 1
+    _run(body)

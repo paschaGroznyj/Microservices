@@ -1,6 +1,10 @@
+import os
+os.environ['OPENBLAS_NUM_THREADS'] = '1'
 import re
 import asyncio
 import asyncpg
+from app.core.mini_agents import validate_mini_agent
+from app.chat_owner import ChatOwnerConflict
 from app.core.config import DB_PASSWORD, DB_HOST, DB_PORT, DB_USER, DB_NAME, LOOP_SERVICE_USER_ID
 import logging
 from datetime import datetime, timezone
@@ -207,10 +211,11 @@ class DataBaseChats:
 
     @staticmethod
     async def __init_db(conn):
+        # Схема мини-агентов применяется SQL-скриптом postgres или вручную до обновления сервиса.
         # DDL-схема таблиц чатов, файлов, опросов и воркспейсов
         # централизована в postgres/sql/02_chats/01_chats_core.sql.
         # Здесь только идемпотентные миграции для уже созданных баз
-        # (init-скрипты postgres выполняются лишь на пустом томе).
+        # (postgres-wrapper отдельно применяет SQL и для существующего тома).
         try:
             await conn.execute("ALTER TABLE chat_files ADD COLUMN IF NOT EXISTS file_size BIGINT")
         except Exception as e:
@@ -656,9 +661,10 @@ class DataBaseChats:
                         SELECT id AS user_id FROM users WHERE username = $1
                     ),
                     user_chats AS (
-                        SELECT DISTINCT c.chat_id
-                        FROM chats c
-                        JOIN target_user tu ON tu.user_id = c.user_id
+                        SELECT m.chat_id
+                        FROM chat_sidebar_meta m
+                        JOIN target_user tu ON tu.user_id = m.user_id
+                        WHERE NOT m.is_deleted AND (m.mini_agent_type IS NOT NULL OR chat_has_web_owner(m.chat_id, m.user_id))
                     ),
                     matches AS (
                         SELECT
@@ -674,6 +680,7 @@ class DataBaseChats:
                              ON m.chat_id = c.chat_id AND m.user_id = (SELECT user_id FROM target_user)
                         WHERE COALESCE(m.is_deleted, FALSE) = FALSE
                           AND (c.user_id = (SELECT user_id FROM target_user) OR c.user_id = -1)
+                          AND lower(COALESCE(c.gateway_target, '')) NOT IN ('telegram', 'max', 'mobile')
                           AND c.message_text ILIKE $2 ESCAPE '\'
                         ORDER BY c.created_at DESC, c.id DESC
                         LIMIT $3
@@ -687,11 +694,13 @@ class DataBaseChats:
                         mt.created_at,
                         meta.renamed_title,
                         meta.auto_title,
+                        meta.mini_agent_type, meta.mini_agent_name,
                         (
                             SELECT c2.message_text
                             FROM chats c2
-                            JOIN target_user tu2 ON tu2.user_id = c2.user_id
                             WHERE c2.chat_id = mt.chat_id
+                              AND (c2.user_id = (SELECT user_id FROM target_user) OR c2.user_id = -1)
+                              AND lower(COALESCE(c2.gateway_target, '')) NOT IN ('telegram', 'max', 'mobile')
                             ORDER BY c2.created_at DESC, c2.id DESC
                             LIMIT 1
                         ) AS last_message
@@ -710,6 +719,8 @@ class DataBaseChats:
                         "chat_id": str(row["chat_id"]),
                         "renamed_title": row["renamed_title"],
                         "auto_title": row["auto_title"],
+                        "mini_agent_type": row["mini_agent_type"],
+                        "mini_agent_name": row["mini_agent_name"],
                         "last_message": row["last_message"],
                         "snippet": row["message_text"] or "",
                         "is_from_bot": bool(row["is_from_bot"]),
@@ -724,26 +735,80 @@ class DataBaseChats:
         """Создаёт дефолтные метаданные сайдбара для всех чатов пользователя."""
         async with self.pool.acquire() as conn:
             await conn.execute("""
+                -- Inline ownership check: no per-row chat_has_web_owner call,
+                -- set-based anti-joins let the planner use indexes.
+                WITH owner AS (SELECT id FROM users WHERE username = $1),
+                web_chats AS (
+                    -- Прямые веб-чаты владельца (gateway_target уже отфильтрован)
+                    SELECT DISTINCT c.chat_id, c.user_id FROM chats c JOIN owner o ON o.id = c.user_id
+                    WHERE lower(COALESCE(c.gateway_target, '')) NOT IN ('telegram', 'max', 'mobile')
+                      AND NOT EXISTS (
+                          SELECT 1 FROM chat_sidebar_meta m
+                          WHERE m.chat_id = c.chat_id AND m.user_id = c.user_id AND m.mini_agent_type IS NOT NULL
+                      )
+                ),
+                agent_chats AS (
+                    -- Агентные чаты, не числящиеся мессенджерными
+                    SELECT t.chat_id, t.user_id FROM chat_types_agent t JOIN owner o ON o.id = t.user_id
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM chat_sidebar_meta m
+                        WHERE m.chat_id = t.chat_id AND m.user_id = t.user_id AND m.mini_agent_type IS NOT NULL
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM chats ch WHERE ch.chat_id = t.chat_id
+                          AND lower(COALESCE(ch.gateway_target, '')) IN ('telegram', 'max', 'mobile')
+                    )
+                ),
+                fork_chats AS (
+                    -- Форки: сам форк не мессенджер и его родитель тоже не мессенджер
+                    SELECT f.child_chat_id AS chat_id, f.user_id
+                    FROM chats_forks f JOIN owner o ON o.id = f.user_id
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM chat_sidebar_meta m
+                        WHERE m.chat_id = f.child_chat_id AND m.user_id = f.user_id AND m.mini_agent_type IS NOT NULL
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM chats ch WHERE ch.chat_id = f.child_chat_id
+                          AND lower(COALESCE(ch.gateway_target, '')) IN ('telegram', 'max', 'mobile')
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM chats_forks f2
+                          JOIN chats ch ON ch.chat_id = f2.parent_chat_id
+                        WHERE f2.child_chat_id = f.child_chat_id
+                          AND lower(COALESCE(ch.gateway_target, '')) IN ('telegram', 'max', 'mobile')
+                    )
+                ),
+                candidates AS (
+                    SELECT chat_id, user_id FROM web_chats
+                    UNION ALL SELECT chat_id, user_id FROM agent_chats
+                    UNION ALL SELECT chat_id, user_id FROM fork_chats
+                )
                 INSERT INTO chat_sidebar_meta (chat_id, user_id, is_deleted, is_favorite, renamed_title)
-                SELECT DISTINCT c.chat_id, c.user_id, FALSE, FALSE, NULL
-                FROM chats c
-                WHERE c.user_id = (SELECT id FROM users WHERE username = $1)
-                ON CONFLICT (chat_id, user_id) DO NOTHING
+                SELECT DISTINCT c.chat_id, c.user_id, FALSE, FALSE, NULL FROM candidates c
+                WHERE c.user_id <> -1
+                ON CONFLICT (chat_id, user_id) DO UPDATE
+                SET mini_agent_type = COALESCE(chat_sidebar_meta.mini_agent_type, EXCLUDED.mini_agent_type),
+                    mini_agent_name = COALESCE(chat_sidebar_meta.mini_agent_name, EXCLUDED.mini_agent_name)
+                WHERE NOT chat_sidebar_meta.is_deleted
+                  AND (chat_sidebar_meta.mini_agent_type IS NULL OR chat_sidebar_meta.mini_agent_name IS NULL)
             """, username)
 
-    async def mark_chat_deleted(self, chat_id: str, user_id: int):
+    async def mark_chat_deleted(self, chat_id: str, user_id: int) -> bool:
         async with self.pool.acquire() as conn:
-            await conn.execute("""
-                INSERT INTO chat_sidebar_meta (chat_id, user_id, is_deleted, is_favorite, renamed_title)
-                VALUES ($1, $2, TRUE, FALSE, NULL)
-                ON CONFLICT (chat_id, user_id)
-                DO UPDATE SET is_deleted = TRUE, updated_at = CURRENT_TIMESTAMP
-            """, chat_id, user_id)
-            await conn.execute("""
-                UPDATE user_settings
-                SET active_chat_id = NULL, updated_at = CURRENT_TIMESTAMP
-                WHERE user_id = $1 AND active_chat_id = $2
-            """, user_id, str(chat_id))
+            async with conn.transaction():
+                if not await self._ensure_owned_sidebar_meta(conn, chat_id, user_id):
+                    return False
+                await conn.execute("""
+                    UPDATE chat_sidebar_meta
+                    SET is_deleted = TRUE, updated_at = CURRENT_TIMESTAMP
+                    WHERE chat_id = $1 AND user_id = $2
+                """, str(chat_id), int(user_id))
+                await conn.execute("""
+                    UPDATE user_settings
+                    SET active_chat_id = NULL, updated_at = CURRENT_TIMESTAMP
+                    WHERE user_id = $1 AND active_chat_id = $2
+                """, int(user_id), str(chat_id))
+                return True
 
     async def set_chat_auto_title(self, chat_id: str, user_id: int, auto_title: str):
         """Записывает автогенерированный заголовок чата (только если ещё не задан).
@@ -765,23 +830,122 @@ class DataBaseChats:
             """, chat_id, user_id, auto_title)
             return row["auto_title"] if row else None
 
-    async def rename_chat(self, chat_id: str, user_id: int, new_title: str):
-        async with self.pool.acquire() as conn:
-            await conn.execute("""
-                INSERT INTO chat_sidebar_meta (chat_id, user_id, is_deleted, is_favorite, renamed_title)
-                VALUES ($1, $2, FALSE, FALSE, $3)
-                ON CONFLICT (chat_id, user_id)
-                DO UPDATE SET renamed_title = $3, updated_at = CURRENT_TIMESTAMP
-            """, chat_id, user_id, new_title)
+    async def _ensure_owned_sidebar_meta(self, conn, chat_id: str, user_id: int) -> bool:
+        await conn.execute("""
+            INSERT INTO chat_sidebar_meta (chat_id, user_id)
+            SELECT $1, $2 WHERE chat_has_web_owner($1, $2)
+            ON CONFLICT (chat_id, user_id) DO UPDATE
+                SET mini_agent_type = COALESCE(chat_sidebar_meta.mini_agent_type, EXCLUDED.mini_agent_type),
+                    mini_agent_name = COALESCE(chat_sidebar_meta.mini_agent_name, EXCLUDED.mini_agent_name)
+                WHERE NOT chat_sidebar_meta.is_deleted
+                  AND (chat_sidebar_meta.mini_agent_type IS NULL OR chat_sidebar_meta.mini_agent_name IS NULL)
+        """, str(chat_id), int(user_id))
+        return bool(await conn.fetchval("""
+            SELECT TRUE FROM chat_sidebar_meta
+            WHERE chat_id = $1 AND user_id = $2 AND NOT is_deleted
+              AND (mini_agent_type IS NOT NULL OR chat_has_web_owner(chat_id, user_id))
+            FOR UPDATE
+        """, str(chat_id), int(user_id)))
 
-    async def set_chat_favorite(self, chat_id: str, user_id: int, is_favorite: bool):
+    async def allocate_chat(self, chat_id: str, user_id: int, type_agent: str = "pm",
+                            mini_agent_type=None, mini_agent_name=None) -> dict:
+        """Регистрирует веб-чат и его мини-агента.
+
+        chat_id может прийти от клиента: повтор того же владельца идемпотентен и
+        возвращает уже сохранённую личность, чужой или удалённый id — ChatOwnerConflict.
+        Не переданные тип/имя заполняет триггер chat_mini_agent_defaults.
+        """
+        if user_id == -1:
+            raise ValueError("A real owner is required")
+        validate_mini_agent(mini_agent_type, mini_agent_name)
+        chat_id, user_id = str(chat_id), int(user_id)
         async with self.pool.acquire() as conn:
-            await conn.execute("""
-                INSERT INTO chat_sidebar_meta (chat_id, user_id, is_deleted, is_favorite, renamed_title)
-                VALUES ($1, $2, FALSE, $3, NULL)
-                ON CONFLICT (chat_id, user_id)
-                DO UPDATE SET is_favorite = $3, updated_at = CURRENT_TIMESTAMP
-            """, chat_id, user_id, is_favorite)
+            async with conn.transaction():
+                taken = await conn.fetchval("""
+                    SELECT EXISTS (SELECT 1 FROM chat_types_agent
+                                   WHERE chat_id = $1 AND user_id <> $2)
+                        OR EXISTS (SELECT 1 FROM chat_sidebar_meta
+                                   WHERE chat_id = $1 AND user_id <> -1
+                                     AND (user_id <> $2 OR is_deleted))
+                        OR EXISTS (SELECT 1 FROM chats
+                                   WHERE chat_id = $1 AND user_id NOT IN ($2, -1))
+                """, chat_id, user_id)
+                if taken:
+                    raise ChatOwnerConflict(chat_id)
+                await conn.execute("""
+                    INSERT INTO chat_types_agent (chat_id, user_id, type_agent)
+                    VALUES ($1, $2, $3)
+                    ON CONFLICT (chat_id, user_id) DO NOTHING
+                """, chat_id, user_id, type_agent)
+                await conn.execute("""
+                    INSERT INTO chat_sidebar_meta (chat_id, user_id, mini_agent_type, mini_agent_name)
+                    VALUES ($1, $2, $3, $4)
+                    ON CONFLICT (chat_id, user_id) DO NOTHING
+                """, chat_id, user_id, mini_agent_type, mini_agent_name)
+                row = await conn.fetchrow("""
+                    SELECT chat_id, user_id, mini_agent_type, mini_agent_name
+                    FROM chat_sidebar_meta
+                    WHERE chat_id = $1 AND user_id = $2
+                """, chat_id, user_id)
+                return dict(row)
+
+    async def get_chat_mini_agent(self, chat_id: str, user_id: int) -> dict | None:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                if not await self._ensure_owned_sidebar_meta(conn, chat_id, user_id):
+                    return None
+                row = await conn.fetchrow("""
+                    SELECT chat_id, user_id, mini_agent_type, mini_agent_name
+                    FROM chat_sidebar_meta
+                    WHERE chat_id = $1 AND user_id = $2 AND user_id <> -1 AND NOT is_deleted
+                """, str(chat_id), int(user_id))
+                return dict(row) if row else None
+
+    async def update_chat_mini_agent(self, chat_id: str, user_id: int,
+                                     mini_agent_type=None, mini_agent_name=None) -> dict | None:
+        validate_mini_agent(mini_agent_type, mini_agent_name)
+        if mini_agent_type is None and mini_agent_name is None:
+            raise ValueError("At least one mini-agent field is required")
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                if not await self._ensure_owned_sidebar_meta(conn, chat_id, user_id):
+                    return None
+                row = await conn.fetchrow("""
+                    UPDATE chat_sidebar_meta
+                    SET mini_agent_type = COALESCE($3, mini_agent_type),
+                        mini_agent_name = COALESCE($4, mini_agent_name),
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE chat_id = $1 AND user_id = $2 AND user_id <> -1 AND NOT is_deleted
+                    RETURNING chat_id, user_id, mini_agent_type, mini_agent_name
+                """, str(chat_id), int(user_id), mini_agent_type, mini_agent_name)
+                return dict(row) if row else None
+
+    async def rename_chat(self, chat_id: str, user_id: int, new_title: str) -> bool:
+        new_title = new_title.strip()
+        if not new_title or len(new_title) > 200:
+            raise ValueError("Title must contain 1 to 200 characters")
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                if not await self._ensure_owned_sidebar_meta(conn, chat_id, user_id):
+                    return False
+                return bool(await conn.fetchval("""
+                    UPDATE chat_sidebar_meta
+                    SET renamed_title = $3, updated_at = CURRENT_TIMESTAMP
+                    WHERE chat_id = $1 AND user_id = $2 AND user_id <> -1 AND NOT is_deleted
+                    RETURNING TRUE
+                """, str(chat_id), int(user_id), new_title))
+
+    async def set_chat_favorite(self, chat_id: str, user_id: int, is_favorite: bool) -> bool:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                if not await self._ensure_owned_sidebar_meta(conn, chat_id, user_id):
+                    return False
+                await conn.execute("""
+                    UPDATE chat_sidebar_meta
+                    SET is_favorite = $3, updated_at = CURRENT_TIMESTAMP
+                    WHERE chat_id = $1 AND user_id = $2
+                """, str(chat_id), int(user_id), is_favorite)
+                return True
 
     # SQLSTATE из fork_chat (postgres/sql/03_agent/03_chats_forks.sql) -> HTTP-статус.
     FORK_ERRORS = {"P0002": 404, "22023": 400, "42501": 403, "23505": 409}
@@ -794,10 +958,13 @@ class DataBaseChats:
         Сообщения родителя не копируются: ветка читает их по chats_forks.
         В одной транзакции создаются ссылка, chat_types_agent, chat_sidebar_meta
         и копия памяти (agent_journal, chat_rolling_summary) на момент точки.
+        Мини-агент наследуется из view_chat_id под блокировкой строки владельца.
         Ошибки fork_chat приходят как asyncpg.PostgresError с sqlstate из FORK_ERRORS.
         """
         async with self.pool.acquire() as conn:
             async with conn.transaction():
+                if not await self._ensure_owned_sidebar_meta(conn, view_chat_id, user_id):
+                    return None
                 # Только ответы агента, видимые в этом чате (свои и унаследованные).
                 point_id = await conn.fetchval(
                     """
@@ -818,74 +985,44 @@ class DataBaseChats:
                     "SELECT fork_chat_full($1, $2, $3, $4)",
                     str(view_chat_id), int(point_id), str(new_chat_id), int(user_id),
                 )
-                title = await conn.fetchval(
-                    "SELECT auto_title FROM chat_sidebar_meta WHERE chat_id = $1 AND user_id = $2",
-                    str(new_chat_id), int(user_id),
-                )
+                meta = await conn.fetchrow("""
+                    UPDATE chat_sidebar_meta AS child
+                    SET mini_agent_type = parent.mini_agent_type,
+                        mini_agent_name = parent.mini_agent_name
+                    FROM chat_sidebar_meta AS parent
+                    WHERE child.chat_id = $1 AND child.user_id = $2
+                      AND parent.chat_id = $3 AND parent.user_id = child.user_id
+                    RETURNING child.auto_title, child.mini_agent_type, child.mini_agent_name
+                """, str(new_chat_id), int(user_id), str(view_chat_id))
         res = json.loads(raw) if isinstance(raw, str) else dict(raw or {})
-        res["auto_title"] = title
+        res.update(dict(meta))
         return res
 
     async def get_user_chats_summary(self, username: str):
-        """Возвращает список чатов пользователя с их последними сообщениями и метаданными сайдбара."""
-        try:
-            await self.ensure_sidebar_meta_for_user(username)
-            async with self.pool.acquire() as conn:
-                rows = await conn.fetch("""
-                    WITH target_user AS (
-                        SELECT id AS user_id FROM users WHERE username = $1
-                    ),
-                    user_chats AS (
-                        SELECT DISTINCT c.chat_id, c.user_id
-                        FROM chats c
-                        JOIN target_user tu ON tu.user_id = c.user_id
-                    )
-                    SELECT DISTINCT ON (c.chat_id)
-                        c.chat_id AS id,
-                        c.message_text AS last_message,
-                        c.created_at AS timestamp,
-                        COALESCE(m.is_deleted, FALSE) AS is_deleted,
-                        COALESCE(m.is_favorite, FALSE) AS is_favorite,
-                        m.renamed_title AS renamed_title,
-                        (
-                            SELECT am.auto_title
-                            FROM chat_sidebar_meta am
-                            WHERE am.chat_id = c.chat_id
-                              AND am.auto_title IS NOT NULL
-                            ORDER BY am.updated_at DESC
-                            LIMIT 1
-                        ) AS auto_title
-                    FROM chats c
-                    JOIN user_chats uc ON c.chat_id = uc.chat_id AND c.user_id = uc.user_id
-                    LEFT JOIN chat_sidebar_meta m ON m.chat_id = uc.chat_id AND m.user_id = uc.user_id
-                    WHERE COALESCE(m.is_deleted, FALSE) = FALSE
-                    ORDER BY c.chat_id, c.created_at DESC
-                """, username)
-
-                return [
-                    {
-                        "id": row["id"],
-                        "last_message": row["last_message"],
-                        "timestamp": row["timestamp"].isoformat(),
-                        "is_deleted": row["is_deleted"],
-                        "is_favorite": row["is_favorite"],
-                        "renamed_title": row["renamed_title"],
-                        "auto_title": row["auto_title"]
-                    }
-                    for row in rows
-                ]
-        except Exception as e:
-            logging.error(f"Ошибка при получении списка чатов пользователя {username}: {e}")
-            raise
+        await self.ensure_sidebar_meta_for_user(username)
+        rows = await self.pool.fetch(
+            self._CHATS_PAGE_SQL.format(where="TRUE", limit=""),
+            username, 2147483647,
+        )
+        return [self._chat_page_item(row) for row in rows]
 
     # Страница списка чатов для сайдбара (chats-section).
-    # Курсор — "created_at последнего сообщения|chats.id", порядок как у старого
+    # Курсор — "created_at|chats.id|chat_id", старый двухкомпонентный также принимается.
+    # Порядок как у старого
     # /user/chats: по времени последнего сообщения, новые сверху.
     CHATS_PAGE_MAX = 200
     CHATS_PREVIEW_CHARS = 300
 
     _CHATS_PAGE_SQL = """
         WITH tu AS (SELECT id FROM users WHERE username = $1),
+        owned AS (
+            -- mini_agent_type выставляется триггером ровно тем веб-чатам, для которых
+            -- chat_has_web_owner() = TRUE, поэтому быстрая проверка колонки заменяет
+            -- per-row plpgsql-вызов. Fallback — для строк, где колонка ещё не заполнена.
+            SELECT m.* FROM chat_sidebar_meta m JOIN tu ON tu.id = m.user_id
+            WHERE NOT m.is_deleted
+              AND (m.mini_agent_type IS NOT NULL OR chat_has_web_owner(m.chat_id, m.user_id))
+        ),
         latest AS (
             SELECT DISTINCT ON (x.chat_id)
                 x.chat_id, x.row_id, x.created_at,
@@ -896,20 +1033,40 @@ class DataBaseChats:
                        c.is_from_bot AS last_from_bot
                 FROM chats c
                 JOIN tu ON tu.id = c.user_id
+                JOIN owned o ON o.chat_id = c.chat_id
+                WHERE lower(COALESCE(c.gateway_target, '')) NOT IN ('telegram', 'max', 'mobile')
                 UNION ALL
-                -- Ветка без своих сообщений: момент форка, превью — ответ-точка.
-                -- Как только в ветке появится сообщение, оно новее и победит в DISTINCT ON.
+                -- Сообщения агента (user_id = -1) видны владельцу чата
+                SELECT c.chat_id, c.id AS row_id, c.created_at, c.message_text,
+                       c.is_from_bot AS last_from_bot
+                FROM chats c
+                JOIN owned o ON o.chat_id = c.chat_id
+                WHERE c.user_id = -1
+                  AND lower(COALESCE(c.gateway_target, '')) NOT IN ('telegram', 'max', 'mobile')
+                UNION ALL
                 SELECT f.child_chat_id, f.point_id, f.created_at, p.message_text, TRUE
                 FROM chats_forks f
-                JOIN tu ON tu.id = f.user_id
+                JOIN owned o ON o.chat_id = f.child_chat_id AND o.user_id = f.user_id
                 JOIN chats p ON p.id = f.point_id
+                WHERE lower(COALESCE(p.gateway_target, '')) NOT IN ('telegram', 'max', 'mobile')
+                UNION ALL
+                -- Чаты без сообщений и без форк-строки: момент создания, пустое превью
+                SELECT o.chat_id, 0, o.created_at, NULL::text, FALSE
+                FROM owned o
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM chats c
+                    WHERE c.chat_id = o.chat_id
+                      AND lower(COALESCE(c.gateway_target, '')) NOT IN ('telegram', 'max', 'mobile')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM chats_forks f WHERE f.child_chat_id = o.chat_id
+                )
             ) x
             ORDER BY x.chat_id, x.created_at DESC, x.row_id DESC
         )
         SELECT l.chat_id AS id, l.row_id, l.created_at AS timestamp,
                l.last_message, l.last_from_bot,
-               COALESCE(m.is_favorite, FALSE) AS is_favorite,
-               m.renamed_title,
+               m.is_favorite, m.renamed_title, m.mini_agent_type, m.mini_agent_name,
                (
                    SELECT am.auto_title
                    FROM chat_sidebar_meta am
@@ -919,26 +1076,25 @@ class DataBaseChats:
                    LIMIT 1
                ) AS auto_title
         FROM latest l
-        LEFT JOIN chat_sidebar_meta m
-               ON m.chat_id = l.chat_id AND m.user_id = (SELECT id FROM tu)
-        WHERE COALESCE(m.is_deleted, FALSE) = FALSE
-          AND {where}
-        ORDER BY l.created_at DESC, l.row_id DESC
+        JOIN owned m ON m.chat_id = l.chat_id
+        WHERE {where}
+        ORDER BY l.created_at DESC, l.row_id DESC, l.chat_id DESC
         {limit}
     """
 
     @staticmethod
     def parse_chats_cursor(cursor):
-        """'2026-11-17T20:10:00+00:00|123' -> (datetime, 123). Пустой -> None, мусор -> ValueError."""
+        """Accept timestamp|row_id[|chat_id]; legacy cursors retain their old boundary."""
         if not cursor:
             return None
-        ts, sep, rid = str(cursor).rpartition("|")
-        if not sep:
+        parts = str(cursor).split("|", 2)
+        if len(parts) < 2 or (len(parts) == 3 and not parts[2]):
             raise ValueError("bad cursor")
-        dt_ = datetime.fromisoformat(ts)
+        dt_ = datetime.fromisoformat(parts[0])
         if dt_.tzinfo is None:
             dt_ = dt_.replace(tzinfo=timezone.utc)
-        return dt_, int(rid)
+        result = dt_, int(parts[1])
+        return (*result, parts[2]) if len(parts) == 3 else result
 
     @staticmethod
     def _chat_page_item(row) -> dict:
@@ -954,6 +1110,8 @@ class DataBaseChats:
             "is_favorite": bool(row["is_favorite"]),
             "renamed_title": row["renamed_title"],
             "auto_title": row["auto_title"],
+            "mini_agent_type": row["mini_agent_type"],
+            "mini_agent_name": row["mini_agent_name"],
         }
 
     async def get_user_chats_page(self, username: str, limit: int = 40,
@@ -975,22 +1133,32 @@ class DataBaseChats:
             favorites = []
             total = None
             if cur is None:
-                # Сколько всего неудалённых чатов (избранные + обычные) — для счётчика в сайдбаре.
-                total = await conn.fetchval(
-                    "SELECT COUNT(*) FROM (" + sql.format(where="TRUE", limit="") + ") t",
-                    username, n)
+                # Быстрый подсчёт неудалённых чатов пользователя по индексу chat_sidebar_meta.
+                total = await conn.fetchval("""
+                    SELECT COUNT(*)
+                    FROM chat_sidebar_meta m
+                    WHERE m.user_id = (SELECT id FROM users WHERE username = $1)
+                      AND NOT m.is_deleted
+                      AND (m.mini_agent_type IS NOT NULL OR chat_has_web_owner(m.chat_id, m.user_id))
+                """, username)
                 favorites = await conn.fetch(
                     sql.format(where="COALESCE(m.is_favorite, FALSE) = TRUE", limit=""),
                     username, n)
                 rows = await conn.fetch(
                     sql.format(where="COALESCE(m.is_favorite, FALSE) = FALSE", limit="LIMIT $3"),
                     username, n, limit + 1)
-            else:
+            elif len(cur) == 2:
                 rows = await conn.fetch(
                     sql.format(where="COALESCE(m.is_favorite, FALSE) = FALSE "
                                      "AND (l.created_at, l.row_id) < ($3, $4)",
                                limit="LIMIT $5"),
                     username, n, cur[0], cur[1], limit + 1)
+            else:
+                rows = await conn.fetch(
+                    sql.format(where="COALESCE(m.is_favorite, FALSE) = FALSE "
+                                     "AND (l.created_at, l.row_id, l.chat_id) < ($3, $4, $5)",
+                               limit="LIMIT $6"),
+                    username, n, cur[0], cur[1], cur[2], limit + 1)
             has_more = len(rows) > limit
             rows = list(rows[:limit])
             extra = []
@@ -1002,7 +1170,7 @@ class DataBaseChats:
         next_cursor = None
         if has_more and rows:
             last = rows[-1]
-            next_cursor = f"{last['timestamp'].isoformat()}|{last['row_id']}"
+            next_cursor = f"{last['timestamp'].isoformat()}|{last['row_id']}|{last['id']}"
         return {
             "chats": [self._chat_page_item(r) for r in [*favorites, *rows, *extra]],
             "next_cursor": next_cursor,
@@ -1108,6 +1276,15 @@ class DataBaseChats:
         """
         try:
             async with self.pool.acquire() as conn:
+                mini_agent = await conn.fetchrow("""
+                    SELECT m.mini_agent_type, m.mini_agent_name
+                    FROM chat_sidebar_meta m
+                    WHERE m.chat_id = $1
+                      AND m.user_id = (SELECT id FROM users WHERE username = $2)
+                      AND m.user_id <> -1 AND NOT m.is_deleted
+                      AND (m.mini_agent_type IS NOT NULL OR chat_has_web_owner(m.chat_id, m.user_id))
+                """, str(chat_id), username)
+
                 total_count = await conn.fetchval(f"""
                     SELECT COUNT(*)
                     FROM {_CHAIN_SRC} c
@@ -1342,6 +1519,8 @@ class DataBaseChats:
 
                 return {
                     "messages": messages,
+                    "mini_agent_type": mini_agent["mini_agent_type"] if mini_agent else None,
+                    "mini_agent_name": mini_agent["mini_agent_name"] if mini_agent else None,
                     "total_count": total_count or 0,
                     "has_more": has_more,
                     "has_newer": has_newer,

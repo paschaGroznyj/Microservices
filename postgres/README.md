@@ -15,6 +15,7 @@
   - `01_chats_core.sql` — `chats`, `chat_types_agent`, `chat_sidebar_meta`, `chat_files`, `generated_images`, `agent_loop_tasks`, `model_tariffs`, `chat_poll_answers`, `editor_workspaces`, `user_settings`.
   - `02_group_chats.sql` — `group_rooms` (+ комната `global`), `group_messages`, `group_room_members`, `group_message_files`.
   - `03_messengers_tg_max.sql` — `telegram_chats`, `telegram_chat_settings`, `telegram_chat_members`, `telegram_start_log`, `telegram_triggers`, `max_chats`, `max_chat_settings`, `max_triggers`, `max_chat_members`.
+  - `09_chat_mini_agents.sql` — каноническая идемпотентная миграция идентичности мини-агентов в `chat_sidebar_meta`; альтернатива — ручной запуск отдельно предоставленного `migrate_mini_agents.py` через пул сервиса (Python-файл не хранится в репозитории). Команды и требования к правам: [документация мини-агентов](../chats_service/docs/mini_agents.md#развёртывание-и-интерфейс).
 - `03_agent/`
   - `01_journal_and_sessions.sql` — `agent_journal`, `session_summaries`, `chat_rolling_summary`.
   - `02_skills_and_code_library.sql` — `agent_skills`, `agent_skill_likes`, `agent_skill_selected`, `code_library`.

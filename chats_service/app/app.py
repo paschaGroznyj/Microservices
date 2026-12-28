@@ -7,9 +7,10 @@ import asyncio
 import asyncpg
 from fastapi import FastAPI, Header, Query
 from app.kafka_pub import SafeProducer, PayloadTooLarge
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Literal
 from app.db.chats_tables import DataBaseChats
+from app.core.mini_agents import MiniAgentType, validate_mini_agent
 from fastapi import Depends, HTTPException, Request, status
 from app.chat_owner import ChatOwnerConflict
 from jose import JWTError, jwt
@@ -22,6 +23,9 @@ from app import group_attachments as group_attachments_module
 from app import thumbs as thumbs_module
 from app import avatars as avatars_module
 from app import messenger_secrets as messenger_secrets_module
+from app import year_review as year_review_module
+from app import events as events_module
+from app import snowmen as snowmen_module
 from app.core import file_thumbs
 from app.db.telegram_db import TelegramDB
 from app.db.max_db import MaxDB
@@ -109,6 +113,9 @@ app.include_router(group_chat_module.router)
 app.include_router(attachments_module.router)
 app.include_router(group_attachments_module.router)
 app.include_router(messenger_secrets_module.router)
+app.include_router(year_review_module.router)
+app.include_router(events_module.router)
+app.include_router(snowmen_module.router)
 
 # Telegram-интеграция: отдельный слой БД (allow-list + per-chat настройки).
 tg_db = TelegramDB(None)  # pool проставится на startup
@@ -228,6 +235,19 @@ async def startup():
     max_db.pool = db.pool
     # Ключи API из /start ботов: владелец личного чата -> auth_service (тот же маршрут, что из профиля).
     messenger_secrets_module.bind(tg_db, max_db, AUTH_SERVICE_URL)
+    year_review_module.bind(db.pool)
+    # События ивентов (events): открытие итогов года, финал, выгрузка PDF.
+    try:
+        await events_module.ensure_schema(db.pool)
+    except Exception as e:
+        logging.error(f"events schema: {e}")
+    events_module.bind(db.pool)
+    # Снеговики из снега над профилем: схема snow, одна строка = один снеговик.
+    try:
+        await snowmen_module.ensure_schema(db.pool)
+    except Exception as e:
+        logging.error(f"snowmen schema: {e}")
+    snowmen_module.bind(db.pool)
     await max_db.init_db_pool()
 
     # Redis-клиент для обратного пути мобильного клиента (long-poll).
@@ -1295,6 +1315,8 @@ async def get_chat_messages(
         )
         return {
             "chat_id": chat_id,
+            "mini_agent_type": result.get("mini_agent_type"),
+            "mini_agent_name": result.get("mini_agent_name"),
             "total": len(messages),
             "total_count": result["total_count"],
             "has_more": result["has_more"],
@@ -1344,7 +1366,64 @@ class ChatSidebarAction(BaseModel):
 class ChatRenameAction(BaseModel):
     chat_id: str
     user_id: int
-    new_title: str
+    new_title: str = Field(min_length=1, max_length=200)
+
+
+class ChatMiniAgentAction(ChatSidebarAction):
+    mini_agent_type: MiniAgentType | None = None
+    mini_agent_name: str | None = None
+
+    @field_validator("mini_agent_type", "mini_agent_name", mode="before")
+    @classmethod
+    def validate_identity_field(cls, value, info):
+        if value is None:
+            raise ValueError("Identity fields cannot be null")
+        validate_mini_agent(**{info.field_name: value})
+        return value
+
+    @model_validator(mode="after")
+    def require_identity_field(self):
+        if self.mini_agent_type is None and self.mini_agent_name is None:
+            raise ValueError("At least one mini-agent field is required")
+        return self
+
+
+class ChatCreateAction(BaseModel):
+    user_id: int
+    type_agent: str = Field(default="pm", min_length=1, max_length=100)
+    # Legacy messenger callers omit this and must retain UUID-only allocation.
+    gateway_target: Literal["main", "sigma", "telegram", "max", "mobile"] | None = None
+    # Веб-клиент присылает свой chat_id и личность, чтобы уйти со стартового
+    # экрана без ожидания сети; сервер проверяет формат и владельца.
+    chat_id: str | None = None
+    mini_agent_type: MiniAgentType | None = None
+    mini_agent_name: str | None = None
+
+    @field_validator("user_id")
+    @classmethod
+    def real_owner(cls, value):
+        if value == -1:
+            raise ValueError("A real owner is required")
+        return value
+
+    @field_validator("chat_id")
+    @classmethod
+    def canonical_uuid(cls, value):
+        if value is None:
+            return value
+        try:
+            parsed = uuid.UUID(value)
+        except (ValueError, AttributeError, TypeError):
+            raise ValueError("chat_id must be a UUID")
+        if str(parsed) != value:
+            raise ValueError("chat_id must be a lowercase hyphenated UUID")
+        return value
+
+    @field_validator("mini_agent_name")
+    @classmethod
+    def valid_name(cls, value):
+        validate_mini_agent(mini_agent_name=value)
+        return value
 
 
 class ChatFavoriteAction(BaseModel):
@@ -1388,8 +1467,11 @@ async def get_user_chats_page(
 @app.post("/chat/delete")
 async def delete_chat(action: ChatSidebarAction):
     try:
-        await db.mark_chat_deleted(action.chat_id, action.user_id)
+        if not await db.mark_chat_deleted(action.chat_id, action.user_id):
+            raise HTTPException(status_code=404, detail="Chat not found")
         return {"ok": True}
+    except HTTPException:
+        raise
     except Exception as e:
         logging.error(f"Ошибка удаления чата {action.chat_id}: {e}")
         raise HTTPException(status_code=500, detail="Не удалось пометить чат на удаление")
@@ -1401,7 +1483,8 @@ async def rename_chat(action: ChatRenameAction):
         new_title = (action.new_title or "").strip()
         if not new_title:
             raise HTTPException(status_code=400, detail="new_title required")
-        await db.rename_chat(action.chat_id, action.user_id, new_title)
+        if not await db.rename_chat(action.chat_id, action.user_id, new_title):
+            raise HTTPException(status_code=404, detail="Chat not found")
         return {"ok": True}
     except HTTPException:
         raise
@@ -1413,8 +1496,11 @@ async def rename_chat(action: ChatRenameAction):
 @app.post("/chat/favorite")
 async def favorite_chat(action: ChatFavoriteAction):
     try:
-        await db.set_chat_favorite(action.chat_id, action.user_id, action.is_favorite)
+        if not await db.set_chat_favorite(action.chat_id, action.user_id, action.is_favorite):
+            raise HTTPException(status_code=404, detail="Chat not found")
         return {"ok": True}
+    except HTTPException:
+        raise
     except Exception as e:
         logging.error(f"Ошибка избранного для чата {action.chat_id}: {e}")
         raise HTTPException(status_code=500, detail="Не удалось обновить избранное")
@@ -1450,9 +1536,29 @@ async def fork_chat(action: ChatForkAction):
     return {"ok": True, **res}
 
 
+@app.post("/chat/mini-agent")
+async def update_chat_mini_agent(action: ChatMiniAgentAction):
+    result = await db.update_chat_mini_agent(
+        action.chat_id, action.user_id, action.mini_agent_type, action.mini_agent_name,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return result
+
+
 @app.post("/chat/new")
-async def create_chat(request: Request):
-    return {"chat_id": str(uuid.uuid4())}
+async def create_chat(action: ChatCreateAction):
+    if action.gateway_target not in ("main", "sigma"):
+        # Session IDs for TG/MAX are externally scoped; do not manufacture a web owner.
+        return {"chat_id": str(uuid.uuid4())}
+    chat_id = action.chat_id or str(uuid.uuid4())
+    try:
+        return await db.allocate_chat(
+            chat_id, action.user_id, action.type_agent,
+            mini_agent_type=action.mini_agent_type, mini_agent_name=action.mini_agent_name,
+        )
+    except ChatOwnerConflict:
+        raise HTTPException(status_code=409, detail="Chat id is already taken")
 
 
 @app.get("/chats/{chat_id}/poll_answers")

@@ -37,6 +37,8 @@ import reads_bus
 import editor_gw
 import push_gw
 import onboarding_gw
+import year_review_gw
+import events_gw
 import os
 import max_chats_gw
 import messenger_limits
@@ -117,6 +119,21 @@ async def lifespan(app: FastAPI):
         get_current_user=get_current_user,
     )
 
+    # Итоги года: тонкий прокси в chats_service /year-review (user_id из сессии);
+    # до YEAR_REVIEW_OPEN_AT итоги видят только админы.
+    year_review_gw.bind(
+        http_client=app.state.http_client,
+        chats_url=SERVICES['chats']['url'],
+        get_current_user=get_current_user,
+        admin_usernames=ADMIN_USERNAMES,
+    )
+    # События ивентов (таблица events в chats_service): открытие, финал, PDF.
+    events_gw.bind(
+        http_client=app.state.http_client,
+        chats_url=SERVICES['chats']['url'],
+        get_current_user=get_current_user,
+    )
+
     yield
 
     # Shutdown
@@ -134,6 +151,8 @@ app.include_router(max_chats_gw.router)
 app.include_router(messenger_limits.router)
 app.include_router(push_gw.router)
 app.include_router(onboarding_gw.router)
+app.include_router(year_review_gw.router)
+app.include_router(events_gw.router)
 # app = FastAPI(title="API Gateway", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
@@ -1940,12 +1959,19 @@ async def create_new_chat(request: Request):
     except Exception:
         data = {}
 
+    if not isinstance(data, dict):
+        data = {}
     type_agent = data.get("type_agent", "pm")
+    payload = {"user_id": user["user_id"], "type_agent": type_agent, "gateway_target": "main"}
+    # Клиент сам генерирует chat_id и личность мини-агента (оптимистичный старт);
+    # формат и владельца проверяет chats_service.
+    for key in ("chat_id", "mini_agent_type", "mini_agent_name"):
+        if data.get(key) is not None:
+            payload[key] = data[key]
 
     try:
         response = await app.state.http_client.post(
-            f"{SERVICES['chats']['url']}/chat/new",
-            json={"user_id": user["user_id"], "type_agent": type_agent}
+            f"{SERVICES['chats']['url']}/chat/new", json=payload
         )
 
         await _remember_created_chat(user["username"], response)
@@ -2466,3 +2492,10 @@ from gw_shared import avatars_gw as _avatars_gw
 _avatars_gw.bind(get_client=lambda: app.state.http_client, chats_url=SERVICES['chats']['url'],
                  get_user=get_current_user)
 app.include_router(_avatars_gw.router)
+
+
+# Persistent mini-agent identity; shared by the main and Sigma gateways.
+from gw_shared import mini_agents_gw as _mini_agents_gw
+_mini_agents_gw.bind(get_client=lambda: app.state.http_client,
+                     get_user=get_current_user, chats_url=SERVICES['chats']['url'])
+app.include_router(_mini_agents_gw.router)

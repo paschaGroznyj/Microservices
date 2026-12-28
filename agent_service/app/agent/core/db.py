@@ -8,6 +8,8 @@ from typing import List, Dict, Any
 from pathlib import Path
 import random
 
+from ..common.mini_agent import validate_mini_agent_name
+
 from .config import DB_PASSWORD, DB_HOST, DB_PORT, DB_USER, DB_NAME, AGENT_POOL_PASSWORD
 
 logging.basicConfig(
@@ -104,6 +106,40 @@ class AgentDB:
         # Все таблицы, индексы, триггеры и расширения создаются контейнером postgres
         # из скриптов postgres/sql/ при сборке/старте БД.
         return
+
+    async def get_mini_agent_name(
+        self, chat_id: str, user_id: int, *, loop_tick: bool = False
+    ) -> str | None:
+        if not chat_id or not self.pool:
+            return None
+        try:
+            if loop_tick and user_id == -100:
+                query = """
+                    SELECT m.mini_agent_name
+                    FROM (
+                        SELECT chat_id, user_id FROM agent_loop_tasks
+                        WHERE chat_id = $1
+                        ORDER BY is_active DESC, updated_at DESC, id DESC LIMIT 1
+                    ) t
+                    JOIN chat_sidebar_meta m
+                      ON m.chat_id = t.chat_id AND m.user_id = t.user_id
+                    WHERE NOT m.is_deleted
+                      AND chat_has_web_owner(m.chat_id, m.user_id)
+                """
+                name = await self.pool.fetchval(query, str(chat_id))
+            elif user_id in (-100, -1) or user_id is None:
+                return None
+            else:
+                name = await self.pool.fetchval("""
+                    SELECT m.mini_agent_name
+                    FROM chat_sidebar_meta m
+                    WHERE m.chat_id = $1 AND m.user_id = $2 AND NOT m.is_deleted
+                      AND chat_has_web_owner(m.chat_id, m.user_id)
+                """, str(chat_id), int(user_id))
+            return validate_mini_agent_name(name)
+        except Exception:
+            logging.warning("Mini-agent name lookup failed for chat=%s", chat_id, exc_info=True)
+            return None
 
     async def deactivate_loop_task(self, chat_id: str) -> bool:
         """САМОЦИКЛ: погасить активную установку петли (стоп-кнопка).

@@ -68,3 +68,21 @@ def test_send_message_remembers_chat_before_running_flag(gw):
     src = inspect.getsource(gw.send_message)
     i = src.index('run_status.remember_sidebar_ids(user["username"], [data["chat_id"]])')
     assert i < src.index("run_status.mark_running(")
+
+
+@pytest.mark.parametrize("body,expected", [
+    ({}, {}),
+    ({"chat_id": "3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b", "mini_agent_type": "teal",
+      "mini_agent_name": "VegaLux", "user_id": 1, "gateway_target": "telegram"},
+     {"chat_id": "3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b", "mini_agent_type": "teal",
+      "mini_agent_name": "VegaLux"}),
+    (["not", "an", "object"], {}),
+])
+def test_new_chat_forwards_only_client_proposal(gw, monkeypatch, body, expected):
+    client = Mock()
+    client.post = AsyncMock(return_value=_resp(200, {"chat_id": "new-42"}))
+    monkeypatch.setattr(gw.app.state, "http_client", client, raising=False)
+    run(gw.create_new_chat(_request(body)))
+    sent = client.post.await_args.kwargs["json"]
+    # Владельца и цель задаёт шлюз; из тела берутся только id и личность.
+    assert sent == {"user_id": 7, "type_agent": "pm", "gateway_target": "main", **expected}

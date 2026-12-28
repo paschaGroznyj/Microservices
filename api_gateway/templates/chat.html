@@ -57,12 +57,15 @@
     <link rel="stylesheet" href="/static/css/profile-panel.css">
     <link rel="stylesheet" href="/static/css/sidebar-refine.css">
     <link rel="stylesheet" href="/static/css/sidebar-chats.css">
+    <link rel="stylesheet" href="/static/css/chat-mini-agents.css">
     <link rel="stylesheet" href="/static/css/ipynb-render.css">
     <link rel="stylesheet" href="/static/css/text-preview-view.css">
     <link rel="stylesheet" href="/static/css/office-preview.css">
     <link rel="stylesheet" href="/static/css/reasoning-rounds.css">
     <link rel="stylesheet" href="/static/css/skeleton.css">
     <link rel="stylesheet" href="/static/css/attachments-panel.css">
+    <link rel="stylesheet" href="/static/css/newyear-ui.css">
+    <link rel="stylesheet" href="/static/css/year-review.css">
 
     {# Палитра из БД (gateway) и id юзера: palette.js применяет их до рендера. #}
     <script>window.__USER_PALETTE__ = {{ (user_palette if user_palette is defined else none)|tojson }}; window.__USER_ID__ = {{ (user.user_id if user and user.user_id else none)|tojson }};</script>
@@ -777,6 +780,9 @@
 <script src="/static/js/anchored-popup.js"></script>
 <script src="/static/js/sidebar-ui.js"></script>
 <script src="/static/js/run-anim.js"></script>
+<script src="/static/js/blob-bots.js"></script>
+<script src="/static/js/blob-bots-sidebar.js"></script>
+<script src="/static/js/chat-mini-agents.js"></script>
 <script src="/static/js/ipynb-render.js"></script>
 <script src="/static/js/math-render.js"></script>
 <script src="/static/js/file-tiles.js"></script>
@@ -821,6 +827,9 @@
 <script src="/static/js/maxChats.js"></script>
 {% endif %}
 <script src="/static/js/whatsnew.js"></script>
+<script src="/static/js/start-snow.js" defer></script>
+<script src="/static/js/newyear-ui.js" defer></script>
+<script src="/static/js/year-review.js" defer></script>
 
 </body>
 </html>

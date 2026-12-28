@@ -210,7 +210,8 @@ def open_device_ws(client: TestClient, token: str):
     ws._test_reader.start()
     try:
         hello = receive_until(ws, "hello")
-        assert set(hello) == {"type", "device_id", "session_id", "heartbeat_interval"}
+        assert set(hello) == {"type", "device_id", "session_id", "heartbeat_interval", "accepts"}
+        assert hello["accepts"] == ["version"]
         assert hello["heartbeat_interval"] == 5
         return context, ws, hello
     except BaseException:
@@ -1049,6 +1050,7 @@ def test_hello_version_is_listed_with_update_flag(gateways):
     cached = json.dumps({'info': {'available': True, 'version': '0.2.1', 'tag': 'v0.2.1'},
                          'etag': None, 'checked_at': 0})
     context, ws, hello = open_device_ws(gateways.bob, device['token'])
+    assert hello['accepts'] == ['version']
     try:
         ws.send_json({'type': 'hello', 'protocol': 1, 'capabilities': ['ping', 'notify'], 'version': 'v0.2.0'})
         _wait_field(gateways, device_id, 'client_version')

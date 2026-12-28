@@ -40,7 +40,8 @@ WS /api/devices/connect accepts ONLY Authorization: Bearer <device token>.
 No query-string authentication, cookies, or SSO authentication is consulted.
 Authentication and an atomic exclusive session claim precede accept; duplicate
 connections are rejected, not allowed to replace the existing session.
-Gateway -> {type:"hello",device_id,session_id,heartbeat_interval:5}.
+Gateway -> {type:"hello",device_id,session_id,heartbeat_interval:5,accepts:["version"]}.
+  Clients send optional hello fields only when listed in "accepts".
 Gateway -> {type:"ping",nonce}; reply {type:"pong",nonce} within 15s.
 Client -> {type:"hello",protocol:1,capabilities:["ping","notify"]} (optional for legacy ping).
   An optional "version":"0.2.1" (digits and dots, optional v) is stored for the
@@ -748,8 +749,10 @@ class DeviceBridgeService:
                 async with send_lock:
                     await asyncio.wait_for(ws.send_json(value), 0.5)
 
+            # "accepts" tells the client which optional hello fields this gateway
+            # understands; older gateways omit it and close 1008 on unknown keys.
             await send({'type': 'hello', 'device_id': device_id, 'session_id': session,
-                        'heartbeat_interval': 5})
+                        'heartbeat_interval': 5, 'accepts': ['version']})
 
             async def receive() -> int:
                 nonlocal last_pong, nonce

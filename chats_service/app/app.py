@@ -151,6 +151,7 @@ class ChatMessage(BaseModel):
     message_id: str
     has_files: bool = False
     files: list = []
+    files_failed: list[str] = []   # имена вложений, которые фронт не смог залить
     agent_model: str | None = None
     # глубина размышлений выбранной модели: low/medium/high/xhigh/max, None = дефолт YAML
     reasoning_level: str | None = None
@@ -598,6 +599,7 @@ async def send_message(chat: ChatMessage):
         "message_id": chat.message_id,
         "has_files": chat.has_files,
         "files": chat.files,
+        "files_failed": [str(n)[:200] for n in (chat.files_failed or [])][:20],
         "agent_model": chat.agent_model,
         "reasoning_level": chat.reasoning_level,
         "gateway_target": chat.gateway_target,

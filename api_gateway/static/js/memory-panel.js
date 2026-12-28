@@ -1,4 +1,4 @@
-/* Память чата (только просмотр): строка «Журнал · Саммари · Контекст» под полем ввода,
+/* Память чата (просмотр и удаление записей журнала): строка «Журнал · Саммари · Контекст» под полем ввода,
    полоска заполнения контекста в верхней кромке поля, карточка-карусель над полем, модалка.
    Данные: GET /api/chats/{id}/memory/{stats|journal|summary} и /api/chats/{id}/steps (memory_gw → agent_service).
    Вызовы из app.js / app_sigma.js: MemoryPanel.mount(chatId) после renderMessageInput,
@@ -12,6 +12,8 @@ const P = {
   s: '<path d="M4 6h16M4 12h11M4 18h7"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
   l: '<path d="M15 6l-6 6 6 6"/>', r: '<path d="M9 6l6 6-6 6"/>',
   full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  del: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+  ck: '<path d="M6 12.5l4 4L18 8.5"/>',
   // Шаги агента: ступня в сандалии по рисунку Павла (профиль: голень с манжетой, два ремешка через подъём), без дуги
   t: '<path d="M6.1 4.4C6.08 4.93 6.12 6.7 6 7.6C5.88 8.5 5.78 9 5.4 9.8C5.02 10.6 4.13 11.6 3.7 12.4C3.27 13.2 2.87 13.87 2.8 14.6C2.73 15.33 3.22 16.43 3.3 16.8M2.6 17C3.1 17.05 4.68 17.18 5.6 17.3C6.52 17.42 6.88 17.35 8.1 17.7C9.32 18.05 11.78 19.03 12.9 19.4C14.02 19.77 13.58 19.82 14.8 19.9C16.02 19.98 19.12 20.03 20.2 19.9C21.28 19.77 21.13 19.48 21.3 19.1C21.47 18.72 21.42 17.95 21.2 17.6C20.98 17.25 20.57 17.17 20 17C19.43 16.83 18.5 16.82 17.8 16.6C17.1 16.38 16.37 16.12 15.8 15.7C15.23 15.28 14.83 14.57 14.4 14.1C13.97 13.63 13.62 13.2 13.2 12.9C12.78 12.6 12.18 12.77 11.9 12.3C11.62 11.83 11.57 10.82 11.5 10.1C11.43 9.38 11.38 8.97 11.5 8C11.62 7.03 12.08 4.92 12.2 4.3M6 7.5L11.5 8M11.9 12.7C11.48 13.08 10.03 14.22 9.4 15C8.77 15.78 8.32 17 8.1 17.4M15.4 15.6C15.13 15.92 14.22 16.88 13.8 17.5C13.38 18.12 13.05 19 12.9 19.3"/>',
 };
@@ -40,7 +42,8 @@ const H = h => { const t = document.createElement('template'); t.innerHTML = h.t
 function ring(pct) { const r = 5, C = 2 * Math.PI * r; pct = Math.max(0, Math.min(1, pct || 0));
   return `<svg class="mm-ring" viewBox="0 0 14 14" aria-hidden="true"><circle class="t" cx="7" cy="7" r="${r}" fill="none" stroke-width="2.2"/><circle class="a" cx="7" cy="7" r="${r}" fill="none" stroke-width="2.2" stroke-dasharray="${(C * pct).toFixed(2)} ${C.toFixed(2)}"/></svg>`; }
 
-const st = { chat: null, data: null, entries: [], total: 0, loading: false, open: false, tab: 'j', i: 0, ctx: false, seq: 0, live: null, runs: null, tload: false, terr: false, tp: null };
+const st = { chat: null, data: null, entries: [], total: 0, loading: false, open: false, tab: 'j', i: 0, ctx: false, seq: 0, live: null, runs: null, tload: false, terr: false, tp: null,
+  sel: new Set(), pick: false, confirm: false, busy: false, err: '', lastCk: null };
 
 function q() {
   const box = document.getElementById('chat-input-box');
@@ -223,7 +226,7 @@ function loadSteps() {
   st.tp = p; return p;
 }
 function jSlide(e) {
-  return `<div class="mm-sl" data-id="${e.id}"><div class="mm-sl-h"><span class="mm-tag t-${esc(e.type)}">${esc(TYPE[e.type] || e.type)}</span><span class="mm-meta">#${e.id} · ${dt(e.created_at)} · ${nf(e.chars)} зн.</span></div>
+  return `<div class="mm-sl" data-id="${e.id}"><div class="mm-sl-h">${ckHtml(e.id, 'button')}<span class="mm-tag t-${esc(e.type)}">${esc(TYPE[e.type] || e.type)}</span><span class="mm-meta">#${e.id} · ${dt(e.created_at)} · ${nf(e.chars)} зн.</span></div>
    <div class="mm-txt mm-md">${md(e.content)}</div>
    <div class="mm-sl-f"><button type="button" class="mm-lnk" data-full="${e.id}">${S(P.full)}Открыть полностью</button></div></div>`;
 }
@@ -284,6 +287,8 @@ function openCard(tab, i) {
    <div class="mm-types"></div><div class="mm-vp"><div class="mm-trk"></div></div><div class="mm-prog"><i></i></div></div>`);
   box.before(c); bindSwipe(c.querySelector('.mm-vp')); pin();
   c.addEventListener('click', e => { const t = e.target.closest('button'); if (!t) return;
+    if ('ck' in t.dataset) { toggleSel(t.dataset.ck); return; }
+    if (t.dataset.sel) { selAct(t.dataset.sel, 'c'); return; }
     if (t.dataset.tab) { st.tab = t.dataset.tab; st.i = 0; ensureTab(st.tab); renderCard(); }
     else if (t.dataset.nav) go(+t.dataset.nav);
     else if ('close' in t.dataset) closeCard();
@@ -296,7 +301,10 @@ function renderCard() {
   const c = document.querySelector('.mm-card5'); if (!c) return; const D = st.data || EMPTY, cx = D.context || {};
   c.querySelectorAll('[data-tab]').forEach(b => { b.classList.toggle('is-on', b.dataset.tab === st.tab); b.setAttribute('aria-selected', b.dataset.tab === st.tab); });
   const sm = D.summary;
-  c.querySelector('.mm-types').innerHTML = st.tab === 'j'
+  c.querySelector('.mm-types').classList.toggle('is-sel', st.tab === 'j' && st.sel.size > 0);
+  c.querySelector('.mm-types').innerHTML = st.tab === 'j' && st.sel.size
+    ? selBar('c')
+    : st.tab === 'j'
     ? (D.journal.types || []).map(t => `<span>${esc(TYPE[t.type] || t.type)} ${t.count}</span>`).join('')
     : st.tab === 't'
     ? ''
@@ -349,6 +357,7 @@ function closeCard() {
   ro?.disconnect();
   const { area } = q(); area?.querySelectorAll('.mm-sline [data-go]').forEach(b => { b.classList.remove('is-on'); b.setAttribute('aria-expanded', 'false'); });
   st.open = false; document.querySelector('.mm-card5')?.remove();
+  if (!pnl()) { st.sel.clear(); st.confirm = false; }
 }
 function bindSwipe(vp) {
   let x0 = null, y0 = 0, dx = 0, lock = null, id = null; const trk = vp.firstElementChild;
@@ -370,12 +379,107 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight') { go(1); e.preventDefault(); } else if (e.key === 'ArrowLeft') { go(-1); e.preventDefault(); }
 });
 
+/* ── выбор и удаление записей журнала (карточка mm-card5 и панель mm-pnl, общий st.sel) ── */
+function ckHtml(id, tag) {
+  const on = st.sel.has(String(id));
+  const a = tag === 'button' ? ` type="button" data-ck="${id}" role="checkbox" aria-checked="${on}" aria-label="Выбрать запись #${id}"` : ' aria-hidden="true"';
+  return `<${tag} class="mm-ck${on ? ' is-on' : ''}"${a}>${S(P.ck, 'mm-ck__i', 2.6)}</${tag}>`;
+}
+const recs = n => `${n} ${plural(n, 'запись', 'записи', 'записей')}`;
+function selBar(ctx) {
+  const n = st.sel.size;
+  if (st.confirm && n) return `<div class="mm-selbar is-cf" role="group" aria-label="Подтверждение удаления">
+    ${ctx === 'p' ? '<span class="mm-ck is-ph" aria-hidden="true"></span>' : ''}<span class="mm-selbar__n">Удалить ${recs(n)} навсегда?</span>
+    <button type="button" class="mm-sbtn is-danger is-solid" data-sel="yes"${st.busy ? ' disabled' : ''}>${st.busy ? 'Удаляю…' : 'Удалить'}</button>
+    <button type="button" class="mm-sbtn" data-sel="no"${st.busy ? ' disabled' : ''}>Отмена</button></div>`;
+  const all = st.total > 0 && n >= st.total;
+  return `<div class="mm-selbar" role="group" aria-label="Выбранные записи">
+    ${ctx === 'p' ? `<button type="button" class="mm-ck${all ? ' is-on' : n ? ' is-mix' : ''}" data-sel="all" role="checkbox" aria-checked="${all ? 'true' : n ? 'mixed' : 'false'}" aria-label="Выбрать все записи">${S(all || !n ? P.ck : '<path d="M7 12h10"/>', 'mm-ck__i', 2.6)}</button>` : ''}
+    <span class="mm-selbar__n">${st.err ? `<span class="mm-selbar__e">${esc(st.err)}</span>` : n ? `Выбрано <b>${n}</b>${ctx === 'p' ? ` из ${nf(st.total)}` : ''}` : 'Отметьте записи'}</span>
+    <button type="button" class="mm-sbtn is-danger" data-sel="del"${n ? '' : ' disabled'}>${S(P.del)}Удалить</button>
+    <button type="button" class="mm-sbtn" data-sel="${ctx === 'p' ? 'done' : 'clear'}">${ctx === 'p' ? 'Готово' : 'Сбросить'}</button></div>`;
+}
+function pnlBar() {
+  if (st.pick) return selBar('p');
+  const J = (st.data || EMPTY).journal || {};
+  return `<span class="mm-pnl__it">${nf(J.active ?? st.total)} записей · ${nf(J.total_chars || 0)} зн.${J.archived ? ` · архив ${nf(J.archived)}` : ''}</span>
+    ${st.total ? '<button type="button" class="mm-sbtn" data-sel="pick">Выбрать</button>' : ''}`;
+}
+// Перерисовка галочек и обеих панелей выбора без пересборки списка (прокрутка и раскрытые записи остаются).
+function paintSel() {
+  document.querySelectorAll('.mm-card5 [data-ck], .mm-pnl .mm-je').forEach(el => {
+    const id = el.dataset.ck || el.dataset.id, on = st.sel.has(String(id));
+    const ck = el.classList.contains('mm-ck') ? el : el.querySelector('.mm-ck');
+    if (!el.dataset.ck) el.classList.toggle('is-sel', on);
+    if (ck) { ck.classList.toggle('is-on', on); if (el.dataset.ck) ck.setAttribute('aria-checked', String(on)); }
+  });
+  const c = document.querySelector('.mm-card5 .mm-types');
+  if (c && st.tab === 'j') { const on = st.sel.size > 0; c.classList.toggle('is-sel', on);
+    c.innerHTML = on ? selBar('c') : ((st.data || EMPTY).journal.types || []).map(t => `<span>${esc(TYPE[t.type] || t.type)} ${t.count}</span>`).join(''); }
+  const cf = st.confirm && st.sel.size > 0; document.querySelector('.mm-card5')?.classList.toggle('is-cf', cf);
+  const m = pnl(); if (m) { m.classList.toggle('is-pick', st.pick); m.classList.toggle('is-cf', cf); const sl = m.querySelector('[data-selslot]'); if (sl) sl.innerHTML = pnlBar(); }
+}
+function toggleSel(id, range) {
+  id = String(id); st.confirm = false; st.err = '';
+  const ids = st.entries.map(e => String(e.id));
+  if (range && st.lastCk && ids.includes(st.lastCk) && ids.includes(id)) {
+    const [a, b] = [ids.indexOf(st.lastCk), ids.indexOf(id)].sort((x, y) => x - y);
+    const on = !st.sel.has(id); ids.slice(a, b + 1).forEach(x => on ? st.sel.add(x) : st.sel.delete(x));
+  } else if (st.sel.has(id)) st.sel.delete(id); else st.sel.add(id);
+  st.lastCk = id; paintSel();
+}
+// «Выбрать все» — по всему журналу чата: догружаем оставшиеся страницы в список панели.
+async function selectAll() {
+  if (st.sel.size >= st.total && st.total) { st.sel.clear(); paintSel(); return; }
+  while (st.entries.length < st.total) {
+    const from = st.entries.length; await loadMore(); if (st.entries.length === from) break;
+    pnl()?.querySelector('.mm-jl')?.insertAdjacentHTML('beforeend', rowsHtml(st.entries.slice(from)));
+  }
+  if (st.entries.length >= st.total) pnl()?.querySelector('.mm-jl__more')?.remove();
+  pnl()?._markCut?.();
+  st.entries.forEach(e => st.sel.add(String(e.id))); paintSel();
+}
+async function deleteSel() {
+  const ids = [...st.sel].map(Number).filter(n => n > 0); if (!ids.length || st.busy) return;
+  st.busy = true; paintSel();
+  try {
+    const r = await fetch(`/api/chats/${encodeURIComponent(st.chat)}/memory/journal/delete`, { method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json(), gone = new Set((d.deleted || []).map(String));
+    st.entries = st.entries.filter(e => !gone.has(String(e.id)));
+    st.total = Number.isInteger(d.total) ? d.total : Math.max(0, st.total - gone.size);
+    if (st.data?.journal) st.data.journal.active = st.total;
+    st.sel.clear(); st.confirm = false; st.busy = false;
+    const m = pnl();
+    if (m) { gone.forEach(id => m.querySelector(`.mm-je[data-id="${CSS.escape(id)}"]`)?.remove());
+      const b = m.querySelector('.att-tab[data-mt="j"] b'); if (b) b.textContent = st.total ? nf(st.total) : '';
+      if (!st.total) { st.pick = false; const body = m.querySelector('.mm-pnl__b'); if (body) body.innerHTML = '<div class="att-empty">В журнале пока нет записей.</div>'; } }
+    if (document.querySelector('.mm-card5') && st.tab === 'j') { st.i = Math.min(st.i, Math.max(0, st.entries.length - 1)); const k = st.i; renderCard(); st.i = k; place(false); }
+    paintSel();
+    // строка статуса и счётчики типов — свежим stats; список и позиция карточки не сбрасываются
+    api('stats').then(s => { st.data = withLive(s); st.total = s.journal.active; const k = st.i;
+      if (!pnl()) { render(); if (st.open && st.tab === 'j') { st.i = k; place(false); } } else paintSel(); }).catch(() => {});
+  } catch (e) {
+    console.warn('[memory] journal delete', e); st.busy = false; st.confirm = false; st.err = 'Не удалось удалить, попробуйте ещё раз'; paintSel();
+  }
+}
+function selAct(a, ctx) {
+  if (a === 'pick') { st.pick = true; st.err = ''; paintSel(); return; }
+  if (a === 'done' || a === 'clear') { st.sel.clear(); st.confirm = false; st.err = ''; if (a === 'done') st.pick = false; paintSel(); return; }
+  if (a === 'all') { st.confirm = false; st.err = ''; selectAll(); return; }
+  if (a === 'del') { st.confirm = true; st.err = ''; paintSel();
+    setTimeout(() => document.querySelector(`${ctx === 'p' ? '.mm-pnl' : '.mm-card5'} [data-sel="no"]`)?.focus({ preventScroll: true }), 0); return; }
+  if (a === 'no') { st.confirm = false; paintSel(); return; }
+  if (a === 'yes') deleteSel();
+}
+
 /* ── панель «Память чата»: журнал и саммари целиком, в стиле панели «Вложения»
    (справа на ПК, шторка снизу на мобиле; разметка и стили att-*) ── */
 const mob = () => matchMedia('(max-width:600px)').matches;
 function rowsHtml(list, focus) {
-  return list.map(e => `<article class="mm-je${String(e.id) === String(focus) ? ' is-open is-ed' : ''}" data-id="${e.id}">
-   <button type="button" class="mm-je__h" aria-expanded="${String(e.id) === String(focus)}"><span class="mm-tag t-${esc(e.type)}">${esc(TYPE[e.type] || e.type)}</span>
+  return list.map(e => `<article class="mm-je${String(e.id) === String(focus) ? ' is-open is-ed' : ''}${st.sel.has(String(e.id)) ? ' is-sel' : ''}" data-id="${e.id}">
+   <button type="button" class="mm-je__h" aria-expanded="${String(e.id) === String(focus)}">${ckHtml(e.id, 'span')}<span class="mm-tag t-${esc(e.type)}">${esc(TYPE[e.type] || e.type)}</span>
     <span class="att-meta">#${e.id} · ${dt(e.created_at)} · ${nf(e.chars ?? String(e.content || '').length)} зн.</span>${S('<path d="M6 9l6 6 6-6"/>', 'mm-ic mm-je__c')}</button>
    <div class="mm-je__b mm-md">${md(e.content)}</div></article>`).join('');
 }
@@ -387,7 +491,7 @@ function pnlBody(tab, focus) {
     : '<div class="att-empty">Саммари ещё нет: история помещается в контекст целиком.</div>';
   const J = D.journal || {};
   if (!st.entries.length) return '<div class="att-empty">В журнале пока нет записей.</div>';
-  return `<div class="mm-pnl__i att-meta">${nf(J.active ?? st.total)} записей · ${nf(J.total_chars || 0)} зн.${J.archived ? ` · архив ${nf(J.archived)}` : ''}</div>
+  return `<div class="mm-pnl__i att-meta mm-pnl__bar" data-selslot>${pnlBar()}</div>
    <div class="mm-jl">${rowsHtml(st.entries, focus)}</div>${st.entries.length < st.total ? '<div class="att-end mm-jl__more">Загрузка…</div>' : ''}`;
 }
 const pnl = () => document.querySelector('[data-mm-modal]');
@@ -397,7 +501,7 @@ let mmOpener = null; // куда вернуть фокус после закры
 function closeModal() {
   const el = pnl(); if (!el) return; const scrim = el._scrim;
   if (el.contains(document.activeElement)) (mmOpener?.isConnected ? mmOpener : q().area?.querySelector('[data-go="j"]'))?.focus({ preventScroll: true });
-  mmOpener = null;
+  mmOpener = null; st.pick = false; st.confirm = false; st.sel.clear(); paintSel();
   document.getElementById('view-agent')?.classList.remove('att-open', 'mm-pnl-open');
   el.removeAttribute('data-mm-modal'); el.classList.remove('is-in'); scrim?.classList.remove('is-in');
   let gone = false; const rm = () => { if (gone) return; gone = true; el.remove(); scrim?.remove(); };
@@ -435,9 +539,13 @@ async function openModal(focus) {
     if (!va) m.classList.add('mm-pnl--fixed');
   }
   show(tab, focus);
+  m._markCut = markCut;
   requestAnimationFrame(() => requestAnimationFrame(() => { m.classList.add('is-in'); m._scrim?.classList.add('is-in'); }));
   m.addEventListener('click', e => {
     if (e.target.closest('[data-mclose]')) { closeModal(); return; }
+    const sb = e.target.closest('[data-sel]'); if (sb) { selAct(sb.dataset.sel, 'p'); return; }
+    const hp = st.pick && !e.target.closest('.mm-je__c') && e.target.closest('.mm-je__h');
+    if (hp) { toggleSel(hp.parentElement.dataset.id, e.shiftKey); return; }
     const t = e.target.closest('.att-tab'); if (t) { if (t.dataset.mt !== tab) show(t.dataset.mt); return; }
     const h = e.target.closest('.mm-je.is-cut .mm-je__h'); if (h) { const a = h.parentElement; a.classList.toggle('is-open'); h.setAttribute('aria-expanded', String(a.classList.contains('is-open'))); }
   });
@@ -480,7 +588,7 @@ function fitLine() {
 const fitRO = 'ResizeObserver' in window ? new ResizeObserver(() => fitLine()) : null;
 
 function cancelRefresh() { clearTimeout(st.timer); st.abort?.abort(); st.abort = new AbortController(); st.jp = st.sp = st.tp = null; st.loading = st.sload = st.tload = false; }
-function reset(chatId) { cancelRefresh(); st.chat = chatId; st.data = null; st.entries = []; st.total = 0; st.runs = null; st.open = false; st.ctx = false; st.i = 0; st.seq++; st.live = null; closeModal(); }
+function reset(chatId) { cancelRefresh(); st.chat = chatId; st.data = null; st.entries = []; st.total = 0; st.runs = null; st.open = false; st.ctx = false; st.i = 0; st.seq++; st.live = null; st.sel.clear(); st.pick = st.confirm = st.busy = false; st.err = ''; closeModal(); }
 // Контекст из payload финала новее, чем то, что успел сохранить chats_service: пока stats
 // отдаёт другой message_id, оставляем живой. Совпал — БД догнала, живой больше не нужен.
 function withLive(d) {

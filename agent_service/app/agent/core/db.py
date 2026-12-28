@@ -16,7 +16,7 @@ logging.basicConfig(
 )
 
 MAX_COUNT_JOURNAL = 9  # порог обычных активных записей, после которого агенту подсказывается архивация
-MAX_JOURNAL_OTHER_IN_CONTEXT = 8     # обычных записей (не identity и не summary) в контексте
+MAX_JOURNAL_OTHER_IN_CONTEXT = int(os.environ.get("JOURNAL_CONTEXT_LIMIT", "8"))  # обычных записей (не identity и не summary) в контексте
 MAX_JOURNAL_SUMMARIES_IN_CONTEXT = 2  # сводок в контексте, отдельно от обычных записей
 MAX_JOURNAL_ARCHIVE_IN_CONTEXT = 50  # строк реестра архива в контексте
 
@@ -230,7 +230,7 @@ class AgentDB:
             parts.append(
                 f"Активных записей в журнале {other_total} (без identity и сводок), порог {MAX_COUNT_JOURNAL}. "
                 f"Неактуальные записи сворачивай в архив (action=\"archive\"), выполненные разовые — "
-                f"action=\"expire\"; автосжатие тоже архивирует, а не удаляет."
+                f"action=\"expire\"."
             )
 
         if identity_rows:
@@ -242,7 +242,7 @@ class AgentDB:
             if hidden_sum > 0:
                 block += (
                     f"\n\n(ещё {hidden_sum} старых сводок не показаны; "
-                    f"следующее автосжатие вольёт их в новую)"
+                    f"они есть в БД)"
                 )
             parts.append("── СВОДКИ ЖУРНАЛА ──\n" + block)
 
@@ -252,7 +252,7 @@ class AgentDB:
             if hidden > 0:
                 others_formatted += (
                     f"\n\n(ещё {hidden} активных записей с меньшим приоритетом или старше не показаны; "
-                    f"они есть в БД и попадут в автосжатие)"
+                    f"они есть в БД и видны в панели «Память чата»)"
                 )
             parts.append("── ОСТАЛЬНЫЕ ЗАПИСИ ──\n" + others_formatted)
 

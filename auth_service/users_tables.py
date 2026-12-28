@@ -218,6 +218,19 @@ class DataBaseUser:
         """
         DUMMY_PASSWORD_HASH = "EXTERNALLY_AUTHENTICATED_NO_LOGIN_POSSIBLE"
 
+        # Сначала ищем существующего: INSERT ... ON CONFLICT DO NOTHING вызывает
+        # nextval('users_id_seq') до проверки конфликта, и значение не возвращается.
+        # Authentik дёргает add_user на каждый запрос, поэтому без этой проверки
+        # сиквенс сжигался на каждый повторный вход (id дошли до 1,4 млн при 315 юзерах).
+        existing_id = await self.pool.fetchval(
+            "SELECT id FROM users WHERE username = $1", username
+        )
+        if existing_id is not None:
+            if external:
+                return existing_id
+            logging.warning(f"Регистрация отклонена: username {username} уже занят")
+            return None
+
         if external:
             password_hash = DUMMY_PASSWORD_HASH
         else:
@@ -238,7 +251,7 @@ class DataBaseUser:
                     logging.info(f"Создан новый пользователь {username} (source={source}, external={external}) с id={user_id}")
                     return user_id
 
-                # username уже занят
+                # username заняли параллельным запросом между SELECT и INSERT
                 if external:
                     # authentik: идемпотентный возврат существующего id
                     existing_id = await conn.fetchval(

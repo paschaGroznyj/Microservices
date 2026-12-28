@@ -485,6 +485,10 @@ from gw_shared import plugins_gw as _plugins_gw
 from gw_shared import prefs_gw as _prefs_gw
 from gw_shared import auth_forms as _auth_forms
 app.include_router(_plugins_gw.create_router(get_current_user, device_redis))
+# Свежий Windows-клиент Device Bridge: версия/размер/ссылка из GitHub Releases (кеш в Redis).
+from gw_shared import bridge_release as _bridge_release
+app.include_router(_bridge_release.create_router(
+    get_current_user, device_redis, lambda: getattr(app.state, 'http_client', None)))
 
 
 @app.get("/", response_class=HTMLResponse)

@@ -210,7 +210,8 @@ def open_device_ws(client: TestClient, token: str):
     ws._test_reader.start()
     try:
         hello = receive_until(ws, "hello")
-        assert set(hello) == {"type", "device_id", "session_id", "heartbeat_interval"}
+        assert set(hello) == {"type", "device_id", "session_id", "heartbeat_interval", "accepts"}
+        assert hello["accepts"] == ["version"]
         assert hello["heartbeat_interval"] == 5
         return context, ws, hello
     except BaseException:
@@ -1038,3 +1039,50 @@ def test_pointer_schema_limits(gateways):
                  {'operation': 'exec', 'command': 'ls', 'actions': ok},
                  {'operation': 'ping', 'actions': ok}):
         assert post_command(gateways.alice, did, **body).status_code == 422, body
+
+
+
+def test_hello_version_is_listed_with_update_flag(gateways):
+    from gw_shared import bridge_release as _br
+    device = create_device(gateways.alice)
+    device_id = device['device_id']
+    store = gateways.alice_service.redis
+    cached = json.dumps({'info': {'available': True, 'version': '0.2.1', 'tag': 'v0.2.1'},
+                         'etag': None, 'checked_at': 0})
+    context, ws, hello = open_device_ws(gateways.bob, device['token'])
+    assert hello['accepts'] == ['version']
+    try:
+        ws.send_json({'type': 'hello', 'protocol': 1, 'capabilities': ['ping', 'notify'], 'version': 'v0.2.0'})
+        _wait_field(gateways, device_id, 'client_version')
+        # No cached release yet: version only, no flag.
+        listed = gateways.alice.get('/api/devices').json()['devices'][0]
+        assert listed['version'] == '0.2.0' and 'update_available' not in listed
+        gateways.alice.portal.call(store.set, _br.KEY, cached)
+        listed = gateways.alice.get('/api/devices').json()['devices'][0]
+        assert listed['version'] == '0.2.0' and listed['update_available'] is True
+    finally:
+        close_ws(context, ws)
+    # Next session of an older client (no version) must not inherit the value.
+    context, ws, hello = open_device_ws(gateways.bob, device['token'])
+    try:
+        ws.send_json({'type': 'hello', 'protocol': 1, 'capabilities': ['ping', 'notify']})
+        _wait_field(gateways, device_id, 'notify_session')
+        _wait_field(gateways, device_id, 'client_version', present=False)
+        listed = gateways.alice.get('/api/devices').json()['devices'][0]
+        assert 'version' not in listed and 'update_available' not in listed
+    finally:
+        close_ws(context, ws)
+        gateways.alice.portal.call(store.delete, _br.KEY)
+
+
+@pytest.mark.parametrize('version', ['0.2.0-beta', '', 12, None, 'x' * 40, '1.2.3.4.5'])
+def test_hello_bad_version_closes_socket(gateways, version):
+    device = create_device(gateways.alice)
+    context, ws, _ = open_device_ws(gateways.bob, device['token'])
+    try:
+        ws.send_json({'type': 'hello', 'protocol': 1, 'capabilities': ['ping'], 'version': version})
+        with pytest.raises(WebSocketDisconnect) as error:
+            receive_bounded(ws)
+        assert error.value.code == 1008
+    finally:
+        close_ws(context, ws)

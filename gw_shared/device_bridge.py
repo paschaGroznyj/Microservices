@@ -40,9 +40,13 @@ WS /api/devices/connect accepts ONLY Authorization: Bearer <device token>.
 No query-string authentication, cookies, or SSO authentication is consulted.
 Authentication and an atomic exclusive session claim precede accept; duplicate
 connections are rejected, not allowed to replace the existing session.
-Gateway -> {type:"hello",device_id,session_id,heartbeat_interval:5}.
+Gateway -> {type:"hello",device_id,session_id,heartbeat_interval:5,accepts:["version"]}.
+  Clients send optional hello fields only when listed in "accepts".
 Gateway -> {type:"ping",nonce}; reply {type:"pong",nonce} within 15s.
 Client -> {type:"hello",protocol:1,capabilities:["ping","notify"]} (optional for legacy ping).
+  An optional "version":"0.2.1" (digits and dots, optional v) is stored for the
+  session; GET /api/devices then reports version and update_available against
+  the cached latest GitHub release (gw_shared.bridge_release).
 Gateway -> {type:"command",job_id,session_id,deadline,operation,timeout,text?|command?,cwd?|actions?}; deadline is Unix seconds (Redis clock).
 Client -> {type:"capabilities",capabilities:[...]} after hello: mid-session update
            (desktop exec toggle); exec requires the "exec" capability,
@@ -82,6 +86,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from fastapi.routing import APIRoute
 from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, StrictStr, SecretStr, conint, root_validator
+
+from gw_shared.bridge_release import cached_latest_version, normalize_version, update_available
 
 TOKEN_TTL = 30 * 86400
 LEASE_TTL = 5
@@ -290,6 +296,14 @@ if ARGV[5] == '1' and ARGV[6] == '1' then redis.call('HSET',KEYS[1],'files_sessi
 else redis.call('HDEL',KEYS[1],'files_session') end
 if ARGV[5] == '1' and ARGV[7] == '1' then redis.call('HSET',KEYS[1],'pointer_session',ARGV[1])
 else redis.call('HDEL',KEYS[1],'pointer_session') end
+return 1
+"""
+# Client version from hello, bound to the session like capabilities: a later
+# session of an older client (no version) must not inherit a stale value.
+_CLIENT_VERSION = _LIVE + """
+if not live then return 0 end
+if ARGV[4] ~= '' then redis.call('HSET',KEYS[1],'client_version',ARGV[4],'version_session',ARGV[1])
+else redis.call('HDEL',KEYS[1],'client_version','version_session') end
 return 1
 """
 _REVOKE = """
@@ -552,6 +566,7 @@ class DeviceBridgeService:
     async def _list_devices(self, owner: str) -> dict[str, Any]:
         owner_key = self._owner_key(owner)
         devices = []
+        latest = await cached_latest_version(self.redis)
         # SSCAN avoids a single unbounded Redis SMEMBERS response. Expired
         # records are pruned without extending the index's lifetime.
         cursor = 0
@@ -584,6 +599,10 @@ class DeviceBridgeService:
                     if d.get('pointer_session') == d.get('session_id') and 'exec' in caps:
                         caps.append('pointer')
                     item['capabilities'] = caps
+                    if d.get('version_session') == d.get('session_id') and d.get('client_version'):
+                        item['version'] = d['client_version']
+                        if latest is not None:
+                            item['update_available'] = bool(update_available(d['client_version'], latest))
                 devices.append(item)
             if int(cursor) == 0:
                 break
@@ -730,8 +749,10 @@ class DeviceBridgeService:
                 async with send_lock:
                     await asyncio.wait_for(ws.send_json(value), 0.5)
 
+            # "accepts" tells the client which optional hello fields this gateway
+            # understands; older gateways omit it and close 1008 on unknown keys.
             await send({'type': 'hello', 'device_id': device_id, 'session_id': session,
-                        'heartbeat_interval': 5})
+                        'heartbeat_interval': 5, 'accepts': ['version']})
 
             async def receive() -> int:
                 nonlocal last_pong, nonce
@@ -753,7 +774,13 @@ class DeviceBridgeService:
                         return 1008
                     if msg.get('type') == 'hello':
                         capabilities = msg.get('capabilities')
-                        if set(msg) == {'type', 'protocol', 'capabilities'}:
+                        if set(msg) in ({'type', 'protocol', 'capabilities'},
+                                        {'type', 'protocol', 'capabilities', 'version'}):
+                            client_version = ''
+                            if 'version' in msg:
+                                client_version = normalize_version(msg['version']) or ''
+                                if not client_version:
+                                    return 1008
                             if (hello_seen or type(msg.get('protocol')) is not int or msg['protocol'] != 1
                                     or not isinstance(capabilities, list) or len(capabilities) > 16
                                     or any(not isinstance(c, str) or not 1 <= len(c) <= 64 for c in capabilities)):
@@ -763,6 +790,9 @@ class DeviceBridgeService:
                                                     int('notify' in capabilities),
                                                     int('exec' in capabilities), int('files' in capabilities),
                                                 int('pointer' in capabilities)):
+                                return 1008
+                            if not await self._eval(_CLIENT_VERSION, live_keys, session, digest,
+                                                    device_id, client_version):
                                 return 1008
                             continue
                         return 1008

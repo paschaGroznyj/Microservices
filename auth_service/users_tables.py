@@ -6,6 +6,7 @@ import bcrypt
 from config import DB_PASSWORD, DB_HOST, DB_PORT, DB_USER, DB_NAME
 import logging
 import user_secrets
+import display_name as _dn
 
 logging.basicConfig(
     level=logging.INFO,
@@ -80,6 +81,7 @@ class DataBaseUser:
         await conn.execute(DataBaseUser._VAULT_DDL)
         await conn.execute(DataBaseUser._PRIVILEGED_DDL)
         await conn.execute(ONBOARDING_LLM_DDL)
+        await conn.execute(_dn.DISPLAY_NAME_DDL)
 
     async def get_login_kind(self, username: str) -> str | None:
         """None — логина нет; "password" — вход по паролю; "external" — Authentik без пароля."""
@@ -403,6 +405,37 @@ class DataBaseUser:
         logging.error("Не удалось создать гостевого пользователя после 5 попыток")
         return None, None
 
+    async def get_display_name(self, user_id: int) -> str | None:
+        return await self.pool.fetchval(
+            "SELECT display_name FROM users WHERE id = $1", user_id)
+
+    async def set_display_name(self, user_id: int, value) -> dict:
+        """Ставит или сбрасывает ник. Ошибки: DisplayNameError (400), LookupError (404/409).
+
+        Ник уникален без учёта регистра и не совпадает с чужим логином:
+        иначе в общем чате можно выдать себя за другого.
+        """
+        name = _dn.normalize(value)
+        async with self.pool.acquire() as conn:
+            own = await conn.fetchval("SELECT username FROM users WHERE id = $1", user_id)
+            if own is None:
+                raise LookupError("user not found")
+            if name is not None and name == own:
+                name = None
+            if name is not None:
+                taken = await conn.fetchval(
+                    """SELECT 1 FROM users WHERE id <> $1
+                       AND (lower(username) = lower($2) OR lower(display_name) = lower($2))""",
+                    user_id, name)
+                if taken:
+                    raise LookupError("taken")
+            try:
+                await conn.execute(
+                    "UPDATE users SET display_name = $2 WHERE id = $1", user_id, name)
+            except asyncpg.UniqueViolationError:
+                raise LookupError("taken")
+        return {"display_name": name, "username": own}
+
     async def get_user_stats(self, username: str) -> dict:
         """Полная статистика пользователя по username"""
         async with self.pool.acquire() as conn:
@@ -468,8 +501,12 @@ class DataBaseUser:
                 today = date.today()
                 joined = f"{MONTHS_RU[today.month]} {today.year}"
 
+            display_name = await conn.fetchval(
+                "SELECT display_name FROM users WHERE username = $1", username)
+
             return {
                 "username": username,
+                "display_name": display_name,
                 "joined": joined,
                 "stats":{
                     "agent_requests": agent_requests or 0,

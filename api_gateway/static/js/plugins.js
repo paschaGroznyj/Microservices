@@ -28,6 +28,7 @@
     s.appendChild(p); return s;
   }
   const ICON = {
+    info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16.5v-5M12 7.8v.01',
     plus: 'M12 5v14M5 12h14', close: 'M18 6L6 18M6 6l12 12', copy: 'M9 9h10v10H9zM5 15V5h10', ok: 'M5 12l5 5L20 7',
     chev: 'm9 6 6 6-6 6', trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
     dl: 'M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14', up: 'M12 19V6m0 0-5 5m5-5 5 5',
@@ -298,13 +299,13 @@
     u.list.replaceChildren(...items);
   }
 
-  function fileDetails(r) {
-    const d = el('details', 'pl-det'); d.open = rel.detOpen;
-    const s = el('summary');
-    const sl = el('span', null, d.open ? 'Скрыть' : 'О файле');
-    s.append(svg(ICON.chev, 13), sl); d.append(s);
-    d.addEventListener('toggle', () => { rel.detOpen = d.open; sl.textContent = d.open ? 'Скрыть' : 'О файле'; });
-    const b = el('div', 'pl-det__b');
+  // ⓘ «О файле» у заголовка: SHA-256 и подсказка про SmartScreen во всплывашке под карточкой.
+  function fileInfo(r) {
+    const wrap = el('span', 'pl-info');
+    const b = el('button', 'pl-info__btn'); b.type = 'button'; b.id = 'plugins-file-details';
+    b.title = 'О файле'; b.setAttribute('aria-label', 'О файле'); b.setAttribute('aria-controls', 'plugins-file-panel');
+    b.append(svg(ICON.info, 15));
+    const p = el('div', 'pl-info__pop'); p.id = 'plugins-file-panel';
     if (typeof r.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(r.sha256)) {
       const sha = el('div', 'pl-det__sha');
       const code = el('code', null, r.sha256.slice(0, 8) + '…' + r.sha256.slice(-4)); code.title = r.sha256;
@@ -315,11 +316,21 @@
         setTimeout(() => { if (cp.isConnected) { cp.replaceChildren(svg(ICON.copy, 15)); cp.title = 'Скопировать SHA-256'; } }, 1800);
       });
       sha.append(el('span', null, 'SHA-256'), code, cp);
-      b.append(sha);
+      p.append(sha);
     }
-    b.append(el('p', null, 'Клиент пока не подписан. Если Windows покажет SmartScreen, нажмите «Подробнее»\u00a0→\u00a0«Выполнить\u00a0в\u00a0любом\u00a0случае».'));
-    d.append(b);
-    return d;
+    p.append(el('p', null, 'Клиент пока не подписан. Если Windows покажет SmartScreen, нажмите «Подробнее»\u00a0→\u00a0«Выполнить\u00a0в\u00a0любом\u00a0случае».'));
+    const set = o => { rel.detOpen = o; p.hidden = !o; b.setAttribute('aria-expanded', String(o)); b.classList.toggle('is-open', o); };
+    set(rel.detOpen);
+    b.addEventListener('click', e => { e.stopPropagation(); set(p.hidden); if (!p.hidden) p.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+    p.addEventListener('click', e => e.stopPropagation());
+    wrap.append(b, p);
+    if (!fileInfo.bound) {
+      fileInfo.bound = true;
+      const close = () => { if (rel.detOpen) document.getElementById('plugins-file-details')?.click(); };
+      document.addEventListener('click', close);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    }
+    return wrap;
   }
 
   function renderDownload() {
@@ -333,9 +344,11 @@
     const g = el('section', 'pl-group pl-c');
     const main = el('div', 'pl-c__main');
     const info = el('div', 'pl-c__info');
-    info.append(el('div', 'pl-c__title', 'Device Bridge для Windows'));
+    const title = el('div', 'pl-c__title', 'Device Bridge для Windows');
+    info.append(title);
     main.append(osIcon('windows', 'pl-os--big'), info);
     if (r) {
+      title.append(fileInfo(r));
       info.append(meta(['v' + r.version, r.size ? mb(r.size) : '', shortDate(r.published_at)]));
       const a = el('a', 'pl-btn pl-btn--primary pl-c__btn'); a.href = r.download_url; a.rel = 'noopener'; a.id = 'plugins-download-win';
       a.append(svg(ICON.dl, 15), document.createTextNode('Скачать для Windows'));
@@ -343,16 +356,7 @@
     } else {
       info.append(meta([rel.data.error ? 'Не удалось получить версию, попробуйте позже' : 'Сборка пока недоступна']));
     }
-    const foot = el('div', 'pl-c__foot');
-    const other = el('div', 'pl-c__other');
-    ['macos', 'android'].forEach(k => {
-      const c = el('span', 'pl-chip'); c.title = PLATFORM_LABEL[k] + ': сборка готовится';
-      c.append(osIcon(k, 'pl-os--mini'), el('span', null, PLATFORM_LABEL[k]), el('span', 'pl-chip__s', 'скоро'));
-      other.append(c);
-    });
-    foot.append(other);
-    if (r) foot.append(fileDetails(r));
-    g.append(main, foot);
+    g.append(main);
     u.dl.replaceChildren(label, g);
   }
 

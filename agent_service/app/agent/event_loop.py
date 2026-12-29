@@ -2286,6 +2286,7 @@ class HarnessAgent:
             model_spec = get_model_spec(agent_model, self.AGENT_MODELS)
             llm = self.AGENT_MODELS[agent_model]
             real_agent_model = get_real_model_name(llm)
+            logger.info(f"[LLM] user={user_id} model={agent_model} reasoning_level={self._ctx_get('reasoning_level')}")
             log_event('agent.model', alias=agent_model, model=real_agent_model)
             # Текущая модель нужна субагентам для корректного выбора LLM
             # при изолированном запуске через call_subagent.

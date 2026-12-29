@@ -1013,6 +1013,7 @@ class DataBaseChats:
         )
         return [self._chat_page_item(row) for row in rows]
 
+
     # Страница списка чатов для сайдбара (chats-section).
     # Курсор — "created_at|chats.id|chat_id", старый двухкомпонентный также принимается.
     # Порядок как у старого
@@ -1667,6 +1668,7 @@ class DataBaseChats:
         if lv not in ("low", "medium", "high", "xhigh", "max"):
             return None
         return lv
+
 
     @staticmethod
     def _normalize_setting_model(model: str | None) -> str:

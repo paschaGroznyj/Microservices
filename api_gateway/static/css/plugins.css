@@ -16,7 +16,7 @@
 .pl-btn--ghost{background:none;border-color:transparent;color:var(--text-secondary)}
 .pl-btn--ghost:hover{background:var(--surface2);color:var(--text-primary)}
 .pl-btn--icon{width:34px;padding:0}
-.pl-btn:focus-visible,.pl-glink:focus-visible,.pl-more:focus-visible,.pl-upd:focus-visible,.pl-det summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.pl-btn:focus-visible,.pl-glink:focus-visible,.pl-more:focus-visible,.pl-upd:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .pl-link{font-size:.8rem;color:var(--accent);text-decoration:none;white-space:nowrap}
 .pl-link:hover{color:var(--accent);text-decoration:underline}
 
@@ -74,20 +74,18 @@
 .pl-c__info{flex:1;min-width:0}
 .pl-c__title{font-size:.95rem;font-weight:600}
 .pl-c__btn{height:38px;padding:0 16px;border-radius:9px;font-weight:500}
-.pl-c__foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 10px;padding:10px 14px 12px;border-top:1px solid var(--border-light);font-size:.8rem;color:var(--text-secondary)}
-.pl-c__other{display:flex;gap:6px;flex-wrap:wrap}
-.pl-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border:1px dashed var(--border);border-radius:99px;font-size:.76rem;color:var(--text-secondary)}
-.pl-chip__s{color:var(--text-muted)}
-.pl-det{margin-left:auto;font-size:.8rem;color:var(--text-secondary)}
-.pl-det summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px;user-select:none;line-height:24px;border-radius:6px}
-.pl-det summary::-webkit-details-marker{display:none}
-.pl-det summary:hover{color:var(--accent)}
-.pl-det summary svg{transition:transform .15s}
-.pl-det[open] summary svg{transform:rotate(90deg)}
-.pl-det[open]{flex-basis:100%;margin-left:0;display:flex;flex-direction:column}
-.pl-det[open] summary{align-self:flex-end;margin-top:-32px}
-.pl-det__b{margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--surface2);display:flex;flex-direction:column;gap:6px;text-align:left}
-.pl-det__b p{margin:0;line-height:1.45}
+.pl-c{overflow:visible;position:relative}
+/* ⓘ «О файле»: всплывашка под карточкой, кнопку «Скачать» не закрывает */
+.pl-c__title{display:flex;align-items:center;gap:6px}
+.pl-info{display:inline-flex;vertical-align:middle}
+.pl-info__btn{font:inherit;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border:0;background:none;padding:0;color:var(--text-secondary);cursor:pointer;border-radius:50%;transition:color var(--transition)}
+.pl-info__btn:hover,.pl-info__btn.is-open{color:var(--text-primary)}
+.pl-info__btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.pl-info__pop{position:absolute;z-index:30;top:calc(100% + 6px);left:80px;width:320px;box-sizing:border-box;padding:12px;border-radius:10px;background:var(--surface);border:1px solid var(--border);box-shadow:0 8px 28px rgba(0,0,0,.14);display:flex;flex-direction:column;gap:8px;font-size:.8rem;font-weight:400;color:var(--text-secondary);text-align:left;cursor:default}
+.pl-info__pop[hidden]{display:none}
+.pl-info__pop p{margin:0;line-height:1.45}
+[data-theme="dark"] .pl-info__pop{background:var(--surface3);border-color:color-mix(in srgb,var(--text-muted) 70%,var(--border));box-shadow:0 10px 32px rgba(0,0,0,.6)}
+[data-theme="dark"] .pl-info__pop p{color:var(--text-primary)}
 .pl-det__sha{display:flex;align-items:center;gap:8px}
 .pl-det__sha code{font-family:var(--font-code,monospace);font-size:.76rem;color:var(--text-primary)}
 .pl-det__sha .pl-btn--icon{width:26px;height:26px;border-radius:6px}
@@ -147,6 +145,8 @@
   .pl-c__main{flex-wrap:wrap}
   .pl-c__btn{width:100%}
   .pl-c__main .pl-os--big{width:44px;height:44px;padding:11px}
+  .pl-info__pop{left:14px;right:14px;width:auto}
+  .pl-info__btn{width:32px;height:32px;margin:-6px -6px -6px -4px}
   /* окно подключения: шторка снизу */
   .pl-modal{padding:0;align-items:flex-end}
   .pl-modal .pl-modal__card{max-width:none;width:100%;border-radius:18px 18px 0 0;border-bottom:0;max-height:92dvh;padding-bottom:env(safe-area-inset-bottom)}

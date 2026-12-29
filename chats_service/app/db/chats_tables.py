@@ -241,6 +241,13 @@ class DataBaseChats:
                 await conn.execute(_stmt)
             except Exception as e:
                 logging.warning(f"web push: миграция не выполнена: {e}")
+        # Инциденты недоступности моделей (app/db/model_incidents_db.py)
+        from app.db.model_incidents_db import DDL_STATEMENTS as _INCIDENT_DDL
+        for _stmt in _INCIDENT_DDL:
+            try:
+                await conn.execute(_stmt)
+            except Exception as e:
+                logging.warning(f"model_incidents: миграция не выполнена: {e}")
 
     async def save_poll_answer(
         self,
@@ -1006,6 +1013,7 @@ class DataBaseChats:
         )
         return [self._chat_page_item(row) for row in rows]
 
+
     # Страница списка чатов для сайдбара (chats-section).
     # Курсор — "created_at|chats.id|chat_id", старый двухкомпонентный также принимается.
     # Порядок как у старого
@@ -1660,6 +1668,7 @@ class DataBaseChats:
         if lv not in ("low", "medium", "high", "xhigh", "max"):
             return None
         return lv
+
 
     @staticmethod
     def _normalize_setting_model(model: str | None) -> str:

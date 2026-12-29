@@ -68,7 +68,9 @@ function applyProfileData(data) {
   const stats = data?.stats || {chats: 247, search: 89, saved: 34};
 
   document.getElementById('modal-avatar').childNodes[0].nodeValue = username[0].toUpperCase();
-  document.getElementById('modal-username').textContent = username;
+  if (!window.ProfileNick?.apply(username, data?.display_name, !!data)) {
+    document.getElementById('modal-username').textContent = username;
+  }
   document.getElementById('modal-name').textContent = name;
   // document.getElementById('modal-plan').textContent = plan;
   document.getElementById('modal-joined').textContent = 'с ' + joined;

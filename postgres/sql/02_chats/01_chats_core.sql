@@ -221,3 +221,19 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS ix_push_subs_user ON push_subscriptions(user_id, gw);
+
+-- Инциденты недоступности LLM-моделей (любой провайдер). model IS NULL — недоступны
+-- все модели провайдера. comment — текст уведомления о сбое (он же в Redis model_incident:*).
+CREATE TABLE IF NOT EXISTS model_incidents (
+    id           BIGSERIAL PRIMARY KEY,
+    provider     TEXT NOT NULL,                -- cloud.ru, ... (хост шлюза модели)
+    model        TEXT,                         -- тег модели из models_config.yaml
+    started_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    resolved_at  TIMESTAMPTZ,
+    resolution   TEXT,                         -- recovered | expired | merged
+    comment      TEXT NOT NULL
+);
+-- один открытый инцидент на (провайдер, модель)
+CREATE UNIQUE INDEX IF NOT EXISTS ux_model_incidents_open
+    ON model_incidents (provider, (COALESCE(model, ''))) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS ix_model_incidents_started ON model_incidents (started_at DESC);

@@ -7,6 +7,7 @@ from fastapi.templating import Jinja2Templates
 from contextlib import asynccontextmanager
 from redis.asyncio import Redis as DeviceRedis
 from gw_shared.device_bridge import create_router as create_device_router
+from gw_shared import display_name_gw as _display_name_gw
 import httpx
 import asyncio
 import logging
@@ -384,6 +385,10 @@ from gw_shared import plugins_gw as _plugins_gw
 from gw_shared import prefs_gw as _prefs_gw
 from gw_shared import auth_forms as _auth_forms
 app.include_router(_plugins_gw.create_router(get_current_user, device_redis))
+# Свежий Windows-клиент Device Bridge: версия/размер/ссылка из GitHub Releases (кеш в Redis).
+from gw_shared import bridge_release as _bridge_release
+app.include_router(_bridge_release.create_router(
+    get_current_user, device_redis, lambda: getattr(app.state, 'http_client', None)))
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -1081,7 +1086,10 @@ async def send_message(request: Request):
     raw_auth_name = request.headers.get("X-Authentik-Name")
 
     data["tb_name"] = auth_tb_name or user["username"]
-    if raw_auth_name:
+    nick = await _display_name_gw.get_display_name(user)
+    if nick:
+        data["username"] = nick
+    elif raw_auth_name:
         try:
             data["username"] = raw_auth_name.encode("latin-1").decode("utf-8")
         except (UnicodeEncodeError, UnicodeDecodeError):
@@ -2620,7 +2628,7 @@ async def group_send(room_uid: str, body: GroupSendBody, request: Request):
     payload = {
         "room_uid": room_uid,
         "user_id": user["user_id"],
-        "username": user.get("username"),
+        "username": await _display_name_gw.get_display_name(user) or user.get("username"),
         "message": body.message,
         "client_msg_id": body.client_msg_id,
         "gateway_target": "sigma",
@@ -2898,6 +2906,11 @@ _secrets_gw.bind(get_client=lambda: app.state.http_client,
                  auth_url=SERVICES['auth']['url'], get_user=get_current_user,
                  chats_url=SERVICES['chats']['url'])
 app.include_router(_secrets_gw.router)
+
+# ── НИК В ПРОФИЛЕ (gw_shared/display_name_gw.py): профиль → auth_service /profile/display-name/* ──
+_display_name_gw.bind(get_client=lambda: app.state.http_client,
+                      auth_url=SERVICES['auth']['url'], get_user=get_current_user)
+app.include_router(_display_name_gw.router)
 
 # ── СМЕНА ПАРОЛЯ (gw_shared/password_gw.py): профиль → auth_service /profile/password/* ──
 from gw_shared import password_gw as _password_gw

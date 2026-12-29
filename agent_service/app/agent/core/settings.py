@@ -54,6 +54,7 @@ TOOLS_SETTINGS: dict[str, list[str]] = {
         "write_sandbox_file",
         "grep_search",
         "find_files",
+        "send_push_notification",
         # "push_message_to_telegram",
         # "work_with_email",
         "execute_shell_commands",
@@ -150,6 +151,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "check_task_status": "Проверяет статус асинхронных задач в песочнице.",
     "cancel_task": "Отменяет фоновую задачу песочницы по просьбе пользователя.",
     "send_email": "Отправляет письмо (текст + вложения до 20МБ) от имени агента.",
+    "send_push_notification": "Админ: браузерный push одному пользователю по user_id или всем (рассылка всем — dry-run, затем confirm).",
     "manage_trigger": "Ставит/снимает собственные Telegram-триггеры (recurring/once) по МСК — агент сам планирует отложенные само-запуски.",
     # --- рантайм-тулзы (аппендятся внутри цикла) ---
     "request_more_steps": "Запрашивает дополнительные шаги в текущем цикле, когда задача почти готова.",

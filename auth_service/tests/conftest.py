@@ -54,6 +54,8 @@ class _FakeDB:
         self.get_app_update_body = AsyncMock()
         self.mark_demo_seen = AsyncMock()
         self.mark_update_seen = AsyncMock()
+        self.get_display_name = AsyncMock(return_value=None)
+        self.set_display_name = AsyncMock()
 
 
 _ut.RealDataBaseUser = _ut.DataBaseUser  # для тестов на настоящем Postgres

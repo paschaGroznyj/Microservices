@@ -44,10 +44,12 @@ _http = None
 _chats_url = None
 _get_current_user = None
 _admin_usernames = set()
+_get_display_name = None  # async (user) -> ник из профиля или None
 
 
-def bind(http_client, chats_url, get_current_user, admin_usernames):
-    global _http, _chats_url, _get_current_user, _admin_usernames
+def bind(http_client, chats_url, get_current_user, admin_usernames, get_display_name=None):
+    global _http, _chats_url, _get_current_user, _admin_usernames, _get_display_name
+    _get_display_name = get_display_name
     _http = http_client
     _chats_url = chats_url
     _get_current_user = get_current_user
@@ -90,6 +92,26 @@ async def api_group_events(room_uid: str, request: Request):
                            hello={"room_uid": room_uid, "transport": "sse"}, label="room")
 
 
+async def sender_name(request: Request, user: dict) -> str:
+    """Имя автора: ник из профиля, иначе X-Authentik-Name, иначе логин."""
+    if _get_display_name is not None:
+        try:
+            nick = await _get_display_name(user)
+        except Exception as e:  # ник не должен ломать отправку
+            logger.warning("group: ник не получен: %s", e)
+            nick = None
+        if nick:
+            return nick
+    username = request.headers.get("X-Authentik-Name")
+    if username:
+        try:
+            username = username.encode("latin-1").decode("utf-8")
+        except Exception:
+            pass
+        return username
+    return user.get("username")
+
+
 class GroupSendBody(BaseModel):
     message: str
     client_msg_id: str | None = None
@@ -100,14 +122,7 @@ async def api_group_send(room_uid: str, body: GroupSendBody, request: Request):
     user = await _get_current_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    username = request.headers.get("X-Authentik-Name")
-    if username:
-        try:
-            username = username.encode("latin-1").decode("utf-8")
-        except Exception:
-            pass
-    else:
-        username = user.get("username")
+    username = await sender_name(request, user)
     payload = {
         "room_uid": room_uid,
         "user_id": user["user_id"],

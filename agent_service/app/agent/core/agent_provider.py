@@ -567,6 +567,31 @@ def get_model_labels() -> dict[str, str]:
     return {tag: spec.label for tag, spec in _REGISTRY.models.items()}
 
 
+def provider_of_url(base_url: str) -> str:
+    """Провайдер по хосту шлюза: foundation-models.api.cloud.ru -> cloud.ru."""
+    from urllib.parse import urlparse
+    host = (urlparse(str(base_url or "")).hostname or "").lower()
+    parts = [p for p in host.split(".") if p]
+    return ".".join(parts[-2:]) if len(parts) >= 2 else (host or "unknown")
+
+
+def get_model_incident_info(tag: str) -> dict[str, str] | None:
+    """Провайдер, подпись и setting_key (= user_settings.selected_model) модели для инцидентов."""
+    spec = _REGISTRY.models.get(tag)
+    if spec is None:
+        return None
+    return {"tag": tag, "provider": provider_of_url(spec.base_url),
+            "label": spec.label, "setting_key": spec.setting_key}
+
+
+def get_provider_groups() -> dict[str, list[str]]:
+    """{провайдер: [теги моделей]} — какие модели падают вместе с провайдером."""
+    groups: dict[str, list[str]] = {}
+    for tag, spec in _REGISTRY.models.items():
+        groups.setdefault(provider_of_url(spec.base_url), []).append(tag)
+    return groups
+
+
 def get_imitate_tool_status_models() -> set[str]:
     return {tag for tag, spec in _REGISTRY.models.items() if spec.imitate_tool_status}
 

@@ -146,7 +146,7 @@ class PushSender:
         self.sent = 0
         self.failed = 0
 
-    def _send(self, sub: dict, data: str, vapid) -> None:
+    def _send(self, sub: dict, data: str, vapid, ttl: int | None = None) -> None:
         if self._send_fn is not None:
             return self._send_fn(sub, data, vapid)
         from pywebpush import webpush
@@ -156,17 +156,17 @@ class PushSender:
             data=data,
             vapid_private_key=vapid,
             vapid_claims={"sub": VAPID_SUBJECT},  # новый dict на каждый вызов: pywebpush пишет туда aud
-            ttl=PUSH_TTL,
+            ttl=ttl or PUSH_TTL,
             headers={"Urgency": "high"},
             timeout=10,
         )
 
     def _worker(self) -> None:
         while True:
-            sub, data, vapid = self._q.get()
+            sub, data, vapid, ttl = self._q.get()
             t0 = time.monotonic()
             try:
-                resp = self._send(sub, data, vapid)
+                resp = self._send(sub, data, vapid, ttl) if ttl else self._send(sub, data, vapid)
                 self.sent += 1
                 logger.info("[push] отправлено user=%s %s: %s за %d мс", sub.get("user_id", "?"),
                             _ep(sub.get("endpoint")), getattr(resp, "status_code", "ok"),
@@ -188,13 +188,13 @@ class PushSender:
                 self._thread = threading.Thread(target=self._worker, name="webpush", daemon=True)
                 self._thread.start()
 
-    def enqueue(self, subs: list, payload: dict, vapid) -> int:
+    def enqueue(self, subs: list, payload: dict, vapid, ttl: int | None = None) -> int:
         self._ensure_thread()
         data = json.dumps(payload, ensure_ascii=False)
         n = 0
         for sub in subs:
             try:
-                self._q.put_nowait((sub, data, vapid))
+                self._q.put_nowait((sub, data, vapid, ttl))
                 n += 1
             except queue.Full:
                 logger.warning("[push] очередь переполнена, уведомление пропущено")

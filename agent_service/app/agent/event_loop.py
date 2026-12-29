@@ -37,6 +37,7 @@ from .core.agent_provider import (
     get_llm_model_glm,
     get_llm_model_gpt,
     get_model_labels,
+    get_model_incident_info,
     get_model_spec,
     get_real_model_name,
     lite_chain_for_key,
@@ -44,6 +45,7 @@ from .core.agent_provider import (
     resolve_model_tag,
     RequestScopedModels,
 )
+from .model_incidents import monitor as incident_monitor
 from .core.user_secrets import CLOUD_KEY_ERROR_MSG, is_llm_key_error, resolve_cloud_llm_key
 from .flow_tools import tool_flow_fields
 from .core.config import (
@@ -460,6 +462,7 @@ STATEFUL_TOOLS = {
     "execute_python_code",
     "send_file_to_user",
     "send_email",
+    "send_push_notification",
     "work_with_agent_journal",
     # "request_more_steps",
     "submit_task", "check_task_status", "cancel_task",
@@ -498,6 +501,11 @@ def _summarize_tool_call(tc: dict, result: Any) -> str | None:
         att = args.get("attachment_paths") or []
         return (f"send_email(to={args.get('to')}, subject={str(args.get('subject', ''))[:200]!r}, "
                 f"attachments={att}, body={clip_text(str(args.get('body', '')), 300)!r}) → {str(result)[:500]}")
+    if name == "send_push_notification":
+        target = "all_users" if args.get("all_users") else f"user_id={args.get('user_id')}"
+        return (f"send_push_notification({target}, confirm={bool(args.get('confirm'))}, "
+                f"title={str(args.get('title') or '')[:80]!r}, text={clip_text(str(args.get('text', '')), 300)!r}) "
+                f"→ {str(result)[:500]}")
     if name == "parse_web_page":
         return f"{name} Передаваемые ссылки в парсер ({args}). -> {str(result)[:1000]}"
     if name == "generate_image":
@@ -1322,6 +1330,9 @@ class HarnessAgent:
         # 13. Отправка сообщений в ТГ
         from .tools.telegram.tool_send_message import make_push_telegram_tool
         send_message_tool = make_push_telegram_tool(agent)
+        # 13b. Админская рассылка Web Push (мост в chats_service /internal/push/send)
+        from .tools.notifications.tool_send_push import make_send_push_tool
+        send_push_tool = make_send_push_tool(agent)
         # 14. Работа с почтой
         from .tools.email.tool_email_connect import make_send_by_email_tool
         work_with_email = make_send_by_email_tool()
@@ -1407,6 +1418,7 @@ class HarnessAgent:
             manage_trigger,
             send_file_tool,
             send_message_tool,
+            send_push_tool,
             work_with_email,
             send_email,
         ]
@@ -2274,6 +2286,7 @@ class HarnessAgent:
             model_spec = get_model_spec(agent_model, self.AGENT_MODELS)
             llm = self.AGENT_MODELS[agent_model]
             real_agent_model = get_real_model_name(llm)
+            logger.info(f"[LLM] user={user_id} model={agent_model} reasoning_level={self._ctx_get('reasoning_level')}")
             log_event('agent.model', alias=agent_model, model=real_agent_model)
             # Текущая модель нужна субагентам для корректного выбора LLM
             # при изолированном запуске через call_subagent.
@@ -2730,8 +2743,11 @@ class HarnessAgent:
                         ))
                         if _is_provider_down:
                             _status_line = await self._probe_providers_status()
+                            _inc = get_model_incident_info(agent_model) or {}
+                            # подтверждение пингом, инцидент и push — в фоне (agent/model_incidents.py)
+                            incident_monitor().schedule_report(agent_model, user_id)
                             final_response = (
-                                "⚠️ Провайдер моделей (cloud.ru) сейчас недоступен или отвечает ошибками "
+                                f"⚠️ Провайдер моделей ({_inc.get('provider') or 'LLM'}) сейчас недоступен или отвечает ошибками "
                                 "(503/Service Unavailable). Это не проблема агента — проблема на стороне провайдера.\n\n"
                                 f"{_status_line}\n\n"
                                 "Попробуйте повторить запрос через несколько минут."

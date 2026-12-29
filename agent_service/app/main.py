@@ -934,6 +934,9 @@ async def lifespan(app: FastAPI):
     agent = HarnessAgent(database=db)
     llmodel = LLModel(agent)
     connect_service_routers(agent, db)
+    # недоступность моделей: после рестарта продолжить наблюдение за открытыми инцидентами
+    from agent.model_incidents import monitor as _incident_monitor
+    _incident_monitor().ensure_watcher()
 
     yield
 

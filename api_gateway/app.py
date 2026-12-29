@@ -7,6 +7,7 @@ from fastapi.templating import Jinja2Templates
 from contextlib import asynccontextmanager
 from redis.asyncio import Redis as DeviceRedis
 from gw_shared.device_bridge import create_router as create_device_router
+from gw_shared import display_name_gw as _display_name_gw
 import httpx
 import asyncio
 import logging
@@ -70,6 +71,7 @@ async def lifespan(app: FastAPI):
         chats_url=SERVICES['chats']['url'],
         get_current_user=get_current_user,
         admin_usernames=ADMIN_USERNAMES,
+        get_display_name=_display_name_gw.get_display_name,
     )
 
     # Реакции общего чата: Redis-шина с дебаунсом 1 с
@@ -395,14 +397,16 @@ def sidebar_identity(user: dict, raw_name: Optional[str]) -> dict:
     return {**user, "display_name": display, "initials": initials.upper(), "av_tone": h % 8}
 
 
-def sender_identity(headers, user: dict) -> tuple:
+def sender_identity(headers, user: dict, display_name: Optional[str] = None) -> tuple:
     """tb_name и имя отправителя для агента.
 
-    С Authentik берём X-Authentik-Username / X-Authentik-Name (имя приходит
-    в latin-1, перекодируем в utf-8). Без заголовков (вход по cookie) — логин
-    из сессии, как в gateway_sigma.
+    Имя: ник из профиля (users.display_name), иначе X-Authentik-Name (приходит
+    в latin-1, перекодируем в utf-8), иначе логин из сессии, как в gateway_sigma.
+    tb_name всегда логин: по нему агент узнаёт пользователя.
     """
     tb_name = headers.get("X-Authentik-Username") or user.get("username")
+    if display_name:
+        return tb_name, display_name
     raw = headers.get("X-Authentik-Name")
     name = ""
     if raw:
@@ -1153,7 +1157,8 @@ async def send_message(request: Request):
             data["loop_tick"] = False
 
     data["user_id"] = user["user_id"]
-    data["tb_name"], data["username"] = sender_identity(request.headers, user)
+    data["tb_name"], data["username"] = sender_identity(
+        request.headers, user, await _display_name_gw.get_display_name(user))
     # Режим запроса: agent (полный агент с тулами) | model (MauDel — модель без тулов)
     data["type_query"] = "model" if str(data.pop("type_query", "agent")).lower() == "model" else "agent"
     data.pop("type_agent", None)
@@ -2460,6 +2465,11 @@ _secrets_gw.bind(get_client=lambda: app.state.http_client,
                  auth_url=SERVICES['auth']['url'], get_user=get_current_user,
                  chats_url=SERVICES['chats']['url'])
 app.include_router(_secrets_gw.router)
+
+# ── НИК В ПРОФИЛЕ (gw_shared/display_name_gw.py): профиль → auth_service /profile/display-name/* ──
+_display_name_gw.bind(get_client=lambda: app.state.http_client,
+                      auth_url=SERVICES['auth']['url'], get_user=get_current_user)
+app.include_router(_display_name_gw.router)
 
 # ── СМЕНА ПАРОЛЯ (gw_shared/password_gw.py): профиль → auth_service /profile/password/* ──
 from gw_shared import password_gw as _password_gw

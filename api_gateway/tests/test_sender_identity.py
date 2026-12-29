@@ -29,3 +29,14 @@ def test_send_message_has_no_raw_header_encode():
     import inspect
     src = inspect.getsource(gw.send_message)
     assert 'get("X-Authentik-Name").encode' not in src
+
+
+def test_display_name_wins_over_authentik_name():
+    raw = "Павел Солдаткин".encode("utf-8").decode("latin-1")
+    h = {"X-Authentik-Username": "pisoldatkin-2149725", "X-Authentik-Name": raw}
+    assert gw.sender_identity(h, {"username": "x"}, "Паша") == ("pisoldatkin-2149725", "Паша")
+
+
+def test_empty_display_name_keeps_old_order():
+    assert gw.sender_identity({}, {"username": "ivanov-1"}, None) == ("ivanov-1", "ivanov-1")
+    assert gw.sender_identity({}, {"username": "ivanov-1"}, "") == ("ivanov-1", "ivanov-1")

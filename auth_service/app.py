@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from users_tables import DataBaseUser
 import user_secrets
+import display_name as _display_name
 from config import SECRET_KEY, ALGORITHM, REDIS_URL
 import json
 from datetime import datetime, timedelta, timezone
@@ -445,6 +446,35 @@ async def privileges_check(request: Request):
     if type(user_id) is not int or user_id <= 0:
         raise HTTPException(status_code=400, detail="positive integer user_id required")
     return {"privileged": await db.is_privileged_user(user_id)}
+
+
+@app.post("/profile/display-name/get")
+async def display_name_get(request: Request):
+    """Внутренний маршрут: user_id даёт gateway из своей сессии."""
+    try:
+        data = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    user_id = _pwd_user_id(data)
+    return {"display_name": await db.get_display_name(user_id)}
+
+
+@app.post("/profile/display-name/set")
+async def display_name_set(request: Request):
+    """Ставит ник (users.display_name); пустая строка или null сбрасывает его."""
+    try:
+        data = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    user_id = _pwd_user_id(data)
+    try:
+        return await db.set_display_name(user_id, data.get("display_name"))
+    except _display_name.DisplayNameError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except LookupError as e:
+        if str(e) == "taken":
+            raise HTTPException(status_code=409, detail="Этот ник уже занят")
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
 
 
 @app.post("/profile/preferences/get")

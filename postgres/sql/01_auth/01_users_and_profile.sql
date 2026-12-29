@@ -9,10 +9,14 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(255) NOT NULL,
     source        VARCHAR(20) DEFAULT 'catchPM',
     is_guest      BOOLEAN DEFAULT FALSE,
-    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    -- ник из профиля; NULL = показываем username (auth_service/display_name.py)
+    display_name  VARCHAR(32)
 );
 
 CREATE INDEX IF NOT EXISTS ix_users_username ON users(username);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_display_name_lower
+    ON users (lower(display_name)) WHERE display_name IS NOT NULL;
 
 -- Каталог обновлений приложения (What's New)
 CREATE TABLE IF NOT EXISTS app_updates (

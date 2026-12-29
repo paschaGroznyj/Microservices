@@ -250,3 +250,28 @@ def test_non_whitelisted_sequences_rejected_before_bus(bind_gw, mocker, emoji):
     ]})
     assert response.status_code == 422
     enqueue.assert_not_awaited()
+
+
+# ---------- ник автора ----------
+
+def test_group_send_uses_display_name(bind_gw, mocker):
+    client, http_mock, _ = bind_gw
+    gw._get_display_name = mocker.AsyncMock(return_value="Чувачок")
+    try:
+        http_mock.post.return_value = _resp(mocker, {"ok": True, "id": 1})
+        client.post("/api/group/room1/send", json={"message": "hi"},
+                    headers={"X-Authentik-Name": "Павел Солдаткин".encode("utf-8")})
+        assert http_mock.post.call_args.kwargs["json"]["username"] == "Чувачок"
+    finally:
+        gw._get_display_name = None
+
+
+def test_group_send_without_nick_falls_back(bind_gw, mocker):
+    client, http_mock, _ = bind_gw
+    gw._get_display_name = mocker.AsyncMock(side_effect=RuntimeError("auth down"))
+    try:
+        http_mock.post.return_value = _resp(mocker, {"ok": True, "id": 1})
+        client.post("/api/group/room1/send", json={"message": "hi"})
+        assert http_mock.post.call_args.kwargs["json"]["username"] == "pavel"
+    finally:
+        gw._get_display_name = None

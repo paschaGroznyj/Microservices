@@ -498,7 +498,8 @@
                     <div class="avatar-lg" id="modal-avatar">A<div class="avatar-badge"></div></div>
                     <div class="hero-info">
                         <div class="hero-name sk-txt" id="modal-name" style="--i:1">Имя Фамилия</div>
-                        <div class="hero-username sk-txt" id="modal-username" style="--i:2">username</div>
+                        <div class="hero-username sk-txt" id="modal-username-row" style="--i:2"><span class="hu-val" id="modal-username">username</span><button type="button" class="hu-edit" id="modal-nick-edit" aria-label="Изменить ник" title="Изменить ник" hidden></button></div>
+                        <div class="hu-err" id="modal-nick-err" role="alert" hidden></div>
                         <div class="hero-meta">
                             <span class="joined-badge sk-txt" id="modal-joined" style="--i:3">с янв 2024</span>
                             <span class="pp-chip pp-req" id="modal-requests"></span>
@@ -766,6 +767,7 @@
 <script src="/static/js/mobile.js"></script>
 <script src="/static/js/mode_modal_info.js"></script>
 <script src="/static/js/userLevel.js"></script>
+<script src="/static/js/profile-nick.js"></script>
 <script src="/static/js/profileModal.js"></script>
 <script src="/static/js/user-secrets.js"></script>
 <script src="/static/js/user-password.js"></script>

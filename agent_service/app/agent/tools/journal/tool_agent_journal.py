@@ -60,7 +60,8 @@ def make_journal_tool(agent, chat_id: str, user_id: int):
         Arguments:
             action: "insert" is a new entry.
                     "update" — change an existing entry: by entry_id or by the replace substring;
-                               replace part of the text and/or set new priority / expires_at
+                               replace part of the text, rewrite the whole text (entry_id +
+                               content without replace) and/or set new priority / expires_at
                     "archive"   — move an entry to the archive by its id
                                   (entry_id + archive_summary required)
                     "unarchive" — return an archived entry to the active context
@@ -80,7 +81,8 @@ def make_journal_tool(agent, chat_id: str, user_id: int):
                 summary         — a concise summary (usually not created by you directly;
                                   at most 2 active summaries are kept, older ones go to the archive)
             content: the text of the entry (for insert/update — what to write),
-                     MANDATORY for insert and for update with replace
+                     MANDATORY for insert and for update with replace.
+                     update with entry_id and without replace: content REPLACES the whole text
             replace: update ONLY — the substring we are looking for in an existing record
                      (something that needs to be found and replaced). Not used for insert.
             priority: 1–5, 1 is the highest. For insert, default is 3. 0 — leave unchanged.
@@ -99,6 +101,9 @@ def make_journal_tool(agent, chat_id: str, user_id: int):
             Refine an existing record:
                 action="update", entry_type="user_preference",
                 replace="short answers", content="detailed answers with examples"
+
+            Rewrite the whole text of an entry by its id:
+                action="update", entry_id=157, content="New full text of the entry"
 
             Raise the priority:
                 action="update", entry_id=157, priority=1

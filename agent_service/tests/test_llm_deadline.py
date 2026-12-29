@@ -69,7 +69,9 @@ def test_local_http_deadline(monkeypatch, provider, mode):
         server = await asyncio.start_server(handler, '127.0.0.1', 0)
         port = server.sockets[0].getsockname()[1]
         model = build_llm_from_spec(ModelSpec(tag='local', model='local',provider=provider,base_url=f'http://127.0.0.1:{port}/v1',reasoning={}), api_key='local-test-key')
-        model.streaming = mode.endswith('_invoke')
+        # langchain-core 1.x: явный streaming=False отключает и astream, поэтому ставим только True
+        if mode.endswith('_invoke'):
+            model.streaming = True
         assert model.max_retries == 0
         assert model.llm_request_timeout_seconds == .35
         # Same bound interface used by subagents.

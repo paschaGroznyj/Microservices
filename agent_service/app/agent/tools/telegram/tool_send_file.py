@@ -16,7 +16,7 @@ from typing import List, Optional
 import httpx
 from app.agent.common.sandbox_auth import sandbox_headers
 
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 from agent.media import attachments
 from agent.core import generated_images as gen_store

@@ -31,7 +31,7 @@ import time
 import uuid
 
 import httpx
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 from agent.media import attachments
 

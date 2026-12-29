@@ -15,7 +15,7 @@ import uuid
 
 import httpx
 from app.agent.common.sandbox_auth import sandbox_headers
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 log = logging.getLogger(__name__)
 

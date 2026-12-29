@@ -1,4 +1,4 @@
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 
 def make_manage_skills_tool(agent, user_id: int):

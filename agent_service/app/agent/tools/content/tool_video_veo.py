@@ -14,7 +14,7 @@ generate_veo_video: видео Google Veo 3.1 через RouterAPI (платно
 Тул пока выключен: в core/settings.py он закомментирован в media_gen.
 """
 
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 from . import _video_common as vc
 

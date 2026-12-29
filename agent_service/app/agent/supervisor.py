@@ -29,7 +29,7 @@ import json
 import logging
 import re
 
-from langchain.schema import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.messages import ToolMessage
 
 from .prompts.supervisor_prompt import (

@@ -27,7 +27,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import List, Optional
 
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 from agent.media import attachments
 

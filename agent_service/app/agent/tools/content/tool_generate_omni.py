@@ -29,7 +29,7 @@ import asyncio
 import re
 
 import httpx
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 from ...core.user_secrets import resolve_router_api_key
 from ...core.agent_provider import get_router_api_config

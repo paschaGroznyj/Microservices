@@ -9,7 +9,7 @@ tools/filesystem/tool_edit_sandbox.py
 import logging
 import os
 
-from langchain.tools import tool
+from langchain_core.tools import tool
 from agent.tools.filesystem.tool_write_sandbox import _valid_sandbox_path, SANDBOX_ROOT
 
 log = logging.getLogger(__name__)

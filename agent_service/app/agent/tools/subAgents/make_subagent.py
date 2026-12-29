@@ -74,8 +74,8 @@ import json
 import logging
 from typing import Any
 
-from langchain.tools import tool
-from langchain.schema import HumanMessage, SystemMessage, AIMessage
+from langchain_core.tools import tool
+from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from langchain_core.messages import ToolMessage
 from agent.common.tool_output import clip_text, fit_result
 

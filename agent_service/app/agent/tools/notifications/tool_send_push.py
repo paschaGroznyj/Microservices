@@ -7,7 +7,7 @@ request-контексту (не по аргументам), поверх фил
 import logging
 
 import httpx
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 log = logging.getLogger(__name__)
 

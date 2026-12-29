@@ -26,8 +26,8 @@ import logging
 import asyncio
 import mimetypes
 
-from langchain.tools import tool
-from langchain.schema import HumanMessage
+from langchain_core.tools import tool
+from langchain_core.messages import HumanMessage
 
 from agent.media import attachments
 from agent.core import generated_images as gen_store

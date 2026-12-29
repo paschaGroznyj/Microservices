@@ -3,7 +3,7 @@ import asyncio
 import logging
 import httpx
 from typing import List, Optional
-from langchain.tools import tool
+from langchain_core.tools import tool
 from agent.core.config import SEARXNG_BASE_URL
 
 log = logging.getLogger("searxng_tool")

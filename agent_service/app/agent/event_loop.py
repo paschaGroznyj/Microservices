@@ -17,10 +17,10 @@ from app.agent.common.context_limits import context_payload
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Any, List, Optional
-from langchain.schema import HumanMessage, AIMessage, SystemMessage
-from langchain.tools import tool
+from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+from langchain_core.tools import tool
 from langchain_core.messages import BaseMessage
-from langchain.memory import ConversationBufferWindowMemory
+from langchain_core.chat_history import InMemoryChatMessageHistory
 from langchain_core.messages import ToolMessage, trim_messages
 from langchain_core.messages.utils import count_tokens_approximately
 
@@ -1031,7 +1031,7 @@ class HarnessAgent:
         )
         self.services = {"parsers": {"url": f"http://parsers_service:{PORT_PARSERS_SERVICE}",}}
         # Память: последние 10 сообщений (5 пар human/ai)
-        self._memories: Dict[str, ConversationBufferWindowMemory] = {}
+        self._memories: Dict[str, InMemoryChatMessageHistory] = {}
         self._memory_loaded: Dict[str, bool] = {}
 
         self._http_client: Optional[httpx.AsyncClient] = None
@@ -1131,16 +1131,12 @@ class HarnessAgent:
     # Память per-user
     # ------------------------------------------------------------------
 
-    async def _get_memory(self, chat_id: str, limit: int = 10) -> ConversationBufferWindowMemory:
+    async def _get_memory(self, chat_id: str, limit: int = 10) -> InMemoryChatMessageHistory:
         """Получить память для пользователя (с автозагрузкой из БД)"""
         key = f"{chat_id}"
         
         if key not in self._memories:
-            self._memories[key] = ConversationBufferWindowMemory(
-                k=10,
-                return_messages=True,
-                memory_key="history",
-            )
+            self._memories[key] = InMemoryChatMessageHistory()
             self._memory_loaded[key] = False
         
         # Загружаем историю из БД при первом обращении
@@ -1149,7 +1145,7 @@ class HarnessAgent:
             
             # Заполняем память
             for msg in messages:
-                self._memories[key].chat_memory.messages.append(msg)
+                self._memories[key].messages.append(msg)
             
             self._memory_loaded[key] = True
             logger.info(f"✅ Память инициализирована для {key} ({len(messages)} сообщений)")
@@ -1164,9 +1160,9 @@ class HarnessAgent:
 
     async def _save_turn(self, chat_id, human_text: str, ai_text: str, tool_trace: list[str] | None = None) -> None:
         mem = await self._get_memory(chat_id)
-        mem.chat_memory.add_user_message(human_text)
+        mem.add_user_message(human_text)
 
-        mem.chat_memory.add_ai_message(ai_text)
+        mem.add_ai_message(ai_text)
 
 
     # ------------------------------------------------------------------

@@ -23,7 +23,7 @@
 
 import logging
 
-from langchain.schema import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from .prompts.title_prompt import TITLE_SYSTEM_PROMPT, TITLE_USER_TEMPLATE
 

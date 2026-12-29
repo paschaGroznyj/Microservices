@@ -8,7 +8,7 @@ import logging
 import os
 import time
 
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 log = logging.getLogger(__name__)
 

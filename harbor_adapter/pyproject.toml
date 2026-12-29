@@ -1,0 +1,14 @@
+[project]
+name = "augent-harbor"
+version = "0.1.0"
+description = "Harbor adapter: runs AuGent (agent_service) on Harbor tasks"
+requires-python = ">=3.12"
+# harbor ставится отдельно (pip install harbor / uv tool), здесь только то, что импортируем сами
+dependencies = ["httpx>=0.27", "fastapi>=0.110", "uvicorn>=0.30"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["augent_harbor"]

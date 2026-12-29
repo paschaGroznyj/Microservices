@@ -116,6 +116,8 @@ services:
       ADMINS_INFO: ${ADMINS_INFO}
       AGENT_POOL_PASSWORD: ${AGENT_POOL_PASSWORD}
       SANDBOX_SERVICE_URL: ${SANDBOX_SERVICE_URL}
+      # Eval API для бенчмарков (Harbor): пусто = /eval/* выключены (404)
+      EVAL_API_TOKEN: ${EVAL_API_TOKEN:-}
       SANDBOX_API_TOKEN: ${SANDBOX_API_TOKEN:-}
       # Plugins / Device Bridge internal API (same secret as gateway).
       DEVICE_BRIDGE_URL: ${DEVICE_BRIDGE_URL:-http://gateway:7000}

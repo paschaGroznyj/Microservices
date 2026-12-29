@@ -47,6 +47,8 @@ from api.memory_api import memory_router, set_db as _set_memory_db
 from agent.common.trace_budget import refine_tool_trace
 from agent.common.tg_files import tg_file_payload, strip_inline_files, FILE_DROPPED_NOTE
 from api.steps_api import steps_router
+from api.eval_api import eval_router, set_manager as _set_eval_manager
+from agent.eval.runner import EvalRunManager
 
 
 from agent.core.observability import configure_logging, log_event, request_logged, fingerprint
@@ -932,6 +934,8 @@ async def lifespan(app: FastAPI):
     scripts_cleaner_task = asyncio.create_task(
         sandbox_scripts_cleaner.start_scripts_cleaner(db.list_code_library_paths))
     agent = HarnessAgent(database=db)
+    # Eval API (бенчмарки): прогоны берут модели из этого же HarnessAgent
+    _set_eval_manager(EvalRunManager(lambda: agent))
     llmodel = LLModel(agent)
     connect_service_routers(agent, db)
     # недоступность моделей: после рестарта продолжить наблюдение за открытыми инцидентами
@@ -1168,7 +1172,7 @@ async def tg_transcribe(req: TgTranscribeRequest) -> TgTranscribeResponse:
 
 
 
-routers = [tg_router, web_router, memory_router, steps_router]
+routers = [tg_router, web_router, memory_router, steps_router, eval_router]
 
 for rout in routers:
     app.include_router(rout)

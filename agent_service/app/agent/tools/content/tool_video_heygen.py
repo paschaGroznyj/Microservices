@@ -17,7 +17,7 @@ generate_heygen_video: видео HeyGen через RouterAPI (платно, л�
 
 import os
 
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 from . import _video_common as vc
 

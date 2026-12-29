@@ -34,7 +34,7 @@ import logging
 import mimetypes
 
 import httpx
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 from ...core.agent_provider import get_image_gen_config
 from ...core import generated_images as gen_store

@@ -14,7 +14,7 @@ import logging
 from typing import Optional
 
 import httpx
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 log = logging.getLogger(__name__)
 

@@ -18,7 +18,7 @@ import json
 import logging
 import re
 
-from langchain.schema import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from .prompts.judge_prompt import JUDGE_SYSTEM_PROMPT, JUDGE_USER_TEMPLATE
 

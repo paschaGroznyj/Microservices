@@ -29,7 +29,7 @@ from fastapi.responses import StreamingResponse
 from agent.event_loop import HarnessAgent
 from agent.not_loop import LLModel
 from agent.core.llm_key_gate import check_llm_key
-from langchain.schema import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from agent.core.config import (KAFKA_BROKER, PORT_PM_AGENT, 
 PORT_PARSERS_SERVICE, PORT_GATEWAY_PORT,
 TG_BOT_PUSH_URL, TRANSCRIBE_PROVIDER)

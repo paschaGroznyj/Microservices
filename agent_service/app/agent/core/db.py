@@ -845,7 +845,7 @@ class AgentDB:
                 dialog_text = "\n".join(dialog_lines)
 
                 # Прямой вызов LLM — без агентного цикла
-                from langchain.schema import SystemMessage, HumanMessage
+                from langchain_core.messages import SystemMessage, HumanMessage
                 response = llm.invoke([
                     SystemMessage(content=(
                         "Ты — ассистент. Прочитай диалог между пользователем и агентом. "

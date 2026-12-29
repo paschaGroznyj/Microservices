@@ -289,6 +289,9 @@ def build_llm_from_spec(spec: ModelSpec, api_key: str | None = None, reasoning_l
         max_retries=0,
         # без stream_usage astream не присылает usage -> в логах [tokens] нули
         stream_usage=True,
+        # langchain-openai 1.x оборачивает стрим своим stream_chunk_timeout; таймаут
+        # простоя уже держит AsyncLLMDeadlineMixin, второй слой мешает закрыть соединение
+        stream_chunk_timeout=None,
         model_kwargs=model_kwargs,
         **openai_kwargs,
     )

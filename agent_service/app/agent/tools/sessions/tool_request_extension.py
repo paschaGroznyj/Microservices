@@ -2,7 +2,7 @@
 tools/session/tool_request_extension.py
 """
 
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 
 def make_extension_tool(loop_state: dict):

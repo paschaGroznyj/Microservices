@@ -10,7 +10,7 @@ tools/session/tool_session_point.py
 """
 
 import logging
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 log = logging.getLogger(__name__)
 

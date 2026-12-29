@@ -14,7 +14,7 @@ import logging
 import os
 import subprocess
 
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 log = logging.getLogger(__name__)
 

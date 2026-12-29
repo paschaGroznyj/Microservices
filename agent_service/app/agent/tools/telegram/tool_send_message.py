@@ -8,7 +8,7 @@ import base64
 import httpx
 from agent.core.config import TG_BOT_PUSH_URL
 
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 log = logging.getLogger(__name__)
 

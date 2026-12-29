@@ -41,7 +41,7 @@ tool-результатов (_summarize_tool_call на уровне модуля
 """
 import logging
 
-from langchain.schema import SystemMessage, HumanMessage
+from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_core.messages import ToolMessage
 
 from .common.tool_output import clip_text, coerce_tool_result, fit_result

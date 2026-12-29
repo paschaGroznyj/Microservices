@@ -31,7 +31,7 @@ from urllib.parse import quote
 from typing import Optional
 
 import httpx
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 logger = logging.getLogger(__name__)
 

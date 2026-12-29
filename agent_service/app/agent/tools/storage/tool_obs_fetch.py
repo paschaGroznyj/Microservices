@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
 from app.agent.common.sandbox_auth import sandbox_headers
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 from ...core import obs_file_storage as obs
 

@@ -117,7 +117,7 @@ def test_cache_control_survives_langchain_anthropic_formatting():
         SystemMessage(content="STATIC"), SystemMessage(content="DYN"),
         HumanMessage(content=[{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]),
     ])
-    system, formatted = _format_messages(msgs)
+    system, formatted = _format_messages(msgs, model="claude-test")
     assert system[0] == {"type": "text", "text": "STATIC", "cache_control": CC}
     assert "cache_control" not in system[1]
     assert formatted[-1]["content"][-1]["cache_control"] == CC

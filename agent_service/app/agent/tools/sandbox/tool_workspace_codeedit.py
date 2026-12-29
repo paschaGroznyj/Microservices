@@ -2,7 +2,7 @@
 import os
 import httpx
 from app.agent.common.sandbox_auth import sandbox_headers
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 SANDBOX_URL = os.environ.get("SANDBOX_SERVICE_URL", "http://agent_sandbox:8005")
 

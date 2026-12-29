@@ -12,7 +12,7 @@ tools/graph/tool_knowledge_graph.py
 
 import logging
 import json
-from langchain.tools import tool
+from langchain_core.tools import tool
 
 log = logging.getLogger(__name__)
 

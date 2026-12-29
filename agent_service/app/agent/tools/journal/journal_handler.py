@@ -83,6 +83,7 @@ async def handle_journal_operation(
                       priority 1–5 (по умолчанию 3), expires_at — срок для разовых записей.
         "update"    — по entry_id или по подстроке replace (в пределах entry_type):
                       замена replace→content и/или новые priority / expires_at.
+                      С entry_id и без replace content целиком перезаписывает текст записи.
         "archive"   — свернуть запись в архив по entry_id (+ archive_summary).
         "unarchive" — вернуть запись из архива по entry_id.
         "expire"    — пометить запись истёкшей по entry_id (мягкое удаление).
@@ -149,8 +150,9 @@ async def handle_journal_operation(
                 return {"ok": False, "error": "Для update нужен entry_id или replace (подстрока, по которой ищем запись)"}
         if replace and (not content or not content.strip()):
             return {"ok": False, "error": "content не может быть пустым: это текст, которым заменяется replace"}
-        if not replace and prio is None and expiry is None:
-            return {"ok": False, "error": "Нечего обновлять: укажите replace+content, priority или expires_at"}
+        rewrite = entry_id is not None and not replace and bool(content and content.strip())
+        if not replace and not rewrite and prio is None and expiry is None:
+            return {"ok": False, "error": "Нечего обновлять: укажите content (с entry_id — полная перезапись), replace+content, priority или expires_at"}
         if expiry is not None and expiry is not False and expiry <= datetime.now(timezone.utc):
             return {"ok": False, "error": f"expires_at уже прошло ({_fmt_local(expiry, tz)}); для снятия записи используйте action=\"expire\""}
         return await _do_update(db, chat_id, entry_type, content, replace, entry_id, prio, expiry, tz)
@@ -221,7 +223,12 @@ async def _do_update(db, chat_id: str, entry_type: str, content: str, replace: s
         if not row:
             return {"ok": False, "error": f"Не найдена запись с подстрокой '{replace}' под chat_id={chat_id}, entry_type={entry_type}"}
 
-    new_content = row["content"].replace(replace, content) if replace else row["content"]
+    if replace:
+        new_content = row["content"].replace(replace, content)
+    elif entry_id is not None and content and content.strip():
+        new_content = content  # полная перезапись текста по entry_id
+    else:
+        new_content = row["content"]  # обновляются только priority / expires_at
     clear_expiry = expiry is False
     new_expiry = None if clear_expiry else expiry
 
@@ -238,6 +245,8 @@ async def _do_update(db, chat_id: str, entry_type: str, content: str, replace: s
     """, new_content, priority, new_expiry, clear_expiry, row["id"])
 
     result = {"ok": True, "action": "update", "id": row["id"]}
+    if new_content != row["content"]:
+        result["content_updated"] = True
     if priority is not None:
         result["priority"] = priority
     if clear_expiry:

@@ -69,11 +69,12 @@
 @keyframes plPulse{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){.pl-dot.is-wait{animation:none}}
 
-/* блок загрузки */
+/* блок загрузки: Windows и macOS — два ряда одной карточки */
+.pl-c__row+.pl-c__row{border-top:1px solid var(--border-light)}
 .pl-c__main{display:flex;align-items:center;gap:14px;padding:16px 14px}
 .pl-c__info{flex:1;min-width:0}
 .pl-c__title{font-size:.95rem;font-weight:600}
-.pl-c__btn{height:38px;padding:0 16px;border-radius:9px;font-weight:500}
+.pl-c__btn{height:38px;width:210px;flex-shrink:0;padding:0 16px;border-radius:9px;font-weight:500}
 .pl-c{overflow:visible;position:relative}
 /* ⓘ «О файле»: всплывашка под карточкой, кнопку «Скачать» не закрывает */
 .pl-c__title{display:flex;align-items:center;gap:6px}
@@ -81,7 +82,7 @@
 .pl-info__btn{font:inherit;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border:0;background:none;padding:0;color:var(--text-secondary);cursor:pointer;border-radius:50%;transition:color var(--transition)}
 .pl-info__btn:hover,.pl-info__btn.is-open{color:var(--text-primary)}
 .pl-info__btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.pl-info__pop{position:absolute;z-index:30;top:calc(100% + 6px);left:80px;width:320px;box-sizing:border-box;padding:12px;border-radius:10px;background:var(--surface);border:1px solid var(--border);box-shadow:0 8px 28px rgba(0,0,0,.14);display:flex;flex-direction:column;gap:8px;font-size:.8rem;font-weight:400;color:var(--text-secondary);text-align:left;cursor:default}
+.pl-info__pop{position:fixed;z-index:60;top:0;left:0;width:320px;max-width:calc(100vw - 16px);box-sizing:border-box;padding:12px;border-radius:10px;background:var(--surface);border:1px solid var(--border);box-shadow:0 8px 28px rgba(0,0,0,.14);display:flex;flex-direction:column;gap:8px;font-size:.8rem;font-weight:400;color:var(--text-secondary);text-align:left;cursor:default}
 .pl-info__pop[hidden]{display:none}
 .pl-info__pop p{margin:0;line-height:1.45}
 [data-theme="dark"] .pl-info__pop{background:var(--surface3);border-color:color-mix(in srgb,var(--text-muted) 70%,var(--border));box-shadow:0 10px 32px rgba(0,0,0,.6)}
@@ -139,13 +140,36 @@
 .plm-dl{display:flex;align-items:center;gap:6px;margin-top:2px;padding-left:30px;font-size:.8rem;color:var(--text-secondary)}
 .plm-dl .pl-link{display:inline-flex;align-items:center;gap:4px;font-weight:500}
 
+/* macOS: одна кнопка размера Windows и выбор архитектуры */
+.pl-os--macos.pl-os--big{color:var(--text-primary);background:var(--surface2)}
+.pl-c__action{position:relative;width:210px;flex-shrink:0}
+.pl-c__action .pl-c__btn{width:100%}
+.pl-c__chev{flex-shrink:0}
+.pl-c__menu{position:absolute;right:0;top:calc(100% + 6px);min-width:268px;padding:5px;border:1px solid var(--border);border-radius:12px;background:var(--surface);box-shadow:0 10px 28px rgba(0,0,0,.18);z-index:35;box-sizing:border-box}
+.pl-c__menu[hidden]{display:none}
+.pl-c__menu.is-up{top:auto;bottom:calc(100% + 6px)}
+.pl-c__option{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 11px;border-radius:8px;color:var(--text-primary);text-decoration:none;font-size:.8125rem}
+.pl-c__option:hover,.pl-c__option:focus-visible{background:var(--surface2);outline:none}
+.pl-c__option:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}
+.pl-c__option-info{display:flex;flex-direction:column;gap:4px;min-width:0}
+.pl-c__option-title{font-weight:500}
+.pl-c__option-meta{font-size:.72rem;color:var(--text-secondary)}
+.pl-info__pop .pl-info__file{font-weight:500;margin:0 0 4px}
+.pl-info__pop .pl-det__sha + .pl-info__file{margin-top:12px}
+.pl-c__action--compact{width:auto;max-width:100%}
+.pl-c__action--compact .pl-c__btn{width:auto;height:34px;font-size:.78rem;padding:0 12px}
+.plm-dl:has(.pl-c__action--compact){padding-left:30px;overflow:visible}
+[data-theme="dark"] .pl-c__menu{background:var(--surface3);box-shadow:0 10px 28px rgba(0,0,0,.5)}
+
 @media (max-width:600px){
   .pl-wrap{padding:70px 16px 32px}
   .pl-glink--hover{opacity:1}
   .pl-c__main{flex-wrap:wrap}
   .pl-c__btn{width:100%}
+  .pl-c__action{width:100%}
+  .pl-c__menu{width:100%;min-width:0}
+  .pl-c__action--compact{width:auto}
   .pl-c__main .pl-os--big{width:44px;height:44px;padding:11px}
-  .pl-info__pop{left:14px;right:14px;width:auto}
   .pl-info__btn{width:32px;height:32px;margin:-6px -6px -6px -4px}
   /* окно подключения: шторка снизу */
   .pl-modal{padding:0;align-items:flex-end}

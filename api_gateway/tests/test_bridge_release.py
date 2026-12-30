@@ -75,9 +75,16 @@ def run(coro):
 
 @pytest.fixture(autouse=True)
 def _reset():
-    br._local['entry'] = None
+    br._local.clear()
     yield
-    br._local['entry'] = None
+    br._local.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_preview(monkeypatch):
+    """Старые тесты считают запросы к GitHub: preview-тег по умолчанию выключен."""
+    monkeypatch.setenv('BRIDGE_MACOS_PREVIEW_TAG', '')
+    monkeypatch.delenv('BRIDGE_MACOS_PREVIEW_VERSION', raising=False)
 
 
 @pytest.mark.parametrize('cur,new,exp', [

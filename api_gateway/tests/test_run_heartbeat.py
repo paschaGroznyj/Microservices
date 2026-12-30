@@ -95,3 +95,28 @@ def test_sigma_route_is_lease_only():
         assert await ns['bot_stream'](SimpleNamespace(chat_id='c',request_id='r')) == {'ok':True}
         hb.assert_awaited_once_with('c','r')
     asyncio.run(scenario())
+
+
+def test_bot_lease_route():
+    # /internal/bot_lease: only renews the lease, never broadcasts to the chat.
+    src = Path(run_status.__file__).with_name('app.py').read_text()
+    tree = ast.parse(src)
+    funcs = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'bot_lease']
+    assert len(funcs) == 1
+    for node in funcs:
+        node.decorator_list = []; node.returns = None
+        for arg in node.args.args: arg.annotation = None
+    import types
+    from fastapi import HTTPException
+    async def scenario():
+        heartbeat = AsyncMock(return_value=True); broadcast = AsyncMock()
+        ns = {'pending_requests': {'r': 'c'}, 'run_status': types.SimpleNamespace(heartbeat=heartbeat),
+              'broadcast': broadcast, 'HTTPException': HTTPException}
+        exec(compile(ast.Module(body=funcs, type_ignores=[]), '<bot_lease>', 'exec'), ns)
+        assert (await ns['bot_lease'](types.SimpleNamespace(request_id='r', chat_id=None)))['renewed']
+        await ns['bot_lease'](types.SimpleNamespace(request_id='gone', chat_id='c2'))
+        assert [c.args for c in heartbeat.await_args_list] == [('c', 'r'), ('c2', 'gone')]
+        broadcast.assert_not_awaited()
+        with pytest.raises(HTTPException):
+            await ns['bot_lease'](types.SimpleNamespace(request_id='gone', chat_id=None))
+    asyncio.run(scenario())

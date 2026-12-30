@@ -207,6 +207,8 @@ from .common.trace_budget import CONTENT_MARK, attach_traces, compress_trace, co
 
 GATEWAY_URL = f"http://api_gateway:{PORT_GATEWAY_PORT}"
 GATEWAY_SIGMA_URL = f"http://api_gateway_sigma:{PORT_GATEWAY_SIGMA_PORT}"
+# Пульс аренды agent:running во время инструментов; должен быть заметно меньше AGENT_RUN_TTL.
+TOOL_LEASE_PULSE_SECONDS = float(os.getenv("TOOL_LEASE_PULSE_SECONDS", "60"))
 
 # Redis-канал для стриминга чанков на sigma-гейтвей (у sigma нет WS, стрим льётся через pub/sub).
 REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
@@ -1845,6 +1847,33 @@ class HarnessAgent:
             return GATEWAY_SIGMA_URL
         return GATEWAY_URL
 
+    async def _lease_pulse(self, request_id: str, interval: float | None = None) -> None:
+        """Продлевать agent:running, пока идут инструменты.
+
+        Во время asyncio.gather инструментов стрима нет, POST в bot_stream/bot_status
+        не уходят, и аренда (AGENT_RUN_TTL=900) сгорала на тулзе длиннее 15 минут.
+        После этого heartbeat() ключ уже не возвращал, и кнопка отправки пропадала.
+        Задача живёт только на время gather и отменяется в finally."""
+        target = (self._ctx_get("gateway_target", None) or getattr(self, "_gateway_target", "main") or "main").lower()
+        if target not in ("main", "sigma") or not request_id:
+            return
+        ctx = self._request_ctx.get()
+        chat_id = ctx.get("chat_id") if isinstance(ctx, dict) else None
+        body = {"request_id": str(request_id)}
+        if chat_id is not None:
+            body["chat_id"] = str(chat_id)
+        elif target == "sigma":
+            return  # sigma резолвит ход только по chat_id
+        url = f"{self._resolve_gateway_url()}/internal/bot_lease"
+        period = interval if interval is not None else TOOL_LEASE_PULSE_SECONDS
+        while True:
+            await asyncio.sleep(period)
+            try:
+                client = await self._get_http_client()
+                await client.post(url, json=body, timeout=5)
+            except Exception as e:
+                logger.debug("[lease] pulse failed: %s", e)
+
     async def _send_status(self, status: str, request_id: str) -> None:
         if not request_id:
             return
@@ -2921,10 +2950,14 @@ class HarnessAgent:
                             tool_timing[k] = (int((t - run_t0) * 1000), int((time.monotonic() - t) * 1000))
 
                     _inflight.update(calls=tool_calls, timing=tool_timing, step=agent_steps)
-                    tool_results = await asyncio.gather(
-                        *[_timed(k, tc) for k, tc in enumerate(tool_calls)],
-                        return_exceptions=True,
-                    )
+                    _pulse = asyncio.create_task(self._lease_pulse(request_id))
+                    try:
+                        tool_results = await asyncio.gather(
+                            *[_timed(k, tc) for k, tc in enumerate(tool_calls)],
+                            return_exceptions=True,
+                        )
+                    finally:
+                        _pulse.cancel()
                     _inflight.clear()
                     # logging.info(f"Результаты тулзов: {tool_results}")
 

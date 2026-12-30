@@ -221,6 +221,12 @@ async def bot_stream(payload: BotActivity):
     return {"ok": True}
 
 
+@app.post("/internal/bot_lease")
+async def bot_lease(payload: BotActivity):
+    """Пульс аренды во время инструментов (см. api_gateway /internal/bot_lease)."""
+    return {"ok": True, "renewed": await run_status.heartbeat(payload.chat_id, payload.request_id)}
+
+
 @app.post("/internal/bot_status")
 async def bot_status(payload: BotStatus):
     """SIGMA no-op: живые статусы агента через push не доставляются.

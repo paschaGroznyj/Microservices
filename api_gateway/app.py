@@ -271,6 +271,23 @@ async def bot_status(payload: BotStatus):
 
     return {"ok": True}
 
+class BotLease(BaseModel):
+    request_id: str
+    chat_id: str | None = None
+
+
+@app.post("/internal/bot_lease")
+async def bot_lease(payload: BotLease):
+    """Продление аренды agent:running без событий в UI.
+
+    agent_service шлёт его раз в минуту, пока выполняются инструменты: стрима в
+    это время нет, и без пульса ключ сгорал бы через AGENT_RUN_TTL. heartbeat()
+    продлевает только живой ключ своего request_id, сгоревший ход не воскресает."""
+    chat_id = pending_requests.get(payload.request_id) or payload.chat_id
+    if not chat_id:
+        raise HTTPException(status_code=404, detail="request_id not found")
+    return {"ok": True, "renewed": await run_status.heartbeat(chat_id, payload.request_id)}
+
 @app.post("/internal/bot_stream")
 async def bot_stream(payload: BotStream):
     """Прямой канал стриминга финального ответа модели (минуя Kafka).

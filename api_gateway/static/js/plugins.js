@@ -6,7 +6,8 @@
   const SS_ID = 'augent.device_id', SS_TOKEN = 'augent.device_token';
   const shared = () => window.__auGentDeviceBridge || (window.__auGentDeviceBridge = {});
   const dev = { list: [], loaded: false, busy: false, showOffline: false, deleting: {}, error: '' };
-  const rel = { data: null, at: 0, loading: null, detOpen: false };
+  const rel = { data: null, at: 0, loading: null, detOpen: '' };
+  let downloadMenu = null;
   let modal = null, pollTimer = null, request = null, failures = 0, ui = null, fillModalDl = null;
   const REFRESH_MS = 3000, RELEASE_TTL_MS = 10 * 60 * 1000;
 
@@ -109,7 +110,7 @@
   const PLATFORM_LABEL = { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' };
   const MOBILE_PLATFORMS = { android: 1, ios: 1 };
   // Платформы, для которых есть сборка клиента в релизе.
-  const BUILT = { windows: 1 };
+  const BUILT = { windows: 1, macos: 1 };
 
   function osIcon(key, cls) {
     const k = OS_SVG[key] ? key : 'windows';
@@ -138,14 +139,28 @@
   /* ── Release ───────────────────────────────────────────────── */
   // Ссылка уже проверена на сервере; здесь страховка от неожиданного ответа.
   const DL_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/download\//;
-  function release() { const r = rel.data; return r && r.available && DL_RE.test(r.download_url || '') ? r : null; }
+  function validRelease(r) {
+    return r && r.available !== false && typeof r.download_url === 'string' && DL_RE.test(r.download_url) ? r : null;
+  }
+  function release() {
+    const r = rel.data;
+    if (!r) return null;
+    return validRelease(r.platforms?.windows) || (r.available ? validRelease(r) : null);
+  }
+  function macReleases() {
+    const m = rel.data?.platforms?.macos;
+    return { arm64: validRelease(m?.arm64), x64: validRelease(m?.x64) };
+  }
+  function hasRelease() {
+    const m = macReleases(); return !!(release() || m.arm64 || m.x64);
+  }
 
   function loadRelease(force) {
     if (rel.loading) return rel.loading;
     if (!force && rel.data && !rel.data.error && Date.now() - rel.at < RELEASE_TTL_MS) return Promise.resolve();
     rel.loading = api('/api/plugins/bridge/latest')
       .then(d => { rel.data = d && typeof d === 'object' ? d : { available: false }; })
-      .catch(() => { if (!release()) rel.data = { available: false, error: true }; })
+      .catch(() => { if (!hasRelease()) rel.data = { available: false, error: true }; })
       .finally(() => { rel.at = Date.now(); rel.loading = null; renderDownload(); renderDevices(); syncModalStatus(); });
     return rel.loading;
   }
@@ -299,65 +314,182 @@
     u.list.replaceChildren(...items);
   }
 
-  // ⓘ «О файле» у заголовка: SHA-256 и подсказка про SmartScreen во всплывашке под карточкой.
-  function fileInfo(r) {
+  // Одна всплывашка «О файле» и одно меню загрузки открыты одновременно.
+  function closeFileInfo() {
+    if (!rel.detOpen) return;
+    const b = document.getElementById(rel.detOpen);
+    if (b) {
+      b.setAttribute('aria-expanded', 'false'); b.classList.remove('is-open');
+      const p = document.getElementById(b.getAttribute('aria-controls')); if (p) p.hidden = true;
+    }
+    rel.detOpen = '';
+  }
+  function closeDownloadMenu(focus) {
+    if (!downloadMenu) return;
+    const { button, menu } = downloadMenu;
+    menu.hidden = true; button.setAttribute('aria-expanded', 'false'); downloadMenu = null;
+    if (focus && button.isConnected) button.focus();
+  }
+  // Всплывашка «О файле» не сдвигает экран: fixed-позиция, место выбирается
+  // по факту — снизу от кнопки, если не влезает, то сверху; по горизонтали
+  // сдвигается, чтобы не выйти за окно.
+  function placeInfoPop(p, b) {
+    const pad = 8, gap = 6, r = b.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    p.style.left = '0px'; p.style.top = '0px';
+    const w = p.offsetWidth, h = p.offsetHeight;
+    let top = r.bottom + gap;
+    if (top + h > vh - pad) {
+      const above = r.top - gap - h;
+      top = above >= pad ? above : Math.max(pad, vh - pad - h);
+    }
+    let left = r.left + r.width / 2 - w / 2;
+    left = Math.min(Math.max(pad, left), Math.max(pad, vw - pad - w));
+    p.style.top = Math.round(top) + 'px';
+    p.style.left = Math.round(left) + 'px';
+  }
+  function repositionInfo() {
+    if (!rel.detOpen) return;
+    const b = document.getElementById(rel.detOpen);
+    const p = b && document.getElementById(b.getAttribute('aria-controls'));
+    if (b && p && !p.hidden) placeInfoPop(p, b);
+  }
+  document.addEventListener('scroll', repositionInfo, true);
+  window.addEventListener('resize', repositionInfo);
+  document.addEventListener('click', e => {
+    if (downloadMenu && !downloadMenu.wrap.contains(e.target)) closeDownloadMenu(false);
+    if (rel.detOpen && !e.target.closest('.pl-info')) closeFileInfo();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (downloadMenu) { e.preventDefault(); e.stopImmediatePropagation(); closeDownloadMenu(true); }
+    else if (rel.detOpen) {
+      const b = document.getElementById(rel.detOpen);
+      closeFileInfo(); b?.focus(); e.preventDefault(); e.stopImmediatePropagation();
+    }
+  }, true);
+
+  function checksum(r, label) {
+    if (typeof r.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(r.sha256)) return null;
+    const row = el('div', 'pl-det__sha');
+    const code = el('code', null, r.sha256.slice(0, 8) + '…' + r.sha256.slice(-4)); code.title = r.sha256;
+    const cp = iconBtn(ICON.copy, 'Скопировать SHA-256' + (label ? ' · ' + label : ''));
+    cp.addEventListener('click', async () => {
+      const ok = await copyText(r.sha256);
+      cp.replaceChildren(svg(ok ? ICON.ok : ICON.copy, 15)); cp.title = ok ? 'Скопировано' : 'Не удалось скопировать';
+      setTimeout(() => { if (cp.isConnected) { cp.replaceChildren(svg(ICON.copy, 15)); cp.title = 'Скопировать SHA-256'; } }, 1800);
+    });
+    row.append(el('span', null, label || 'SHA-256'), code, cp); return row;
+  }
+  function fileInfo(r, platform, variants) {
+    const mac = platform === 'macos';
+    const id = 'plugins-file-details' + (mac ? '-macos' : '');
     const wrap = el('span', 'pl-info');
-    const b = el('button', 'pl-info__btn'); b.type = 'button'; b.id = 'plugins-file-details';
-    b.title = 'О файле'; b.setAttribute('aria-label', 'О файле'); b.setAttribute('aria-controls', 'plugins-file-panel');
+    const b = el('button', 'pl-info__btn'); b.type = 'button'; b.id = id;
+    b.title = 'О файле'; b.setAttribute('aria-label', 'О файле · ' + (mac ? 'macOS' : 'Windows'));
+    const panel = 'plugins-file-panel' + (mac ? '-macos' : ''); b.setAttribute('aria-controls', panel);
     b.append(svg(ICON.info, 15));
-    const p = el('div', 'pl-info__pop'); p.id = 'plugins-file-panel';
-    if (typeof r.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(r.sha256)) {
-      const sha = el('div', 'pl-det__sha');
-      const code = el('code', null, r.sha256.slice(0, 8) + '…' + r.sha256.slice(-4)); code.title = r.sha256;
-      const cp = iconBtn(ICON.copy, 'Скопировать SHA-256');
-      cp.addEventListener('click', async () => {
-        const ok = await copyText(r.sha256);
-        cp.replaceChildren(svg(ok ? ICON.ok : ICON.copy, 15)); cp.title = ok ? 'Скопировано' : 'Не удалось скопировать';
-        setTimeout(() => { if (cp.isConnected) { cp.replaceChildren(svg(ICON.copy, 15)); cp.title = 'Скопировать SHA-256'; } }, 1800);
-      });
-      sha.append(el('span', null, 'SHA-256'), code, cp);
-      p.append(sha);
+    const p = el('div', 'pl-info__pop'); p.id = panel;
+    if (mac) {
+      for (const [key, text] of [['arm64', 'Apple Silicon'], ['x64', 'Intel']]) {
+        const item = variants[key]; if (!item) continue;
+        p.append(el('p', 'pl-info__file', text + ' · v' + item.version + (item.size ? ' · ' + mb(item.size) : '')));
+        const sha = checksum(item, 'SHA-256'); if (sha) p.append(sha);
+      }
+      p.append(el('p', null, 'Распакуйте ZIP и перенесите DeviceBridge.app в «Программы». Сборка пока без подписи Apple Developer ID и notarization: после блокировки разрешите запуск в «Конфиденциальность и безопасность → Всё равно открыть». Для скриншотов разрешите «Запись экрана» и перезапустите клиент.'));
+    } else {
+      const sha = checksum(r); if (sha) p.append(sha);
+      p.append(el('p', null, 'Клиент пока не подписан. Если Windows покажет SmartScreen, нажмите «Подробнее» → «Выполнить в любом случае».'));
     }
-    p.append(el('p', null, 'Клиент пока не подписан. Если Windows покажет SmartScreen, нажмите «Подробнее»\u00a0→\u00a0«Выполнить\u00a0в\u00a0любом\u00a0случае».'));
-    const set = o => { rel.detOpen = o; p.hidden = !o; b.setAttribute('aria-expanded', String(o)); b.classList.toggle('is-open', o); };
-    set(rel.detOpen);
-    b.addEventListener('click', e => { e.stopPropagation(); set(p.hidden); if (!p.hidden) p.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
-    p.addEventListener('click', e => e.stopPropagation());
-    wrap.append(b, p);
-    if (!fileInfo.bound) {
-      fileInfo.bound = true;
-      const close = () => { if (rel.detOpen) document.getElementById('plugins-file-details')?.click(); };
-      document.addEventListener('click', close);
-      document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    const set = o => {
+      if (o) { closeDownloadMenu(false); closeFileInfo(); }
+      rel.detOpen = o ? id : ''; p.hidden = !o;
+      b.setAttribute('aria-expanded', String(o)); b.classList.toggle('is-open', o);
+    };
+    p.hidden = rel.detOpen !== id; b.setAttribute('aria-expanded', String(!p.hidden)); b.classList.toggle('is-open', !p.hidden);
+    b.addEventListener('click', e => { e.stopPropagation(); set(p.hidden); if (!p.hidden) placeInfoPop(p, b); });
+    p.addEventListener('click', e => e.stopPropagation()); wrap.append(b, p); return wrap;
+  }
+
+  function macDownload(variants, compact) {
+    const wrap = el('div', 'pl-c__action' + (compact ? ' pl-c__action--compact' : ''));
+    const b = btn('Скачать для macOS', 'pl-btn--primary pl-c__btn', ICON.dl);
+    b.id = compact ? 'plugins-download-mac-modal' : 'plugins-download-mac';
+    b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false');
+    const menu = el('div', 'pl-c__menu'); menu.id = b.id + '-menu'; menu.hidden = true;
+    menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Процессор Mac');
+    b.setAttribute('aria-controls', menu.id);
+    const down = svg('m6 9 6 6 6-6', 14); down.classList.add('pl-c__chev'); b.append(down);
+    for (const [arch, text, hint] of [['arm64', 'Apple Silicon', 'M-серия'], ['x64', 'Intel', 'x86_64']]) {
+      const r = variants[arch]; if (!r) continue;
+      const a = el('a', 'pl-c__option'); a.href = r.download_url; a.rel = 'noopener'; a.tabIndex = -1;
+      a.id = 'plugins-download-mac-' + (arch === 'arm64' ? 'arm' : 'x64') + (compact ? '-modal' : '');
+      a.setAttribute('role', 'menuitem'); a.dataset.arch = arch;
+      const textBox = el('span', 'pl-c__option-info');
+      textBox.append(el('span', 'pl-c__option-title', text + (arch === 'arm64' ? ' (M-серия)' : '')),
+        el('span', 'pl-c__option-meta', ['v' + r.version, r.size ? mb(r.size) : '', r.prerelease ? 'Preview' : hint].filter(Boolean).join(' · ')));
+      a.append(textBox, svg(ICON.dl, 15));
+      a.addEventListener('click', () => closeDownloadMenu(false)); menu.append(a);
     }
-    return wrap;
+    const options = () => [...menu.querySelectorAll('[role="menuitem"]')];
+    const open = focusLast => {
+      closeDownloadMenu(false); closeFileInfo(); menu.classList.remove('is-up'); menu.hidden = false;
+      b.setAttribute('aria-expanded', 'true'); downloadMenu = { button: b, menu, wrap };
+      const bounds = b.closest('.pl-wrap')?.getBoundingClientRect();
+      const bottom = Math.min(window.innerHeight, bounds?.bottom || window.innerHeight);
+      if (menu.getBoundingClientRect().bottom > bottom - 12) menu.classList.add('is-up');
+      const items = options(); (focusLast ? items.at(-1) : items[0])?.focus({ preventScroll: true });
+    };
+    b.addEventListener('click', e => { e.stopPropagation(); if (downloadMenu?.button === b) closeDownloadMenu(false); else open(false); });
+    b.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(e.key === 'ArrowUp'); }
+    });
+    menu.addEventListener('keydown', e => {
+      const items = options(); const at = items.indexOf(document.activeElement);
+      const direction = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (direction || e.key === 'Home' || e.key === 'End') {
+        e.preventDefault(); const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (at + direction + items.length) % items.length;
+        items[next]?.focus();
+      } else if (e.key === 'Tab') closeDownloadMenu(false);
+    });
+    wrap.append(b, menu); return wrap;
   }
 
   function renderDownload() {
-    const u = ensureUi();
-    if (!u || !rel.data) return;
-    const r = release();
-    const key = JSON.stringify(r ? [r.version, r.download_url, r.size, r.sha256, r.published_at] : [rel.data.error]);
-    if (key === u.dlKey) return;
-    u.dlKey = key;
+    const u = ensureUi(); if (!u || !rel.data) return;
+    const r = release(), mac = macReleases();
+    const key = JSON.stringify([r, mac, rel.data.error]); if (key === u.dlKey) return; u.dlKey = key;
+    closeDownloadMenu(false); closeFileInfo();
     const label = el('div', 'pl-glabel'); label.append(el('span', null, 'Скачать клиент'));
-    const g = el('section', 'pl-group pl-c');
-    const main = el('div', 'pl-c__main');
-    const info = el('div', 'pl-c__info');
-    const title = el('div', 'pl-c__title', 'Device Bridge для Windows');
-    info.append(title);
+    const winRow = el('div', 'pl-c__row'); winRow.dataset.platform = 'windows';
+    const card = el('section', 'pl-group pl-c');
+    const main = el('div', 'pl-c__main'), info = el('div', 'pl-c__info');
+    const title = el('div', 'pl-c__title', 'Device Bridge для Windows'); info.append(title);
     main.append(osIcon('windows', 'pl-os--big'), info);
     if (r) {
-      title.append(fileInfo(r));
-      info.append(meta(['v' + r.version, r.size ? mb(r.size) : '', shortDate(r.published_at)]));
+      title.append(fileInfo(r, 'windows'));
+      info.append(meta(['v' + r.version, r.size ? mb(r.size) : '', shortDate(r.published_at), r.stale ? 'Данные из кеша' : '']));
       const a = el('a', 'pl-btn pl-btn--primary pl-c__btn'); a.href = r.download_url; a.rel = 'noopener'; a.id = 'plugins-download-win';
-      a.append(svg(ICON.dl, 15), document.createTextNode('Скачать для Windows'));
-      main.append(a);
-    } else {
-      info.append(meta([rel.data.error ? 'Не удалось получить версию, попробуйте позже' : 'Сборка пока недоступна']));
+      a.append(svg(ICON.dl, 15), document.createTextNode('Скачать для Windows')); main.append(a);
+    } else info.append(meta([rel.data.error ? 'Не удалось получить версию, попробуйте позже' : 'Сборка пока недоступна']));
+    winRow.append(main); card.append(winRow);
+    if (rel.data.platforms?.macos || mac.arm64 || mac.x64) {
+      const macRow = el('div', 'pl-c__row'); macRow.dataset.platform = 'macos';
+      const row = el('div', 'pl-c__main'), mi = el('div', 'pl-c__info');
+      const mt = el('div', 'pl-c__title', 'Device Bridge для macOS'); mi.append(mt);
+      row.append(osIcon('macos', 'pl-os--big'), mi);
+      const variants = [mac.arm64, mac.x64].filter(Boolean);
+      if (variants.length) {
+        mt.append(fileInfo(variants[0], 'macos', mac));
+        const versions = [...new Set(variants.map(x => x.version))];
+        mi.append(meta([versions.length === 1 ? 'v' + versions[0] : 'Разные версии для процессоров',
+          variants.some(x => x.prerelease) ? (variants.every(x => x.prerelease) ? 'Preview' : 'Есть preview') : '',
+          shortDate(variants[0].published_at), variants.some(x => x.stale) ? 'Данные из кеша' : '']));
+        row.append(macDownload(mac));
+      } else mi.append(meta([rel.data.error ? 'Не удалось получить версию, попробуйте позже' : 'Сборка пока недоступна']));
+      macRow.append(row); card.append(macRow);
     }
-    g.append(main);
-    u.dl.replaceChildren(label, g);
+    u.dl.replaceChildren(label, card);
   }
 
   /* ── Registration modal ────────────────────────────────────── */
@@ -365,6 +497,7 @@
     if (!modal) return;
     clearTimeout(pollTimer); pollTimer = null;
     document.removeEventListener('keydown', onKey, true);
+    closeDownloadMenu(false);
     modal.remove(); modal = null; fillModalDl = null;
     const add = document.getElementById('plugins-connect');
     if (add) add.focus();
@@ -517,8 +650,12 @@
     ['Откройте Device Bridge на ПК', 'Вставьте токен и нажмите «Подключить»'].forEach(t => steps.append(el('li', null, t)));
     const dl = el('div', 'plm-dl'); dl.id = 'pl-reg-dl';
     const fillDl = () => {
-      const r = release();
-      if (r && BUILT[platform] && !dl.childElementCount) {
+      if (dl.childElementCount || !BUILT[platform]) return;
+      if (platform === 'macos') {
+        const mac = macReleases();
+        if (mac.arm64 || mac.x64) dl.append(macDownload(mac, true));
+      } else {
+        const r = release(); if (!r) return;
         const a = el('a', 'pl-link'); a.href = r.download_url; a.rel = 'noopener';
         a.append(svg(ICON.dl, 14), document.createTextNode('Скачать клиент'));
         dl.append(el('span', null, 'Нет клиента?'), a, el('span', 'plm-muted', 'v' + r.version));
